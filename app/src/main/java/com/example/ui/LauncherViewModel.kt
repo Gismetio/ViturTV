@@ -1472,6 +1472,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               appUpdatePhase.value = AppUpdatePhase.Error("Загружен пустой файл обновления")
               return@launch
             }
+            val headerBytes = ByteArray(64)
+            runCatching {
+              partFile.inputStream().use { it.read(headerBytes) }
+            }
+            val headerString = String(headerBytes, Charsets.UTF_8).lowercase()
+            if (headerString.contains("<!doctype") || headerString.contains("<html") || headerString.contains("404 not found")) {
+              partFile.delete()
+              appUpdatePhase.value = AppUpdatePhase.Error("Сервер не вернул APK (ошибка 404 или HTML страница)")
+              return@launch
+            }
             if (finalFile.exists()) finalFile.delete()
             if (!partFile.renameTo(finalFile)) {
               partFile.copyTo(finalFile, overwrite = true)

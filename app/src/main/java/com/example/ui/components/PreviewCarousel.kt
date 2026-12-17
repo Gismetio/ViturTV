@@ -60,6 +60,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -290,6 +291,7 @@ fun AppVideoPreviewRow(
         horizontalArrangement = Arrangement.spacedBy(spacing),
         modifier =
           Modifier.fillMaxSize()
+            .clipToBounds()
             .focusGroup()
             .onFocusChanged {
               carouselHasFocus = it.hasFocus
@@ -430,6 +432,7 @@ fun AppVideoPreviewRow(
             mediaHeight = mediaHeight,
             isVideoActive = isCardVideoActive,
             canAutoplay = canAutoplay,
+            isScrolling = listState.isScrollInProgress,
             focusRequester = cardFocusRequesters[index],
             onFocused = itemOnFocused,
             onHoverChanged = itemOnHoverChanged,
@@ -480,6 +483,7 @@ private fun PreviewVideoCard(
   mediaHeight: androidx.compose.ui.unit.Dp,
   isVideoActive: Boolean,
   canAutoplay: Boolean,
+  isScrolling: Boolean,
   focusRequester: FocusRequester,
   onFocused: () -> Unit,
   onHoverChanged: (Boolean) -> Unit,
@@ -587,7 +591,19 @@ private fun PreviewVideoCard(
         )
       }
 
-      if (!showVideo || !videoReady) {
+      if (isScrolling) {
+        Box(
+          modifier = Modifier.fillMaxSize().background(colors.surfaceGlass),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "Загружаем обложку",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      } else if (!showVideo || !videoReady) {
         PreviewCardBackdrop(preview = item, modifier = Modifier.fillMaxSize())
       }
 
