@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -59,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -509,6 +513,18 @@ private fun PreviewVideoCard(
             val s = 1f + 0.028f * focusProgress
             scaleX = s
             scaleY = s
+            shape = PreviewMediaShape
+            clip = true
+          }
+          .drawWithContent {
+            drawContent()
+            val strokePx = (1.dp + 2.dp * focusProgress).toPx()
+            val cornerPx = 14.dp.toPx()
+            drawRoundRect(
+              color = lerp(subtleBorder, focusBorder, focusProgress),
+              cornerRadius = CornerRadius(cornerPx, cornerPx),
+              style = Stroke(width = strokePx),
+            )
           }
           .focusRequester(focusRequester)
           .onFocusChanged {
@@ -554,90 +570,70 @@ private fun PreviewVideoCard(
           )
           .testTag("preview_card_${item.id}")
     ) {
-      Box(
-        modifier =
-          Modifier.fillMaxSize()
-            .graphicsLayer {
-              shape = PreviewMediaShape
-              clip = true
-            }
-            .drawWithContent {
-              drawContent()
-              val strokePx = (1.dp + 2.dp * focusProgress).toPx()
-              val cornerPx = 14.dp.toPx()
-              drawRoundRect(
-                color = lerp(subtleBorder, focusBorder, focusProgress),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(width = strokePx),
-              )
-            }
-      ) {
-        if (showVideo) {
-          Media3VideoBox(
-            videoUrl = item.videoUrl!!,
-            forceHlsMimeType = item.videoUrl.contains(".m3u8", ignoreCase = true),
-            muted = true,
-            autoPlay = true,
-            loop = true,
-            useTextureView = true,
-            modifier = Modifier.fillMaxSize(),
-            onPlaybackReady = { videoReady = true },
-            onPlaybackError = {
-              videoFailed = true
-              videoReady = false
-            },
-          )
-        }
+      if (showVideo) {
+        Media3VideoBox(
+          videoUrl = item.videoUrl!!,
+          forceHlsMimeType = item.videoUrl.contains(".m3u8", ignoreCase = true),
+          muted = true,
+          autoPlay = true,
+          loop = true,
+          useTextureView = true,
+          modifier = Modifier.fillMaxSize(),
+          onPlaybackReady = { videoReady = true },
+          onPlaybackError = {
+            videoFailed = true
+            videoReady = false
+          },
+        )
+      }
 
-        if (!showVideo || !videoReady) {
-          PreviewCardBackdrop(preview = item, modifier = Modifier.fillMaxSize())
-        }
-
-        if (!item.badge.isNullOrBlank()) {
-          val isLive = item.badge.contains("LIVE", ignoreCase = true)
-          Box(
-            modifier =
-              Modifier.align(Alignment.TopEnd)
-                .padding(8.dp)
-                .background(
-                  color = if (isLive) colors.liveRed else colors.surfaceElevated.copy(alpha = 0.86f),
-                  shape = RoundedCornerShape(6.dp),
-                )
-                .padding(horizontal = 7.dp, vertical = 2.dp)
-          ) {
-            Text(
-              text = item.badge,
-              color = Color.White,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-
-        val hasPlayablePreview = canAutoplay && !item.videoUrl.isNullOrBlank()
-        if (!videoReady && hasPlayablePreview) {
-          Box(
-            modifier =
-              Modifier.align(Alignment.BottomStart)
-                .padding(8.dp)
-                .background(Color.Black.copy(alpha = 0.58f), CircleShape)
-                .padding(5.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.PlayArrow,
-              contentDescription = item.title,
-              tint = Color.White,
-              modifier = Modifier.size(14.dp),
-            )
-          }
-        }
+      if (!showVideo || !videoReady) {
+        PreviewCardBackdrop(preview = item, modifier = Modifier.fillMaxSize())
       }
 
       NewYearSnowCap(
-        seed = item.id.hashCode(),
         cornerRadius = 14.dp,
-        modifier = Modifier.fillMaxWidth().height(11.dp).offset(y = (-5).dp).align(Alignment.TopCenter),
+        modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
       )
+
+      if (!item.badge.isNullOrBlank()) {
+        val isLive = item.badge.contains("LIVE", ignoreCase = true)
+        Box(
+          modifier =
+            Modifier.align(Alignment.TopEnd)
+              .padding(8.dp)
+              .background(
+                color = if (isLive) colors.liveRed else colors.surfaceElevated.copy(alpha = 0.86f),
+                shape = RoundedCornerShape(6.dp),
+              )
+              .padding(horizontal = 7.dp, vertical = 2.dp)
+        ) {
+          Text(
+            text = item.badge,
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      val hasPlayablePreview = canAutoplay && !item.videoUrl.isNullOrBlank()
+      if (!videoReady && hasPlayablePreview) {
+        Box(
+          modifier =
+            Modifier.align(Alignment.BottomStart)
+              .padding(8.dp)
+              .background(Color.Black.copy(alpha = 0.58f), CircleShape)
+              .padding(5.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.PlayArrow,
+            contentDescription = item.title,
+            tint = Color.White,
+            modifier = Modifier.size(14.dp),
+          )
+        }
+      }
     }
 
     Spacer(modifier = Modifier.height(5.dp))
@@ -663,10 +659,16 @@ private fun PreviewVideoCard(
 @Composable
 fun CameraPreviewHero(
   cameraResolution: StreamResolution,
+  activeCameraTitle: String = "",
+  activeCameraIndex: Int = 0,
+  selectedCameraCount: Int = 0,
+  hasCustomCameraSelection: Boolean = false,
   enterCarouselTick: Int,
   restoreCarouselTick: Int,
   onOpenFullscreen: () -> Unit,
   onRetry: () -> Unit,
+  onPrevCamera: () -> Unit = {},
+  onNextCamera: () -> Unit = {},
   onNavigateUpToTopBar: () -> Unit,
   onReturnToDock: () -> Unit,
   onHomeBack: () -> Unit = onReturnToDock,
@@ -682,6 +684,9 @@ fun CameraPreviewHero(
   var telemetry by remember(cameraResolution.url) { mutableStateOf(VideoStreamTelemetry()) }
   val cameraCardFocusRequester = remember { FocusRequester() }
   val active = isFocused || isHovered
+  val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
+  val displayCameraTitle = activeCameraTitle.ifBlank { "Камера наблюдения" }
+  val canSwitchCameras = selectedCameraCount > 1
 
   BackHandler(enabled = heroHasFocus, onBack = onHomeBack)
 
@@ -774,20 +779,51 @@ fun CameraPreviewHero(
           .clickable(onClick = onOpenFullscreen)
           .testTag("camera_preview_card")
     ) {
-      CameraStreamSurface(
-        resolution = cameraResolution,
-        isMuted = true,
-        reloadNonce = 0,
-        useTextureView = true,
-        onTokenRefreshNeeded = onRetry,
-        onTelemetryUpdated = { telemetry = it },
-        modifier = Modifier.fillMaxSize(),
-      )
+      if (noCamerasSelected) {
+        Box(
+          modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.92f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(20.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Videocam,
+              contentDescription = null,
+              tint = colors.cameraAccent,
+              modifier = Modifier.size(38.dp),
+            )
+            Text(
+              text = "Камеры не выбраны",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "Выберите камеры в меню Настройки → Камера → Выбор камер",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
+      } else {
+        CameraStreamSurface(
+          resolution = cameraResolution,
+          isMuted = true,
+          reloadNonce = 0,
+          useTextureView = true,
+          onTokenRefreshNeeded = onRetry,
+          onTelemetryUpdated = { telemetry = it },
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
 
       NewYearSnowCap(
-        seed = 4443,
         cornerRadius = 16.dp,
-        modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-5).dp).align(Alignment.TopCenter),
+        seed = 701,
+        modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
       )
 
       Row(
@@ -806,46 +842,76 @@ fun CameraPreviewHero(
           modifier = Modifier.size(12.dp),
         )
         Spacer(modifier = Modifier.width(6.dp))
+        val countSuffix = if (selectedCameraCount > 1) " (${activeCameraIndex + 1}/$selectedCameraCount)" else ""
         Text(
-          text = "LIVE • КАМЕРА НАБЛЮДЕНИЯ",
+          text = "LIVE • $displayCameraTitle$countSuffix",
           color = colors.textPrimary,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
-      Row(
-        modifier =
-          Modifier.align(Alignment.BottomEnd)
-            .padding(10.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.surfaceElevated.copy(alpha = 0.86f))
-            .border(1.dp, colors.cameraAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Fullscreen,
-          contentDescription = null,
-          tint = colors.cameraAccent,
-          modifier = Modifier.size(16.dp),
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-          text = "OK • Во весь экран",
-          color = colors.textPrimary,
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.SemiBold,
-        )
+      if (!noCamerasSelected) {
+        Row(
+          modifier =
+            Modifier.align(Alignment.BottomEnd)
+              .padding(10.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(colors.surfaceElevated.copy(alpha = 0.86f))
+              .border(1.dp, colors.cameraAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+              .padding(horizontal = 10.dp, vertical = 5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Fullscreen,
+            contentDescription = null,
+            tint = colors.cameraAccent,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          Text(
+            text = "OK • Во весь экран",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+
+      if (isCompact && canSwitchCameras) {
+        Row(
+          modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          CameraActionPillButton(
+            label = "Пред.",
+            icon = Icons.Rounded.ChevronLeft,
+            highlighted = false,
+            onClick = onPrevCamera,
+            modifier = Modifier.testTag("camera_prev_button"),
+          )
+          CameraActionPillButton(
+            label = "След.",
+            icon = Icons.Rounded.ChevronRight,
+            highlighted = true,
+            onClick = onNextCamera,
+            modifier = Modifier.testTag("camera_next_button"),
+          )
+        }
       }
     }
 
     if (!isCompact) {
       val streamStatus =
         when {
+          noCamerasSelected -> "Камеры не выбраны"
           cameraResolution.kind == StreamKind.PROBING -> "Подключение…"
           cameraResolution.kind == StreamKind.ERROR -> "Сигнал недоступен"
-          telemetry.isPlaying -> "В эфире • Поток стабилен"
+          telemetry.isPlaying ->
+            if (selectedCameraCount > 1) "Камера ${activeCameraIndex + 1} из $selectedCameraCount • В эфире"
+            else "В эфире • Поток стабилен"
           else -> "Буферизация…"
         }
       val fpsText =
@@ -890,16 +956,20 @@ fun CameraPreviewHero(
                   )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = "Камера наблюдения",
+                    text = displayCameraTitle,
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                   Text(
                     text = streamStatus,
                     color = if (telemetry.isPlaying) colors.glowAccent else colors.textSecondary,
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
@@ -941,28 +1011,33 @@ fun CameraPreviewHero(
               }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth().focusGroup(),
+            ) {
               CameraActionPillButton(
-                label = "Во весь экран",
-                icon = Icons.Rounded.Fullscreen,
-                highlighted = true,
-                onClick = onOpenFullscreen,
-                modifier = Modifier.weight(1f).testTag("camera_open_fullscreen_button"),
+                label = "Пред.",
+                icon = Icons.Rounded.ChevronLeft,
+                highlighted = false,
+                enabled = canSwitchCameras,
+                onClick = onPrevCamera,
+                modifier = Modifier.weight(1f).testTag("camera_prev_button"),
               )
               CameraActionPillButton(
-                label = "Обновить",
-                icon = Icons.Rounded.Videocam,
-                highlighted = false,
-                onClick = onRetry,
-                modifier = Modifier.testTag("camera_retry_preview_button"),
+                label = "След.",
+                icon = Icons.Rounded.ChevronRight,
+                highlighted = true,
+                enabled = canSwitchCameras,
+                onClick = onNextCamera,
+                modifier = Modifier.weight(1f).testTag("camera_next_button"),
               )
             }
           }
 
           NewYearSnowCap(
-            seed = 5557,
             cornerRadius = 16.dp,
-            modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-5).dp).align(Alignment.TopCenter),
+            seed = 702,
+            modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
           )
         }
       }
@@ -1021,11 +1096,12 @@ private fun CameraActionPillButton(
   highlighted: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
+  val active = enabled && (isFocused || isHovered)
   val scale by
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
@@ -1035,17 +1111,20 @@ private fun CameraActionPillButton(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
+          alpha = if (enabled) 1f else 0.45f
         }
+        .focusProperties { canFocus = enabled }
         .onFocusChanged { isFocused = it.isFocused }
-        .pointerInput(label) {
+        .pointerInput(label, enabled) {
           awaitPointerEventScope {
             while (true) {
               val event = awaitPointerEvent()
               when (event.type) {
-                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Enter -> if (enabled) isHovered = true
                 PointerEventType.Exit -> isHovered = false
                 else -> Unit
               }
@@ -1053,6 +1132,7 @@ private fun CameraActionPillButton(
           }
         }
         .clickable(
+          enabled = enabled,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = onClick,

@@ -12,12 +12,16 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Immutable
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.LauncherDefaults
@@ -25,6 +29,8 @@ import com.example.data.LauncherPreferencesRepository
 import com.example.data.LauncherSettings
 import com.example.data.TvAppRepository
 import com.example.model.AppItem
+import com.example.model.AppUpdatePhase
+import com.example.model.CameraEntry
 import com.example.model.HdmiInputItem
 import com.example.model.InputIconType
 import com.example.model.LauncherTab
@@ -37,6 +43,8 @@ import com.example.model.WeatherInfo
 import com.example.ui.components.WeatherEffectType
 import com.example.ui.components.preloadAppArtworks
 import com.example.ui.components.preloadCarouselImages
+import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +58,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 @Immutable
 data class LauncherUiState(
@@ -76,6 +86,12 @@ data class LauncherUiState(
       url = LauncherDefaults.DEFAULT_CAMERA_URL,
       kind = StreamKind.PROBING,
     ),
+  val cameraPlaylist: List<CameraEntry> = emptyList(),
+  val selectedCameras: List<CameraEntry> = emptyList(),
+  val activeCameraIndex: Int = 0,
+  val activeCameraEntry: CameraEntry? = null,
+  val isCameraPlaylistLoading: Boolean = false,
+  val cameraPlaylistError: String? = null,
   val isCameraFullscreen: Boolean = false,
   val fullscreenPreview: PreviewItem? = null,
   val configuringTileApp: AppItem? = null,
@@ -84,9 +100,12 @@ data class LauncherUiState(
   val contextMenuApp: AppItem? = null,
   val isSettingsOpen: Boolean = false,
   val isWeatherSettingsOpen: Boolean = false,
+  val isCameraSettingsOpen: Boolean = false,
+  val isCameraSelectionOpen: Boolean = false,
   val isAboutOpen: Boolean = false,
   val isAppearanceOpen: Boolean = false,
   val isAddTileDialogOpen: Boolean = false,
+  val appUpdatePhase: AppUpdatePhase = AppUpdatePhase.Idle,
   val resumeFocusTick: Int = 0,
   val homeResetTick: Int = 0,
   val statusBanner: String? = null,
@@ -120,6 +139,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     MutableStateFlow(
       StreamResolution(url = LauncherDefaults.DEFAULT_CAMERA_URL, kind = StreamKind.PROBING)
     )
+  private val cameraPlaylist = MutableStateFlow<List<CameraEntry>>(emptyList())
+  private val activeCameraIndex = MutableStateFlow(0)
+  private val isCameraPlaylistLoading = MutableStateFlow(false)
+  private val cameraPlaylistError = MutableStateFlow<String?>(null)
   private val isCameraFullscreen = MutableStateFlow(false)
   private val fullscreenPreview = MutableStateFlow<PreviewItem?>(null)
   private val configuringTileApp = MutableStateFlow<AppItem?>(null)
@@ -128,9 +151,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val contextMenuApp = MutableStateFlow<AppItem?>(null)
   private val isSettingsOpen = MutableStateFlow(false)
   private val isWeatherSettingsOpen = MutableStateFlow(false)
+  private val isCameraSettingsOpen = MutableStateFlow(false)
+  private val isCameraSelectionOpen = MutableStateFlow(false)
   private val isAboutOpen = MutableStateFlow(false)
   private val isAppearanceOpen = MutableStateFlow(false)
   private val isAddTileDialogOpen = MutableStateFlow(false)
+  private val appUpdatePhase = MutableStateFlow<AppUpdatePhase>(AppUpdatePhase.Idle)
   private val resumeFocusTick = MutableStateFlow(0)
   private val homeResetTick = MutableStateFlow(0)
   private val statusBanner = MutableStateFlow<String?>(null)
@@ -142,8 +168,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var bannerJob: Job? = null
   private var sourceDiscoverJob: Job? = null
   private var weatherDemoJob: Job? = null
+  private var updateJob: Job? = null
+  private var pendingUpdateFilePath: String? = null
   private var lastCameraSourceUrl: String = ""
   private var lastCameraProbeTimeMs: Long = 0L
+  private var lastFallbackCameraResolution: StreamResolution? = null
 
   private val tvInputManager: TvInputManager? =
     runCatching {
@@ -261,13 +290,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isAppearanceOpen,
       isWeatherSettingsOpen,
       configuringHdmiInput,
-    ) { aboutOpen, appearanceOpen, weatherSettingsOpen, hdmiInput ->
-      ExtraModalSnapshot(aboutOpen, appearanceOpen, weatherSettingsOpen, hdmiInput)
+      isCameraSettingsOpen,
+    ) { aboutOpen, appearanceOpen, weatherSettingsOpen, hdmiInput, camSettingsOpen ->
+      ExtraModalSnapshot(aboutOpen, appearanceOpen, weatherSettingsOpen, hdmiInput, camSettingsOpen)
+    }
+
+  private val cameraPlaylistFlow =
+    combine(
+      cameraPlaylist,
+      activeCameraIndex,
+      isCameraPlaylistLoading,
+      cameraPlaylistError,
+      isCameraSelectionOpen,
+    ) { playlist, activeIdx, loading, err, selOpen ->
+      CameraPlaylistSnapshot(playlist, activeIdx, loading, err, selOpen)
     }
 
   private val weatherDemoFlow =
-    combine(weatherDemoActive, weatherDemoEffectIndex, homeResetTick) { active, idx, resetTick ->
-      WeatherDemoSnapshot(active, idx, resetTick)
+    combine(weatherDemoActive, weatherDemoEffectIndex, homeResetTick, appUpdatePhase) {
+      active,
+      idx,
+      resetTick,
+      updPhase ->
+      WeatherDemoSnapshot(active, idx, resetTick, updPhase)
     }
 
   val uiState: StateFlow<LauncherUiState> =
@@ -277,14 +322,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         settings,
         overlay,
         modal ->
-        val appMap = core.apps.associateBy { it.id }
+        val visibleApps =
+          if (settings.disableCamera) core.apps.filterNot { it.isCamera } else core.apps
+        val appMap = visibleApps.associateBy { it.id }
         val favorites = settings.favoriteIds.mapNotNull { appMap[it] }
         val resolvedFocusedApp =
-          core.focusId?.let { appMap[it] } ?: favorites.firstOrNull() ?: core.apps.firstOrNull()
+          core.focusId?.let { appMap[it] } ?: favorites.firstOrNull() ?: visibleApps.firstOrNull()
         val resolvedSettledApp =
-          core.settledId?.let { appMap[it] } ?: favorites.firstOrNull() ?: core.apps.firstOrNull()
+          core.settledId?.let { appMap[it] } ?: favorites.firstOrNull() ?: visibleApps.firstOrNull()
+        val visibleHdmi =
+          if (settings.disableCamera) {
+            overlay.hdmi.filterNot { it.actionKind == QuickActionKind.OPEN_CAMERA }
+          } else {
+            overlay.hdmi
+          }
         val resolvedHdmi =
-          overlay.hdmi.map { item ->
+          visibleHdmi.map { item ->
             val ov = settings.hdmiOverrides[item.id]
             if (ov != null) {
               item.copy(
@@ -298,7 +351,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         LauncherUiState(
           activeTab = core.tab,
-          allApps = core.apps,
+          allApps = visibleApps,
           favoriteApps = favorites,
           focusedApp = resolvedFocusedApp,
           settledApp = resolvedSettledApp,
@@ -312,7 +365,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           isWifiConnected = overlay.isWifiConnected,
           settings = settings,
           cameraResolution = overlay.cameraRes,
-          isCameraFullscreen = overlay.isCameraFullscreen,
+          isCameraFullscreen = overlay.isCameraFullscreen && !settings.disableCamera,
           fullscreenPreview = modal.fullscreenPreview,
           configuringTileApp = modal.configuringTile,
           configuringAppSources = srcSnap.configuringSources,
@@ -329,6 +382,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           isAppearanceOpen = extra.isAppearanceOpen,
           isWeatherSettingsOpen = extra.isWeatherSettingsOpen,
           configuringHdmiInput = extra.configuringHdmiInput,
+          isCameraSettingsOpen = extra.isCameraSettingsOpen,
+        )
+      }
+      .combine(cameraPlaylistFlow) { state, camSnap ->
+        val selected = resolveSelectedCameras(camSnap.playlist, state.settings)
+        val clampedIndex =
+          if (selected.isEmpty()) 0 else camSnap.activeIndex.coerceIn(0, selected.lastIndex)
+        val activeEntry = selected.getOrNull(clampedIndex)
+        state.copy(
+          cameraPlaylist = camSnap.playlist,
+          selectedCameras = selected,
+          activeCameraIndex = clampedIndex,
+          activeCameraEntry = activeEntry,
+          isCameraPlaylistLoading = camSnap.isLoading,
+          cameraPlaylistError = camSnap.error,
+          isCameraSelectionOpen = camSnap.isSelectionOpen,
         )
       }
       .combine(resumeFocusTick) { state, focusTick -> state.copy(resumeFocusTick = focusTick) }
@@ -346,6 +415,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           weatherDemoActive = demo.active,
           weatherDemoEffectIndex = demo.index,
           homeResetTick = demo.homeResetTick,
+          appUpdatePhase = demo.appUpdatePhase,
         )
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
@@ -359,6 +429,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     registerVolumeMonitor()
     refreshAppsAndInputs()
     observeWeatherCity()
+    observeCameraPreferences()
   }
 
   private fun registerTvInputCallback() {
@@ -542,12 +613,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       launch { preloadAppArtworks(getApplication(), apps) }
 
       val currentSettings = settingsFlow.value
-      val appIds = apps.map { it.id }.toSet()
+      val visibleApps =
+        if (currentSettings.disableCamera) apps.filterNot { it.isCamera } else apps
+      val appIds = visibleApps.map { it.id }.toSet()
       val validStoredFavorites = currentSettings.favoriteIds.filter { appIds.contains(it) }
 
       val effectiveFavorites =
         if (!currentSettings.hasCustomFavorites || validStoredFavorites.isEmpty()) {
-          val seeded = LauncherDefaults.buildDefaultFavoritesFromInstalled(apps)
+          val seeded = LauncherDefaults.buildDefaultFavoritesFromInstalled(visibleApps)
           prefsRepo.seedDefaultFavorites(seeded)
           seeded
         } else {
@@ -557,7 +630,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val initialFocusId =
         focusedAppId.value?.takeIf { appIds.contains(it) }
           ?: effectiveFavorites.firstOrNull()
-          ?: apps.firstOrNull()?.id
+          ?: visibleApps.firstOrNull()?.id
       focusedAppId.value = initialFocusId
       if (settledAppId.value == null || !appIds.contains(settledAppId.value)) {
         settledAppId.value = initialFocusId
@@ -565,16 +638,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       rawHdmiInputs.value = appRepo.loadHdmiInputs()
       hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
       isDefaultHome.value = appRepo.isDefaultHomeLauncher()
-      apps.find { it.id == initialFocusId }?.let { loadFocusedAppContent(it, immediate = true) }
+      if (!currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
+        probeCameraStream(force = false)
+      } else {
+        visibleApps.find { it.id == initialFocusId }?.let { loadFocusedAppContent(it, immediate = true) }
+      }
     }
   }
 
   fun onLauncherResumed() {
     hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
     isDefaultHome.value = appRepo.isDefaultHomeLauncher()
-    val currentApp = allApps.value.find { it.id == settledAppId.value }
-    if (currentApp != null && !currentApp.isCamera && activePreviews.value.isEmpty()) {
-      loadFocusedAppContent(currentApp, immediate = true)
+    val currentSettings = settingsFlow.value
+    val phase = appUpdatePhase.value
+    val pendingPath = pendingUpdateFilePath
+    if (phase is AppUpdatePhase.NeedsInstallPermission && pendingPath != null) {
+      val app = getApplication<Application>()
+      val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls()
+      if (canInstall) {
+        installPendingUpdateApk()
+      }
+    }
+    if (!currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
+      probeCameraStream(force = false)
+    } else {
+      val currentApp = allApps.value.find { it.id == settledAppId.value }
+      if (currentApp != null && !currentApp.isCamera && activePreviews.value.isEmpty()) {
+        loadFocusedAppContent(currentApp, immediate = true)
+      }
     }
     resumeFocusTick.value = resumeFocusTick.value + 1
   }
@@ -609,6 +700,99 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .map { it.weatherCity }
         .distinctUntilChanged()
         .collect { city -> weather.value = appRepo.fetchWeather(city) }
+    }
+  }
+
+  private fun observeCameraPreferences() {
+    viewModelScope.launch {
+      settingsFlow
+        .map {
+          Triple(
+            it.disableCamera,
+            it.cameraInsteadOfCarousel,
+            it.selectedCameraIds to it.hasCustomCameraSelection,
+          )
+        }
+        .distinctUntilChanged()
+        .collect { (disableCamera, cameraInsteadOfCarousel, _) ->
+          if (disableCamera) {
+            isCameraFullscreen.value = false
+            isCameraSelectionOpen.value = false
+            if (focusedAppId.value == LauncherDefaults.CAMERA_APP_ID ||
+              settledAppId.value == LauncherDefaults.CAMERA_APP_ID
+            ) {
+              val fallback =
+                allApps.value.firstOrNull { !it.isCamera && it.id in settingsFlow.value.favoriteIds }
+                  ?: allApps.value.firstOrNull { !it.isCamera }
+              focusedAppId.value = fallback?.id
+              settledAppId.value = fallback?.id
+              if (fallback != null) {
+                loadFocusedAppContent(fallback, immediate = true)
+              }
+            }
+          } else {
+            syncResolutionWithSelection()
+            if (cameraInsteadOfCarousel) {
+              probeCameraStream(force = false)
+            }
+          }
+        }
+    }
+  }
+
+  private fun resolveSelectedCameras(
+    playlist: List<CameraEntry>,
+    settings: LauncherSettings,
+  ): List<CameraEntry> {
+    if (playlist.isEmpty()) return emptyList()
+    if (!settings.hasCustomCameraSelection) return playlist
+    val selectedSet = settings.selectedCameraIds.toSet()
+    return playlist.filter { it.id in selectedSet }
+  }
+
+  private fun streamKindForUrl(url: String): StreamKind =
+    if (url.contains(".m3u8", ignoreCase = true) ||
+      (!url.endsWith(".mp4", ignoreCase = true) &&
+        !url.endsWith(".webm", ignoreCase = true) &&
+        !url.startsWith("rtsp://", ignoreCase = true))
+    ) {
+      StreamKind.EXOPLAYER_HLS
+    } else {
+      StreamKind.EXOPLAYER_MEDIA
+    }
+
+  private fun syncResolutionWithSelection(fallback: StreamResolution? = lastFallbackCameraResolution) {
+    val currentSettings = settingsFlow.value
+    val playlist = cameraPlaylist.value
+    if (playlist.isEmpty()) {
+      fallback?.let { cameraResolution.value = it }
+      return
+    }
+    val selected = resolveSelectedCameras(playlist, currentSettings)
+    if (currentSettings.hasCustomCameraSelection && selected.isEmpty()) {
+      activeCameraIndex.value = 0
+      cameraResolution.value =
+        StreamResolution(
+          url = currentSettings.cameraUrl,
+          kind = StreamKind.ERROR,
+          errorMessage = "Камеры не выбраны",
+        )
+      return
+    }
+    val clampedIdx = activeCameraIndex.value.coerceIn(0, (selected.size - 1).coerceAtLeast(0))
+    if (activeCameraIndex.value != clampedIdx) {
+      activeCameraIndex.value = clampedIdx
+    }
+    val activeEntry = selected.getOrNull(clampedIdx)
+    if (activeEntry != null) {
+      cameraResolution.value =
+        StreamResolution(
+          url = activeEntry.streamUrl,
+          kind = streamKindForUrl(activeEntry.streamUrl),
+          contentType = "application/vnd.apple.mpegurl",
+        )
+    } else if (fallback != null) {
+      cameraResolution.value = fallback
     }
   }
 
@@ -648,7 +832,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
         settledAppId.value = app.id
         focusedPreviewId.value = null
-        if (app.isCamera) {
+        if (app.isCamera && !settingsFlow.value.disableCamera) {
           isCarouselLoading.value = false
           activePreviewSources.value = emptyList()
           activePreviewSourceId.value = PreviewSourceOption.ID_ALL
@@ -816,6 +1000,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun openCameraFullscreen() {
+    if (settingsFlow.value.disableCamera) return
     isCameraFullscreen.value = true
     probeCameraStream(force = false)
   }
@@ -825,27 +1010,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun probeCameraStream(force: Boolean) {
-    val url = settingsFlow.value.cameraUrl
+    val currentSettings = settingsFlow.value
+    if (currentSettings.disableCamera) return
+    val url = currentSettings.cameraUrl
     val current = cameraResolution.value
     val now = System.currentTimeMillis()
     val tokenAgeMs = now - lastCameraProbeTimeMs
-    val isFreshToken =
+    val isFreshPlaylist =
       lastCameraSourceUrl == url &&
         tokenAgeMs < 90_000L &&
+        cameraPlaylist.value.isNotEmpty() &&
         current.kind != StreamKind.PROBING &&
         current.kind != StreamKind.ERROR
 
-    if (!force && isFreshToken) {
+    if (!force && isFreshPlaylist) {
       return
     }
     probeJob?.cancel()
     probeJob =
       viewModelScope.launch {
+        isCameraPlaylistLoading.value = true
+        cameraPlaylistError.value = null
         cameraResolution.value = StreamResolution(url = url, kind = StreamKind.PROBING)
-        val resolved = appRepo.probeCameraStream(url)
+        val result = appRepo.probeCameraPlaylist(url)
         lastCameraSourceUrl = url
         lastCameraProbeTimeMs = System.currentTimeMillis()
-        cameraResolution.value = resolved
+        lastFallbackCameraResolution = result.fallbackResolution
+        cameraPlaylist.value = result.entries
+        isCameraPlaylistLoading.value = false
+        if (result.entries.isEmpty()) {
+          cameraPlaylistError.value = result.fallbackResolution.errorMessage ?: "Список камер пуст"
+          cameraResolution.value = result.fallbackResolution
+        } else {
+          cameraPlaylistError.value = null
+          syncResolutionWithSelection(result.fallbackResolution)
+        }
       }
   }
 
@@ -855,9 +1054,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     probeCameraStream(force = true)
   }
 
+  fun selectNextCamera() {
+    val selected = resolveSelectedCameras(cameraPlaylist.value, settingsFlow.value)
+    if (selected.size <= 1) return
+    val nextIdx = (activeCameraIndex.value + 1) % selected.size
+    activeCameraIndex.value = nextIdx
+    syncResolutionWithSelection()
+  }
+
+  fun selectPreviousCamera() {
+    val selected = resolveSelectedCameras(cameraPlaylist.value, settingsFlow.value)
+    if (selected.size <= 1) return
+    val prevIdx = if (activeCameraIndex.value <= 0) selected.lastIndex else activeCameraIndex.value - 1
+    activeCameraIndex.value = prevIdx
+    syncResolutionWithSelection()
+  }
+
+  @VisibleForTesting
+  fun applyCameraPlaylistForTest(entries: List<CameraEntry>) {
+    cameraPlaylist.value = entries
+    cameraPlaylistError.value = null
+    isCameraPlaylistLoading.value = false
+    syncResolutionWithSelection()
+  }
+
   fun onHdmiInputClicked(input: HdmiInputItem) {
     if (input.actionKind == QuickActionKind.OPEN_CAMERA) {
-      openCameraFullscreen()
+      if (!settingsFlow.value.disableCamera) {
+        openCameraFullscreen()
+      }
       return
     }
     val launched = appRepo.launchQuickAction(input)
@@ -1047,9 +1272,60 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun openCameraSettings() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isCameraSettingsOpen.value = true
+    if (cameraPlaylist.value.isEmpty() && !isCameraPlaylistLoading.value) {
+      probeCameraStream(force = false)
+    }
+  }
+
+  fun closeCameraSettings() {
+    isCameraSettingsOpen.value = false
+  }
+
+  fun saveCameraSettings(
+    disableCamera: Boolean,
+    cameraInsteadOfCarousel: Boolean,
+  ) {
+    viewModelScope.launch {
+      prefsRepo.updateDisableCamera(disableCamera)
+      prefsRepo.updateCameraInsteadOfCarousel(cameraInsteadOfCarousel)
+      isCameraSettingsOpen.value = false
+      if (!disableCamera && cameraInsteadOfCarousel) {
+        probeCameraStream(force = false)
+      }
+      showBanner("Настройки камеры сохранены")
+    }
+  }
+
+  fun openCameraSelection() {
+    isCameraSelectionOpen.value = true
+    if (cameraPlaylist.value.isEmpty() || cameraPlaylistError.value != null) {
+      probeCameraStream(force = true)
+    }
+  }
+
+  fun closeCameraSelection() {
+    isCameraSelectionOpen.value = false
+  }
+
+  fun refreshCameraPlaylist() {
+    probeCameraStream(force = true)
+  }
+
+  fun toggleCameraSelection(cameraId: String) {
+    viewModelScope.launch {
+      prefsRepo.toggleSelectedCamera(cameraId)
+    }
+  }
+
   fun openAppearance() {
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
     isAppearanceOpen.value = true
   }
 
@@ -1065,7 +1341,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun saveSettings(
-    cameraUrl: String,
     autoplayPreviews: Boolean,
     showTrailers: Boolean,
     randomCarouselVideos: Boolean,
@@ -1078,7 +1353,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val trailersChanged = prevSettings.showTrailers != showTrailers
       val countChanged = prevSettings.maxPreviews != maxPreviews
       val randomChanged = prevSettings.randomCarouselVideos != randomCarouselVideos
-      prefsRepo.updateCameraUrl(cameraUrl)
       prefsRepo.updateAutoplayPreviews(autoplayPreviews)
       prefsRepo.updateShowTrailers(showTrailers)
       prefsRepo.updateRandomCarouselVideos(randomCarouselVideos)
@@ -1089,11 +1363,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appRepo.clearPreviewCache()
       }
       isSettingsOpen.value = false
-      if (focusedAppId.value == LauncherDefaults.CAMERA_APP_ID || isCameraFullscreen.value) {
-        if (prevSettings.cameraUrl != cameraUrl.trim()) {
-          probeCameraStream(force = true)
-        }
-      } else if (trailersChanged || countChanged || randomChanged) {
+      if (trailersChanged || countChanged || randomChanged) {
         val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
         if (currentApp != null && !currentApp.isCamera) {
           isCarouselLoading.value = true
@@ -1124,6 +1394,166 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
       }
       showBanner("Настройки сохранены")
+    }
+  }
+
+  fun startForceUpdate() {
+    isAboutOpen.value = false
+    updateJob?.cancel()
+    appUpdatePhase.value = AppUpdatePhase.Downloading(0, 0L, 0L)
+    val app = getApplication<Application>()
+    updateJob =
+      viewModelScope.launch(Dispatchers.IO) {
+        try {
+          val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+          val partFile = File(updatesDir, "ViturTV-update.apk.part")
+          val finalFile = File(updatesDir, "ViturTV-update.apk")
+          if (partFile.exists()) partFile.delete()
+
+          val client =
+            OkHttpClient.Builder()
+              .connectTimeout(20, TimeUnit.SECONDS)
+              .readTimeout(60, TimeUnit.SECONDS)
+              .followRedirects(true)
+              .followSslRedirects(true)
+              .build()
+
+          val request =
+            Request.Builder()
+              .url(FORCE_UPDATE_APK_URL)
+              .header("User-Agent", "ViturTV-Updater/1.0")
+              .get()
+              .build()
+
+          client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+              appUpdatePhase.value =
+                AppUpdatePhase.Error("Сервер вернул ошибку HTTP ${response.code}")
+              return@launch
+            }
+            val body =
+              response.body
+                ?: run {
+                  appUpdatePhase.value = AppUpdatePhase.Error("Пустой ответ при загрузке APK")
+                  return@launch
+                }
+            val totalBytes = body.contentLength()
+            var downloadedBytes = 0L
+            var lastUiReportMs = 0L
+            body.byteStream().use { input ->
+              partFile.outputStream().use { output ->
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                  val read = input.read(buffer)
+                  if (read < 0) break
+                  output.write(buffer, 0, read)
+                  downloadedBytes += read
+                  val now = System.currentTimeMillis()
+                  if (now - lastUiReportMs >= 120L) {
+                    lastUiReportMs = now
+                    val pct =
+                      if (totalBytes > 0L) {
+                        ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                      } else {
+                        0
+                      }
+                    appUpdatePhase.value = AppUpdatePhase.Downloading(pct, downloadedBytes, totalBytes)
+                  }
+                }
+                output.flush()
+              }
+            }
+            if (downloadedBytes <= 0L) {
+              appUpdatePhase.value = AppUpdatePhase.Error("Загружен пустой файл обновления")
+              return@launch
+            }
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+              partFile.copyTo(finalFile, overwrite = true)
+              partFile.delete()
+            }
+            triggerInstallForFile(finalFile)
+          }
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (t: Throwable) {
+          appUpdatePhase.value =
+            AppUpdatePhase.Error("Не удалось скачать обновление: ${t.localizedMessage ?: "ошибка сети"}")
+        }
+      }
+  }
+
+  private fun triggerInstallForFile(apkFile: File) {
+    val app = getApplication<Application>()
+    pendingUpdateFilePath = apkFile.absolutePath
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+      appUpdatePhase.value = AppUpdatePhase.NeedsInstallPermission(apkFile.absolutePath)
+      return
+    }
+    val launched =
+      runCatching {
+          val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
+          val intent =
+            Intent(Intent.ACTION_VIEW).apply {
+              setDataAndType(uri, "application/vnd.android.package-archive")
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+          app.startActivity(intent)
+          true
+        }
+        .getOrDefault(false)
+    if (launched) {
+      appUpdatePhase.value = AppUpdatePhase.ReadyToInstall(apkFile.absolutePath)
+    } else {
+      appUpdatePhase.value = AppUpdatePhase.Error("Не удалось запустить установщик Android")
+    }
+  }
+
+  fun openInstallUnknownSourcesSettings() {
+    val app = getApplication<Application>()
+    val opened =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        runCatching {
+            val intent =
+              Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${app.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+            app.startActivity(intent)
+            true
+          }
+          .getOrDefault(false)
+      } else {
+        false
+      }
+    if (!opened) {
+      showBanner("Откройте настройки безопасности и разрешите установку для Vitur TV")
+    }
+  }
+
+  fun installPendingUpdateApk() {
+    val path =
+      pendingUpdateFilePath
+        ?: (appUpdatePhase.value as? AppUpdatePhase.ReadyToInstall)?.filePath
+        ?: (appUpdatePhase.value as? AppUpdatePhase.NeedsInstallPermission)?.filePath
+        ?: return
+    val file = File(path)
+    if (!file.exists()) {
+      appUpdatePhase.value = AppUpdatePhase.Error("Файл обновления не найден")
+      return
+    }
+    triggerInstallForFile(file)
+  }
+
+  fun cancelForceUpdate() {
+    updateJob?.cancel()
+    updateJob = null
+    appUpdatePhase.value = AppUpdatePhase.Idle
+  }
+
+  fun dismissUpdateDialog() {
+    if (appUpdatePhase.value !is AppUpdatePhase.Downloading) {
+      appUpdatePhase.value = AppUpdatePhase.Idle
     }
   }
 
@@ -1191,11 +1621,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val isAppearanceOpen: Boolean,
     val isWeatherSettingsOpen: Boolean,
     val configuringHdmiInput: HdmiInputItem?,
+    val isCameraSettingsOpen: Boolean,
+  )
+
+  private data class CameraPlaylistSnapshot(
+    val playlist: List<CameraEntry>,
+    val activeIndex: Int,
+    val isLoading: Boolean,
+    val error: String?,
+    val isSelectionOpen: Boolean,
   )
 
   private data class WeatherDemoSnapshot(
     val active: Boolean,
     val index: Int,
     val homeResetTick: Int,
+    val appUpdatePhase: AppUpdatePhase,
   )
+
+  companion object {
+    const val FORCE_UPDATE_APK_URL =
+      "https://github.com/Gismetio/ViturTV/releases/download/latest/app-debug.apk"
+  }
 }

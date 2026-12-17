@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.example.model.AppItem
+import com.example.model.CameraEntry
 import com.example.model.HdmiInputItem
 import com.example.model.InputIconType
 import com.example.model.PreviewArtKind
@@ -24,9 +25,8 @@ import com.example.model.WeatherDayPoint
 import com.example.model.WeatherHourPoint
 import com.example.model.WeatherInfo
 import java.net.URLEncoder
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -2578,14 +2578,39 @@ class TvAppRepository(private val context: Context) {
     )
   }
 
-  suspend fun probeCameraStream(url: String): StreamResolution =
+  data class CameraPlaylistFetchResult(
+    val entries: List<CameraEntry>,
+    val fallbackResolution: StreamResolution,
+  )
+
+  fun buildStableCameraId(streamUrl: String, occurrenceIndex: Int = 0): String {
+    val base = streamUrl.trim().substringBefore('?')
+    return if (occurrenceIndex <= 0) base else "$base#$occurrenceIndex"
+  }
+
+  private fun inferStreamKindForUrl(streamUrl: String): StreamKind =
+    if (streamUrl.contains(".m3u8", ignoreCase = true) ||
+      (!streamUrl.endsWith(".mp4", ignoreCase = true) &&
+        !streamUrl.endsWith(".webm", ignoreCase = true) &&
+        !streamUrl.startsWith("rtsp://", ignoreCase = true))
+    ) {
+      StreamKind.EXOPLAYER_HLS
+    } else {
+      StreamKind.EXOPLAYER_MEDIA
+    }
+
+  suspend fun probeCameraPlaylist(url: String): CameraPlaylistFetchResult =
     withContext(Dispatchers.IO) {
       val trimmed = url.trim()
       if (trimmed.isEmpty()) {
-        return@withContext StreamResolution(
-          url = trimmed,
-          kind = StreamKind.ERROR,
-          errorMessage = "URL камеры не задан",
+        return@withContext CameraPlaylistFetchResult(
+          entries = emptyList(),
+          fallbackResolution =
+            StreamResolution(
+              url = trimmed,
+              kind = StreamKind.ERROR,
+              errorMessage = "URL камеры не задан",
+            ),
         )
       }
 
@@ -2594,18 +2619,28 @@ class TvAppRepository(private val context: Context) {
         trimmed.endsWith(".webm", ignoreCase = true) ||
         trimmed.endsWith(".ts", ignoreCase = true)
       ) {
-        return@withContext StreamResolution(
-          url = trimmed,
-          kind = StreamKind.EXOPLAYER_MEDIA,
-          contentType = "video/stream",
+        val entry = CameraEntry(id = buildStableCameraId(trimmed), title = "Камера 1", streamUrl = trimmed)
+        return@withContext CameraPlaylistFetchResult(
+          entries = listOf(entry),
+          fallbackResolution =
+            StreamResolution(
+              url = trimmed,
+              kind = StreamKind.EXOPLAYER_MEDIA,
+              contentType = "video/stream",
+            ),
         )
       }
 
       if (trimmed.contains(".m3u8", ignoreCase = true)) {
-        return@withContext StreamResolution(
-          url = trimmed,
-          kind = StreamKind.EXOPLAYER_HLS,
-          contentType = "application/vnd.apple.mpegurl",
+        val entry = CameraEntry(id = buildStableCameraId(trimmed), title = "Камера 1", streamUrl = trimmed)
+        return@withContext CameraPlaylistFetchResult(
+          entries = listOf(entry),
+          fallbackResolution =
+            StreamResolution(
+              url = trimmed,
+              kind = StreamKind.EXOPLAYER_HLS,
+              contentType = "application/vnd.apple.mpegurl",
+            ),
         )
       }
 
@@ -2628,24 +2663,116 @@ class TvAppRepository(private val context: Context) {
             val peekedBytes =
               if (source != null) {
                 val peek = source.peek()
-                peek.request(32_768L)
-                val size = minOf(peek.buffer.size, 32_768L)
+                peek.request(262_144L)
+                val size = minOf(peek.buffer.size, 262_144L)
                 peek.buffer.clone().readByteArray(size)
               } else {
                 ByteArray(0)
               }
             val snippet = String(peekedBytes, Charsets.UTF_8)
-            parseStreamResponse(snippet = snippet, contentType = contentType, finalUrl = finalUrl)
+            val trimmedSnippet = snippet.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+
+            if (!trimmedSnippet.contains("#EXT-X-") &&
+              (trimmedSnippet.startsWith("#EXTM3U", ignoreCase = true) ||
+                trimmedSnippet.contains("#EXTINF:", ignoreCase = true) ||
+                contentType.contains("mpegurl") ||
+                contentType.contains("x-m3u"))
+            ) {
+              val playlist = parseCameraPlaylist(trimmedSnippet, finalUrl)
+              if (playlist.isNotEmpty()) {
+                val first = playlist.first()
+                return@use CameraPlaylistFetchResult(
+                  entries = playlist,
+                  fallbackResolution =
+                    StreamResolution(
+                      url = first.streamUrl,
+                      kind = inferStreamKindForUrl(first.streamUrl),
+                      contentType = "application/vnd.apple.mpegurl",
+                    ),
+                )
+              }
+            }
+
+            val resolved = parseStreamResponse(snippet = snippet, contentType = contentType, finalUrl = finalUrl)
+            val entries =
+              if (resolved.kind != StreamKind.ERROR && resolved.url.isNotBlank()) {
+                listOf(
+                  CameraEntry(
+                    id = buildStableCameraId(resolved.url),
+                    title = "Камера 1",
+                    streamUrl = resolved.url,
+                  )
+                )
+              } else {
+                emptyList()
+              }
+            CameraPlaylistFetchResult(entries = entries, fallbackResolution = resolved)
           }
         }
         .getOrElse { err ->
-          StreamResolution(
-            url = trimmed,
-            kind = StreamKind.ERROR,
-            errorMessage = "Не удалось получить поток камеры: ${err.localizedMessage ?: "ошибка сети"}",
+          CameraPlaylistFetchResult(
+            entries = emptyList(),
+            fallbackResolution =
+              StreamResolution(
+                url = trimmed,
+                kind = StreamKind.ERROR,
+                errorMessage = "Не удалось получить поток камеры: ${err.localizedMessage ?: "ошибка сети"}",
+              ),
           )
         }
     }
+
+  fun parseCameraPlaylist(body: String, baseUrl: String): List<CameraEntry> {
+    val base = baseUrl.toHttpUrlOrNull()
+    val entries = mutableListOf<CameraEntry>()
+    val idOccurrences = HashMap<String, Int>()
+    var pendingTitle: String? = null
+
+    for (rawLine in body.lineSequence()) {
+      val line = rawLine.trim()
+      if (line.isEmpty()) continue
+      if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+        val commaIdx = line.indexOf(',')
+        pendingTitle =
+          if (commaIdx >= 0) {
+            line.substring(commaIdx + 1).trim().takeIf { it.isNotEmpty() }
+          } else {
+            null
+          }
+        continue
+      }
+      if (line.startsWith("#")) continue
+
+      val streamUrl =
+        if (line.startsWith("http://", true) ||
+          line.startsWith("https://", true) ||
+          line.startsWith("rtsp://", true)
+        ) {
+          line
+        } else {
+          base?.resolve(line)?.toString()
+        }
+
+      if (streamUrl.isNullOrBlank()) {
+        pendingTitle = null
+        continue
+      }
+
+      val baseId = buildStableCameraId(streamUrl)
+      val count = idOccurrences[baseId] ?: 0
+      idOccurrences[baseId] = count + 1
+      val stableId = buildStableCameraId(streamUrl, count)
+      val title = pendingTitle ?: "Камера ${entries.size + 1}"
+      pendingTitle = null
+
+      entries.add(CameraEntry(id = stableId, title = title, streamUrl = streamUrl))
+    }
+
+    return entries
+  }
+
+  suspend fun probeCameraStream(url: String): StreamResolution =
+    probeCameraPlaylist(url).fallbackResolution
 
   fun parseStreamResponse(snippet: String, contentType: String, finalUrl: String): StreamResolution {
     val trimmedSnippet = snippet.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
@@ -2780,9 +2907,11 @@ class TvAppRepository(private val context: Context) {
           val windMs = Math.round(current.optDouble("wind_speed_10m", 4.0)).toInt().coerceAtLeast(0)
           val code = current.optInt("weather_code", 3)
 
-          val ruLocale = Locale("ru", "RU")
-          val dateFmt = DateTimeFormatter.ofPattern("d MMM", ruLocale)
-          val dayFmt = DateTimeFormatter.ofPattern("EEEE", ruLocale)
+          val ruLocale = Locale.forLanguageTag("ru-RU")
+          val dateFmt = SimpleDateFormat("d MMM", ruLocale)
+          val dayFmt = SimpleDateFormat("EEEE", ruLocale)
+          val ymdFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+          val nowHourFmt = SimpleDateFormat("yyyy-MM-dd'T'HH", Locale.US)
 
           val hourlyPoints = mutableListOf<WeatherHourPoint>()
           val hourlyObj = weatherJson.optJSONObject("hourly")
@@ -2791,7 +2920,7 @@ class TvAppRepository(private val context: Context) {
             val hTemps = hourlyObj.optJSONArray("temperature_2m")
             val hCodes = hourlyObj.optJSONArray("weather_code")
             if (hTimes != null && hTemps != null && hCodes != null) {
-              val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH"))
+              val nowStr = nowHourFmt.format(Date())
               var startIdx = 0
               for (i in 0 until hTimes.length()) {
                 val tStr = hTimes.optString(i)
@@ -2823,16 +2952,16 @@ class TvAppRepository(private val context: Context) {
             val dPop = dailyObj.optJSONArray("precipitation_probability_max")
             if (dTimes != null && dCodes != null && dMax != null && dMin != null) {
               for (i in 0 until minOf(7, dTimes.length())) {
-                val parsedDate = runCatching { LocalDate.parse(dTimes.optString(i)) }.getOrNull()
+                val parsedDate = runCatching { ymdFmt.parse(dTimes.optString(i)) }.getOrNull()
                 val dayLabel =
                   when (i) {
                     0 -> "Сегодня"
                     1 -> "Завтра"
                     else ->
-                      parsedDate?.format(dayFmt)?.replaceFirstChar { it.uppercase(ruLocale) }
+                      parsedDate?.let { dayFmt.format(it).replaceFirstChar { ch -> ch.uppercase(ruLocale) } }
                         ?: "День ${i + 1}"
                   }
-                val dateLabel = parsedDate?.format(dateFmt)?.trimEnd('.') ?: dTimes.optString(i)
+                val dateLabel = parsedDate?.let { dateFmt.format(it).trimEnd('.') } ?: dTimes.optString(i)
                 val maxT = Math.round(dMax.optDouble(i, temp.toDouble())).toInt()
                 val minT = Math.round(dMin.optDouble(i, (temp - 3).toDouble())).toInt()
                 val dCode = dCodes.optInt(i, code)

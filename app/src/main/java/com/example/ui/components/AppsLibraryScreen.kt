@@ -384,13 +384,11 @@ private fun AppLibraryCard(
           val s = 1f + 0.042f * focusProgress
           scaleX = s
           scaleY = s
+          shape = AppCardShape
+          clip = true
         }
         .drawBehind {
-          val cornerPx = 14.dp.toPx()
-          drawRoundRect(
-            color = lerp(glassBg, glassStrongBg, focusProgress),
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-          )
+          drawRect(color = lerp(glassBg, glassStrongBg, focusProgress))
         }
         .drawWithContent {
           drawContent()
@@ -509,9 +507,9 @@ private fun AppLibraryCard(
     }
 
     NewYearSnowCap(
-      seed = app.id.hashCode(),
       cornerRadius = 14.dp,
-      modifier = Modifier.fillMaxWidth().height(11.dp).offset(y = (-5).dp).align(Alignment.TopCenter),
+      seed = app.id.hashCode(),
+      modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
     )
   }
 }

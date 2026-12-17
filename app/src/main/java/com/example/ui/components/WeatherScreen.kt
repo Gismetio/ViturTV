@@ -3,9 +3,7 @@ package com.example.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -29,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,16 +68,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,9 +90,8 @@ import com.example.model.WeatherDayPoint
 import com.example.model.WeatherHourPoint
 import com.example.model.WeatherInfo
 import com.example.ui.theme.ViturTheme
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -115,9 +108,9 @@ val LocalNewYearMode = compositionLocalOf { false }
  */
 @Composable
 fun NewYearSnowCap(
-  seed: Int = 0,
-  cornerRadius: Dp = 14.dp,
+  cornerRadius: Dp = 16.dp,
   modifier: Modifier = Modifier,
+  seed: Int = 0,
 ) {
   if (!LocalNewYearMode.current) return
 
@@ -139,49 +132,42 @@ fun NewYearSnowCap(
     )
   }
 
+  val randomSeed = remember(seed, cornerRadius) {
+    val raw = seed * 31 + (cornerRadius.value * 100).toInt()
+    raw and 0x7FFFFFFF
+  }
+
   Box(
     modifier =
       modifier
-        .graphicsLayer { }
+        .graphicsLayer { translationY = -1.5.dp.toPx() }
+        .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
         .drawWithCache {
           val w = size.width
           val h = size.height
           if (w <= 0f || h <= 0f) {
             onDrawBehind {}
           } else {
-            val r = kotlin.math.abs(seed)
-            val variant = r % 5
-            val maxThick = (h * 0.72f).coerceAtMost(10.dp.toPx())
-            val segments = (w / 26.dp.toPx()).toInt().coerceIn(6, 16)
+            val effectiveSeed = (randomSeed xor w.toInt()) and 0x7FFFFFFF
+            val rng = Random(effectiveSeed)
+            val maxThick = (h * 0.72f).coerceAtMost(9.5.dp.toPx())
+            val segments = (w / 28.dp.toPx()).toInt().coerceIn(6, 16)
             val segW = w / segments
-
-            // Unique random frequency & phase based on seed
-            val freq = 1.25f + (r % 7) * 0.16f
-            val phase = (r % 31) * 0.20f
-            val depthScale = 0.82f + ((r / 7) % 5) * 0.08f
+            val phase = rng.nextFloat() * 6.28f
+            val waveWeights = FloatArray(segments) { 0.55f + rng.nextFloat() * 0.65f }
+            val endWeights = FloatArray(segments) { 0.35f + rng.nextFloat() * 0.45f }
 
             val shadowPath = Path().apply {
               moveTo(0f, 0f)
               lineTo(w, 0f)
-              lineTo(w, maxThick * 0.76f)
+              lineTo(w, maxThick * 0.72f)
               for (i in segments - 1 downTo 0) {
                 val xMid = (i + 0.5f) * segW
                 val xStart = i * segW
-                val normX = (i.toFloat() / segments)
-
-                // Organic per-seed topology weighting:
-                val moundWeight = when (variant) {
-                  0 -> 0.75f + 0.55f * (1f - normX) // Left drift
-                  1 -> 0.75f + 0.50f * sin(normX * 6.28f + 1.57f) // Twin mounds
-                  2 -> 0.70f + 0.60f * sin(normX * 3.14f) // Center crest
-                  3 -> 0.80f + 0.40f * sin(normX * 9.42f) // Rolling mounds
-                  else -> 0.75f + 0.55f * normX // Right drift
-                }
-
-                val waveDepth = maxThick * depthScale * moundWeight *
-                  (0.85f + 0.22f * sin(i * freq + phase))
-                val endDepth = maxThick * depthScale * moundWeight *
-                  (0.60f + 0.18f * cos(i * (freq * 0.85f) + phase))
+                val waveDepth =
+                  maxThick * (0.76f + 0.24f * waveWeights[i] + 0.14f * sin((i * 1.45 + phase)).toFloat())
+                val endDepth =
+                  maxThick * (0.56f + 0.20f * endWeights[i] + 0.10f * cos((i * 1.15 + phase)).toFloat())
                 quadraticTo(xMid, waveDepth, xStart, endDepth)
               }
               close()
@@ -190,63 +176,45 @@ fun NewYearSnowCap(
             val driftPath = Path().apply {
               moveTo(0f, 0f)
               lineTo(w, 0f)
-              lineTo(w, maxThick * 0.58f)
+              lineTo(w, maxThick * 0.56f)
               for (i in segments - 1 downTo 0) {
                 val xMid = (i + 0.5f) * segW
                 val xStart = i * segW
-                val normX = (i.toFloat() / segments)
-
-                val moundWeight = when (variant) {
-                  0 -> 0.75f + 0.55f * (1f - normX)
-                  1 -> 0.75f + 0.50f * sin(normX * 6.28f + 1.57f)
-                  2 -> 0.70f + 0.60f * sin(normX * 3.14f)
-                  3 -> 0.80f + 0.40f * sin(normX * 9.42f)
-                  else -> 0.75f + 0.55f * normX
-                }
-
-                val waveDepth = maxThick * depthScale * moundWeight *
-                  (0.70f + 0.22f * sin(i * freq + phase))
-                val endDepth = maxThick * depthScale * moundWeight *
-                  (0.48f + 0.16f * cos(i * (freq * 0.85f) + phase))
+                val waveDepth =
+                  maxThick * (0.64f + 0.24f * waveWeights[i] + 0.14f * sin((i * 1.45 + phase)).toFloat())
+                val endDepth =
+                  maxThick * (0.42f + 0.18f * endWeights[i] + 0.10f * cos((i * 1.15 + phase)).toFloat())
                 quadraticTo(xMid, waveDepth, xStart, endDepth)
               }
               close()
             }
 
             val rimY = 0.8.dp.toPx()
-            val rimStroke = 1.4.dp.toPx()
-            val glintCount = (w / 36.dp.toPx()).toInt().coerceIn(3, 14)
-            val bigRadius = 1.30.dp.toPx()
-            val smallRadius = 0.90.dp.toPx()
-
-            val glintX = FloatArray(glintCount)
-            val glintY = FloatArray(glintCount)
-            val glintR = FloatArray(glintCount)
-
-            for (i in 0 until glintCount) {
-              val pseudoRand = ((r * 13 + i * 37) % 100) / 100f
-              glintX[i] = ((i + 0.35f + pseudoRand * 0.3f) / glintCount) * w
-              glintY[i] = maxThick * (0.20f + 0.16f * ((i + (r % 3)) % 3))
-              glintR[i] = if ((i + r) % 2 == 0) bigRadius else smallRadius
-            }
-
-            val rimColor = Color(0xD9FFFFFF)
-            val glintColor = Color(0xB8FFFFFF)
+            val rimStroke = 1.6.dp.toPx()
+            val glintCount = (w / 34.dp.toPx()).toInt().coerceIn(3, 18)
+            val bigRadius = 1.35.dp.toPx()
+            val smallRadius = 0.95.dp.toPx()
+            val glints =
+              Array(glintCount) { i ->
+                val gx = ((i + 0.25f + rng.nextFloat() * 0.5f) / glintCount) * w
+                val gy = maxThick * (0.20f + rng.nextFloat() * 0.28f)
+                Triple(gx, gy, if (i % 2 == 0) bigRadius else smallRadius)
+              }
 
             onDrawBehind {
               drawPath(path = shadowPath, brush = frostGlowBrush)
               drawPath(path = driftPath, brush = snowTopBrush)
               drawLine(
-                color = rimColor,
+                color = Color(0xD9FFFFFF),
                 start = Offset(0f, rimY),
                 end = Offset(w, rimY),
                 strokeWidth = rimStroke,
               )
-              for (i in 0 until glintCount) {
+              for (glint in glints) {
                 drawCircle(
-                  color = glintColor,
-                  radius = glintR[i],
-                  center = Offset(glintX[i], glintY[i]),
+                  color = Color(0xB8FFFFFF),
+                  radius = glint.third,
+                  center = Offset(glint.first, glint.second),
                 )
               }
             }
@@ -283,17 +251,23 @@ fun WeatherScreen(
 
   val baseTemp = weather.temperatureCelsius
   val condition = weather.conditionText
-  val ruLocale = remember { Locale("ru", "RU") }
+  val ruLocale = remember { Locale.forLanguageTag("ru-RU") }
 
   val hourlyList =
-    remember(weather.hourly, baseTemp, condition) {
+    remember(weather.hourly, baseTemp, condition, ruLocale) {
       if (weather.hourly.isNotEmpty()) {
         weather.hourly
       } else {
-        val now = LocalTime.now()
-        val timeFmt = DateTimeFormatter.ofPattern("HH:00")
+        val baseCal = Calendar.getInstance()
+        val timeFmt = SimpleDateFormat("HH:00", ruLocale)
         listOf(0, 3, 6, 9, 12, 15, 18, 21, 24).mapIndexed { idx, offsetH ->
-          val label = if (idx == 0) "Сейчас" else now.plusHours(offsetH.toLong()).format(timeFmt)
+          val label =
+            if (idx == 0) {
+              "Сейчас"
+            } else {
+              val cal = (baseCal.clone() as Calendar).apply { add(Calendar.HOUR_OF_DAY, offsetH) }
+              timeFmt.format(cal.time)
+            }
           val delta =
             when (idx) {
               0 -> 0
@@ -313,20 +287,20 @@ fun WeatherScreen(
     }
 
   val weeklyList =
-    remember(weather.daily, baseTemp, condition) {
+    remember(weather.daily, baseTemp, condition, ruLocale) {
       if (weather.daily.isNotEmpty()) {
         weather.daily
       } else {
-        val today = LocalDate.now()
-        val dateFmt = DateTimeFormatter.ofPattern("d MMM", ruLocale)
-        val dayFmt = DateTimeFormatter.ofPattern("EEEE", ruLocale)
+        val todayCal = Calendar.getInstance()
+        val dateFmt = SimpleDateFormat("d MMM", ruLocale)
+        val dayFmt = SimpleDateFormat("EEEE", ruLocale)
         (0 until 7).map { i ->
-          val d = today.plusDays(i.toLong())
+          val dayCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, i) }
           val name =
             when (i) {
               0 -> "Сегодня"
               1 -> "Завтра"
-              else -> d.format(dayFmt).replaceFirstChar { it.uppercase(ruLocale) }
+              else -> dayFmt.format(dayCal.time).replaceFirstChar { it.uppercase(ruLocale) }
             }
           val cond =
             when (i) {
@@ -350,7 +324,7 @@ fun WeatherScreen(
             }
           WeatherDayPoint(
             dayName = name,
-            date = d.format(dateFmt).trimEnd('.'),
+            date = dateFmt.format(dayCal.time).trimEnd('.'),
             tempMax = baseTemp + (2 - (i % 3)),
             tempMin = baseTemp - (3 + (i % 2)),
             condition = cond,
@@ -549,9 +523,8 @@ fun WeatherScreen(
             }
 
             NewYearSnowCap(
-              seed = 101,
               cornerRadius = 24.dp,
-              modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-6).dp).align(Alignment.TopCenter),
+              modifier = Modifier.fillMaxWidth().height(16.dp).align(Alignment.TopCenter),
             )
           }
         }
@@ -613,9 +586,8 @@ fun WeatherScreen(
                     )
                   }
                   NewYearSnowCap(
-                    seed = item.time.hashCode(),
                     cornerRadius = 16.dp,
-                    modifier = Modifier.fillMaxWidth().height(10.dp).offset(y = (-5).dp).align(Alignment.TopCenter),
+                    modifier = Modifier.fillMaxWidth().height(10.dp).align(Alignment.TopCenter),
                   )
                 }
               }
@@ -699,9 +671,8 @@ fun WeatherScreen(
                     }
                   }
                   NewYearSnowCap(
-                    seed = 202,
                     cornerRadius = 22.dp,
-                    modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-6).dp).align(Alignment.TopCenter),
+                    modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
                   )
                 }
               }
@@ -1068,9 +1039,8 @@ private fun ThreeDayForecastCard(
         }
       }
       NewYearSnowCap(
-        seed = day.date.hashCode(),
         cornerRadius = 20.dp,
-        modifier = Modifier.fillMaxWidth().height(11.dp).offset(y = (-5).dp).align(Alignment.TopCenter),
+        modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
       )
     }
   }
@@ -1351,68 +1321,39 @@ private data class SunMoteParticle(
   val seed: Float,
 )
 
-@Composable
-fun WeatherAnimatedOverlay(
-  effect: WeatherEffectType,
-  modifier: Modifier = Modifier,
-) {
-  var timeSec by remember { mutableFloatStateOf(0f) }
-
-  LaunchedEffect(Unit) {
-    var lastNanos = 0L
-    while (isActive) {
-      withFrameNanos { now ->
-        if (lastNanos > 0L) {
-          val dt = (now - lastNanos) / 1_000_000_000f
-          timeSec += dt
-        }
-        lastNanos = now
-      }
-    }
-  }
-
-  val snowCount = 38
-  val snowInitialX = remember { FloatArray(snowCount) }
-  val snowSpeed = remember { FloatArray(snowCount) }
-  val snowSwayFreq = remember { FloatArray(snowCount) }
-  val snowSwayAmp = remember { FloatArray(snowCount) }
-  val snowRadius = remember { FloatArray(snowCount) }
-  val snowAlpha = remember { FloatArray(snowCount) }
-  val snowSeed = remember { FloatArray(snowCount) }
-
-  remember {
+private class WeatherOverlayParticles {
+  val snowflakes = run {
     val rand = Random(42)
-    for (i in 0 until snowCount) {
-      val isNear = i % 4 == 0
-      snowInitialX[i] = rand.nextFloat()
-      snowSpeed[i] = if (isNear) 0.085f + rand.nextFloat() * 0.07f else 0.040f + rand.nextFloat() * 0.055f
-      snowSwayFreq[i] = 0.8f + rand.nextFloat() * 1.5f
-      snowSwayAmp[i] = if (isNear) 22f + rand.nextFloat() * 24f else 10f + rand.nextFloat() * 18f
-      snowRadius[i] = if (isNear) 3.6f + rand.nextFloat() * 2.4f else 1.8f + rand.nextFloat() * 2.5f
-      snowAlpha[i] = if (isNear) 0.48f + rand.nextFloat() * 0.32f else 0.25f + rand.nextFloat() * 0.35f
-      snowSeed[i] = rand.nextFloat() * 100f
-    }
-    Unit
-  }
-
-  val snowColor = remember { Color(0xFFF8FAFC) }
-
-  val raindrops = remember {
-    val rand = Random(101)
-    List(110) {
-      RainParticle(
-        xRatio = rand.nextFloat(),
-        speed = 0.72f + rand.nextFloat() * 0.75f,
-        length = 20f + rand.nextFloat() * 28f,
-        alpha = 0.24f + rand.nextFloat() * 0.46f,
+    List(56) { idx ->
+      val isNear = idx % 5 == 0
+      SnowflakeParticle(
+        initialX = rand.nextFloat(),
+        speed = if (isNear) 0.09f + rand.nextFloat() * 0.08f else 0.045f + rand.nextFloat() * 0.07f,
+        swayFreq = 0.8f + rand.nextFloat() * 1.6f,
+        swayAmp = if (isNear) 22f + rand.nextFloat() * 24f else 11f + rand.nextFloat() * 18f,
+        radius = if (isNear) 4.0f + rand.nextFloat() * 2.8f else 1.8f + rand.nextFloat() * 3.0f,
+        alpha = if (isNear) 0.50f + rand.nextFloat() * 0.35f else 0.28f + rand.nextFloat() * 0.45f,
         seed = rand.nextFloat() * 100f,
       )
     }
   }
 
-  val clouds = remember {
+  val raindrops = run {
+    val rand = Random(101)
+    List(80) {
+      RainParticle(
+        xRatio = rand.nextFloat(),
+        speed = 0.72f + rand.nextFloat() * 0.75f,
+        length = 20f + rand.nextFloat() * 26f,
+        alpha = 0.24f + rand.nextFloat() * 0.44f,
+        seed = rand.nextFloat() * 100f,
+      )
+    }
+  }
+
+  val clouds = run {
     val rand = Random(777)
-    List(7) {
+    List(6) {
       CloudParticle(
         initialX = rand.nextFloat(),
         yRatio = 0.08f + rand.nextFloat() * 0.78f,
@@ -1425,9 +1366,9 @@ fun WeatherAnimatedOverlay(
     }
   }
 
-  val fogBanks = remember {
+  val fogBanks = run {
     val rand = Random(515)
-    List(9) {
+    List(7) {
       CloudParticle(
         initialX = rand.nextFloat(),
         yRatio = 0.25f + rand.nextFloat() * 0.72f,
@@ -1440,48 +1381,77 @@ fun WeatherAnimatedOverlay(
     }
   }
 
-  val sunMotes = remember {
+  val sunMotes = run {
     val rand = Random(999)
-    List(28) {
+    List(22) {
       SunMoteParticle(
         xRatio = rand.nextFloat(),
         speed = 0.03f + rand.nextFloat() * 0.06f,
-        radius = 2.0f + rand.nextFloat() * 3.8f,
+        radius = 2.0f + rand.nextFloat() * 3.6f,
         alpha = 0.24f + rand.nextFloat() * 0.45f,
         seed = rand.nextFloat() * 100f,
       )
     }
   }
 
-  // Zero-allocation unit radial brushes centered at Offset.Zero (radius = 250f, scaled per particle)
-  val unitCloudBrush = remember {
+  val unitCloudBrush =
     Brush.radialGradient(
       colors = listOf(Color(0xFFECF4FF), Color(0x88CBD5E1), Color.Transparent),
       center = Offset.Zero,
       radius = 250f,
     )
-  }
-  val unitFogBrush = remember {
+  val unitFogBrush =
     Brush.radialGradient(
       colors = listOf(Color(0xFFE2E8F0), Color(0x99CBD5E1), Color(0x2294A3B8), Color.Transparent),
       center = Offset.Zero,
       radius = 250f,
     )
-  }
-  val unitSunBrush = remember {
+  val unitSunBrush =
     Brush.radialGradient(
       colors = listOf(Color(0x66FBBF24), Color(0x2DF59E0B), Color.Transparent),
       center = Offset.Zero,
       radius = 250f,
     )
-  }
-  val unitFlashGlowBrush = remember {
+  val unitFlashGlowBrush =
     Brush.radialGradient(
       colors = listOf(Color(0xCCBAE6FD), Color(0x557C3AED), Color.Transparent),
       center = Offset.Zero,
       radius = 250f,
     )
+
+  val fogPath = Path()
+  val mainBoltPath = Path()
+  val branchBoltPath1 = Path()
+  val branchBoltPath2 = Path()
+}
+
+@Composable
+fun WeatherAnimatedOverlay(
+  effect: WeatherEffectType,
+  modifier: Modifier = Modifier,
+) {
+  var timeSec by remember { mutableFloatStateOf(0f) }
+
+  LaunchedEffect(effect) {
+    var lastNanos = 0L
+    var lastEmitNanos = 0L
+    val minFrameStepNanos = 15_500_000L // Cap overlay animation updates at ~60 FPS
+    while (isActive) {
+      withFrameNanos { now ->
+        if (lastNanos > 0L && now - lastEmitNanos >= minFrameStepNanos) {
+          val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+          timeSec += dt
+          lastEmitNanos = now
+          lastNanos = now
+        } else if (lastNanos == 0L) {
+          lastNanos = now
+          lastEmitNanos = now
+        }
+      }
+    }
   }
+
+  val particles = remember { WeatherOverlayParticles() }
 
   var lightningFlashAlpha by remember { mutableFloatStateOf(0f) }
   var lightningX by remember { mutableFloatStateOf(0.5f) }
@@ -1512,34 +1482,27 @@ fun WeatherAnimatedOverlay(
     }
   }
 
-  val fogPath = remember { Path() }
-  val mainBoltPath = remember { Path() }
-  val branchBoltPath1 = remember { Path() }
-  val branchBoltPath2 = remember { Path() }
-
-  Canvas(modifier = modifier.graphicsLayer { }) {
+  Canvas(modifier = modifier) {
     val width = size.width
     val height = size.height
     if (width <= 0f || height <= 0f) return@Canvas
 
     when (effect) {
       WeatherEffectType.SNOW -> {
-        val t = timeSec
-        for (i in 0 until snowCount) {
-          val y = ((t * snowSpeed[i] + snowSeed[i]) % 1.12f - 0.06f) * height
-          val sway = sin(t * snowSwayFreq[i] + snowSeed[i]) * snowSwayAmp[i]
-          val x = (snowInitialX[i] * width + sway).coerceIn(0f, width)
+        particles.snowflakes.forEach { flake ->
+          val y = ((timeSec * flake.speed + flake.seed) % 1.15f - 0.08f) * height
+          val sway = sin((timeSec * flake.swayFreq + flake.seed).toDouble()).toFloat() * flake.swayAmp
+          val x = (flake.initialX * width + sway).coerceIn(0f, width)
           drawCircle(
-            color = snowColor,
-            radius = snowRadius[i],
+            color = Color(0xFFF8FAFC).copy(alpha = flake.alpha),
+            radius = flake.radius,
             center = Offset(x, y),
-            alpha = snowAlpha[i],
           )
         }
       }
 
       WeatherEffectType.RAIN -> {
-        raindrops.forEach { drop ->
+        particles.raindrops.forEach { drop ->
           val y = ((timeSec * drop.speed + drop.seed) % 1.2f - 0.12f) * height
           val x = drop.xRatio * width
           drawLine(
@@ -1552,14 +1515,12 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.THUNDERSTORM -> {
-        // Subtle moody storm darkening veil across whole screen
         drawRect(
           color = Color(0xFF040814).copy(alpha = 0.24f),
           size = size,
         )
 
-        // Heavy fast diagonal storm rain across whole screen
-        raindrops.forEach { drop ->
+        particles.raindrops.forEach { drop ->
           val y = ((timeSec * (drop.speed * 1.45f) + drop.seed) % 1.2f - 0.12f) * height
           val x = ((drop.xRatio * width - (timeSec * 45f)) % width + width) % width
           drawLine(
@@ -1572,19 +1533,17 @@ fun WeatherAnimatedOverlay(
 
         if (lightningFlashAlpha > 0.01f) {
           val lx = lightningX * width
-          // Full-screen atmospheric lightning flash
           drawRect(
             color = Color(0xFFCFFAFE).copy(alpha = (lightningFlashAlpha * 0.28f).coerceAtMost(0.30f)),
             size = size,
           )
 
-          // Top storm cloud glow around lightning origin
           withTransform({
             translate(left = lx, top = height * 0.08f)
             scale(scaleX = (width * 0.45f) / 250f, scaleY = (height * 0.35f) / 250f, pivot = Offset.Zero)
           }) {
             drawCircle(
-              brush = unitFlashGlowBrush,
+              brush = particles.unitFlashGlowBrush,
               radius = 250f,
               center = Offset.Zero,
               alpha = lightningFlashAlpha.coerceIn(0f, 1f),
@@ -1599,54 +1558,52 @@ fun WeatherAnimatedOverlay(
           val p4 = Offset(lx + 38f * dir, height * 0.67f)
           val p5 = Offset(lx - 14f * dir, height * 0.88f)
 
-          mainBoltPath.reset()
-          mainBoltPath.moveTo(p0.x, p0.y)
-          mainBoltPath.lineTo(p1.x, p1.y)
-          mainBoltPath.lineTo(p2.x, p2.y)
-          mainBoltPath.lineTo(p3.x, p3.y)
-          mainBoltPath.lineTo(p4.x, p4.y)
-          mainBoltPath.lineTo(p5.x, p5.y)
+          particles.mainBoltPath.reset()
+          particles.mainBoltPath.moveTo(p0.x, p0.y)
+          particles.mainBoltPath.lineTo(p1.x, p1.y)
+          particles.mainBoltPath.lineTo(p2.x, p2.y)
+          particles.mainBoltPath.lineTo(p3.x, p3.y)
+          particles.mainBoltPath.lineTo(p4.x, p4.y)
+          particles.mainBoltPath.lineTo(p5.x, p5.y)
 
-          branchBoltPath1.reset()
-          branchBoltPath1.moveTo(p2.x, p2.y)
-          branchBoltPath1.lineTo(p2.x + 68f * dir, height * 0.42f)
-          branchBoltPath1.lineTo(p2.x + 108f * dir, height * 0.56f)
+          particles.branchBoltPath1.reset()
+          particles.branchBoltPath1.moveTo(p2.x, p2.y)
+          particles.branchBoltPath1.lineTo(p2.x + 68f * dir, height * 0.42f)
+          particles.branchBoltPath1.lineTo(p2.x + 108f * dir, height * 0.56f)
 
-          branchBoltPath2.reset()
-          branchBoltPath2.moveTo(p3.x, p3.y)
-          branchBoltPath2.lineTo(p3.x - 62f * dir, height * 0.61f)
-          branchBoltPath2.lineTo(p3.x - 94f * dir, height * 0.74f)
+          particles.branchBoltPath2.reset()
+          particles.branchBoltPath2.moveTo(p3.x, p3.y)
+          particles.branchBoltPath2.lineTo(p3.x - 62f * dir, height * 0.61f)
+          particles.branchBoltPath2.lineTo(p3.x - 94f * dir, height * 0.74f)
 
           val boltAlpha = lightningFlashAlpha.coerceIn(0f, 1f)
-          // Wide outer electric cyan glow
           drawPath(
-            path = mainBoltPath,
+            path = particles.mainBoltPath,
             color = Color(0xFF38BDF8).copy(alpha = boltAlpha * 0.45f),
             style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
-            path = branchBoltPath1,
+            path = particles.branchBoltPath1,
             color = Color(0xFF38BDF8).copy(alpha = boltAlpha * 0.35f),
             style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
-            path = branchBoltPath2,
+            path = particles.branchBoltPath2,
             color = Color(0xFF818CF8).copy(alpha = boltAlpha * 0.32f),
             style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
-          // Bright crisp plasma core
           drawPath(
-            path = mainBoltPath,
+            path = particles.mainBoltPath,
             color = Color.White.copy(alpha = boltAlpha),
             style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
-            path = branchBoltPath1,
+            path = particles.branchBoltPath1,
             color = Color(0xFFE0F2FE).copy(alpha = boltAlpha * 0.88f),
             style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
-            path = branchBoltPath2,
+            path = particles.branchBoltPath2,
             color = Color(0xFFE0F2FE).copy(alpha = boltAlpha * 0.82f),
             style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
@@ -1654,13 +1611,11 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.FOG -> {
-        // Soft atmospheric full-screen mist haze
         drawRect(
           color = Color(0xFFCBD5E1).copy(alpha = 0.08f),
           size = size,
         )
 
-        // Drifting volumetric sinusoidal fog ribbons spanning edge to edge
         for (layer in 0 until 4) {
           val baseY = height * (0.28f + layer * 0.19f)
           val speed = (layer + 1) * 0.35f
@@ -1668,27 +1623,26 @@ fun WeatherAnimatedOverlay(
           val bandHeight = height * (0.22f + layer * 0.04f)
           val layerAlpha = 0.075f + layer * 0.022f
 
-          fogPath.reset()
-          fogPath.moveTo(0f, height)
-          fogPath.lineTo(0f, baseY)
+          particles.fogPath.reset()
+          particles.fogPath.moveTo(0f, height)
+          particles.fogPath.lineTo(0f, baseY)
           val steps = 10
           for (i in 0..steps) {
             val x = (i.toFloat() / steps) * width
             val wave = sin((i * 0.85 + timeSec * speed + layer * 1.7)).toFloat() * amp
-            fogPath.lineTo(x, baseY + wave)
+            particles.fogPath.lineTo(x, baseY + wave)
           }
-          fogPath.lineTo(width, baseY + bandHeight)
-          fogPath.lineTo(0f, baseY + bandHeight)
-          fogPath.close()
+          particles.fogPath.lineTo(width, baseY + bandHeight)
+          particles.fogPath.lineTo(0f, baseY + bandHeight)
+          particles.fogPath.close()
 
           drawPath(
-            path = fogPath,
+            path = particles.fogPath,
             color = Color(0xFFE2E8F0).copy(alpha = layerAlpha),
           )
         }
 
-        // Large soft drifting mist banks (zero-alloc translated radial brushes)
-        fogBanks.forEach { bank ->
+        particles.fogBanks.forEach { bank ->
           val x = ((timeSec * bank.speed + bank.seed) % 1.5f - 0.25f) * width
           val y = bank.yRatio * height + sin((timeSec * 0.35f + bank.seed).toDouble()).toFloat() * 14f
           withTransform({
@@ -1696,7 +1650,7 @@ fun WeatherAnimatedOverlay(
             scale(scaleX = bank.scaleX, scaleY = bank.scaleY, pivot = Offset.Zero)
           }) {
             drawCircle(
-              brush = unitFogBrush,
+              brush = particles.unitFogBrush,
               radius = 250f,
               center = Offset.Zero,
               alpha = bank.alpha,
@@ -1706,7 +1660,7 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.CLOUDS -> {
-        clouds.forEach { cloud ->
+        particles.clouds.forEach { cloud ->
           val x = ((timeSec * cloud.speed + cloud.seed) % 1.45f - 0.22f) * width
           val y = cloud.yRatio * height + sin((timeSec * 0.4f + cloud.seed).toDouble()).toFloat() * 10f
           withTransform({
@@ -1714,7 +1668,7 @@ fun WeatherAnimatedOverlay(
             scale(scaleX = cloud.scaleX, scaleY = cloud.scaleY, pivot = Offset.Zero)
           }) {
             drawCircle(
-              brush = unitCloudBrush,
+              brush = particles.unitCloudBrush,
               radius = 250f,
               center = Offset.Zero,
               alpha = cloud.alpha,
@@ -1732,7 +1686,7 @@ fun WeatherAnimatedOverlay(
           scale(scaleX = 1.25f * pulse, scaleY = 1.25f * pulse, pivot = Offset.Zero)
         }) {
           drawCircle(
-            brush = unitSunBrush,
+            brush = particles.unitSunBrush,
             radius = 250f,
             center = Offset.Zero,
           )
@@ -1753,7 +1707,7 @@ fun WeatherAnimatedOverlay(
           }
         }
 
-        sunMotes.forEach { mote ->
+        particles.sunMotes.forEach { mote ->
           val y = (1.05f - ((timeSec * mote.speed + mote.seed) % 1.15f)) * height
           val sway = sin((timeSec * 1.5f + mote.seed).toDouble()).toFloat() * 15f
           val x = (mote.xRatio * width + sway).coerceIn(0f, width)

@@ -106,10 +106,88 @@ object ViturImageLoader {
 private data class CachedAppArtwork(
   val bitmap: ImageBitmap,
   val isBanner: Boolean,
+  val isLightArtwork: Boolean = false,
 )
 
 private object AppIconBitmapCache {
   val cache = LruCache<String, CachedAppArtwork>(160)
+}
+
+internal fun computeIsLightArtwork(bitmap: Bitmap): Boolean {
+  val w = bitmap.width
+  val h = bitmap.height
+  if (w <= 0 || h <= 0) return false
+  val steps = 10
+  var totalOpaque = 0
+  var lightPixels = 0
+  var edgeOpaque = 0
+  var edgeLight = 0
+  for (ix in 0 until steps) {
+    val x = ((ix + 0.5f) * w / steps).toInt().coerceIn(0, w - 1)
+    for (iy in 0 until steps) {
+      val y = ((iy + 0.5f) * h / steps).toInt().coerceIn(0, h - 1)
+      val px = bitmap.getPixel(x, y)
+      val alpha = (px ushr 24) and 0xFF
+      if (alpha < 128) continue
+      val r = ((px ushr 16) and 0xFF) / 255f
+      val g = ((px ushr 8) and 0xFF) / 255f
+      val b = (px and 0xFF) / 255f
+      val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+      val isEdge = ix == 0 || ix == steps - 1 || iy == 0 || iy == steps - 1
+      totalOpaque++
+      if (luma >= 0.76f) lightPixels++
+      if (isEdge) {
+        edgeOpaque++
+        if (luma >= 0.76f) edgeLight++
+      }
+    }
+  }
+  if (totalOpaque == 0) return false
+  val overallLight = lightPixels.toFloat() / totalOpaque.toFloat() >= 0.54f
+  val edgeMostlyLight = edgeOpaque > 0 && (edgeLight.toFloat() / edgeOpaque.toFloat() >= 0.62f)
+  return overallLight || edgeMostlyLight
+}
+
+@Composable
+fun rememberIsAppArtworkLight(app: AppItem): Boolean {
+  val context = LocalContext.current
+  val pkg = app.packageName ?: return false
+  val cached = remember(pkg) { AppIconBitmapCache.cache.get(pkg) }
+  if (cached != null) return cached.isLightArtwork
+  return produceState(initialValue = false, key1 = pkg) {
+    AppIconBitmapCache.cache.get(pkg)?.let {
+      value = it.isLightArtwork
+      return@produceState
+    }
+    val loaded =
+      withContext(Dispatchers.IO) {
+        runCatching {
+            val pm = context.packageManager
+            val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
+            if (banner != null) {
+              val bmp = banner.toBitmap(width = 320, height = 180)
+              CachedAppArtwork(
+                bitmap = bmp.asImageBitmap(),
+                isBanner = true,
+                isLightArtwork = computeIsLightArtwork(bmp),
+              )
+            } else {
+              val icon = pm.getApplicationIcon(pkg)
+              val bmp = icon.toBitmap(width = 144, height = 144)
+              CachedAppArtwork(
+                bitmap = bmp.asImageBitmap(),
+                isBanner = false,
+                isLightArtwork = computeIsLightArtwork(bmp),
+              )
+            }
+          }
+          .getOrNull()
+      }
+    if (loaded != null) {
+      AppIconBitmapCache.cache.put(pkg, loaded)
+      value = loaded.isLightArtwork
+    }
+  }.value
 }
 
 suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
@@ -122,15 +200,19 @@ suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
         val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
         val art =
           if (banner != null) {
+            val bmp = banner.toBitmap(width = 320, height = 180)
             CachedAppArtwork(
-              bitmap = banner.toBitmap(width = 320, height = 180).asImageBitmap(),
+              bitmap = bmp.asImageBitmap(),
               isBanner = true,
+              isLightArtwork = computeIsLightArtwork(bmp),
             )
           } else {
             val icon = pm.getApplicationIcon(pkg)
+            val bmp = icon.toBitmap(width = 144, height = 144)
             CachedAppArtwork(
-              bitmap = icon.toBitmap(width = 144, height = 144).asImageBitmap(),
+              bitmap = bmp.asImageBitmap(),
               isBanner = false,
+              isLightArtwork = computeIsLightArtwork(bmp),
             )
           }
         AppIconBitmapCache.cache.put(pkg, art)
@@ -438,15 +520,19 @@ fun InstalledAppTileArt(
                 val pm = context.packageManager
                 val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
                 if (banner != null) {
+                  val bmp = banner.toBitmap(width = 320, height = 180)
                   CachedAppArtwork(
-                    bitmap = banner.toBitmap(width = 320, height = 180).asImageBitmap(),
+                    bitmap = bmp.asImageBitmap(),
                     isBanner = true,
+                    isLightArtwork = computeIsLightArtwork(bmp),
                   )
                 } else {
                   val icon = pm.getApplicationIcon(pkg)
+                  val bmp = icon.toBitmap(width = 144, height = 144)
                   CachedAppArtwork(
-                    bitmap = icon.toBitmap(width = 144, height = 144).asImageBitmap(),
+                    bitmap = bmp.asImageBitmap(),
                     isBanner = false,
+                    isLightArtwork = computeIsLightArtwork(bmp),
                   )
                 }
               }

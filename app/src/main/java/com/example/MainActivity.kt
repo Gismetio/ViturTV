@@ -67,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.model.AppUpdatePhase
 import com.example.model.LauncherTab
 import com.example.model.PreviewSourceOption
 import com.example.ui.LauncherViewModel
@@ -74,8 +75,11 @@ import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AddFavoriteDialog
 import com.example.ui.components.AeroTopBar
 import com.example.ui.components.AppContextMenuDialog
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppearanceDialog
 import com.example.ui.components.AppsLibraryScreen
+import com.example.ui.components.CameraSelectionDialog
+import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.FullscreenCameraOverlay
 import com.example.ui.components.FullscreenPreviewOverlay
 import com.example.ui.components.HdmiInputConfigDialog
@@ -90,11 +94,12 @@ import com.example.ui.components.WeatherSettingsDialog
 import com.example.ui.components.resolveWeatherEffect
 import com.example.ui.theme.AeroTvTheme
 import com.example.ui.theme.ViturTheme
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    requestHighRefreshRate()
+    capRefreshRateTo60Fps()
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -109,23 +114,32 @@ class MainActivity : ComponentActivity() {
   }
 
   @Suppress("DEPRECATION")
-  private fun requestHighRefreshRate() {
+  private fun capRefreshRateTo60Fps() {
     runCatching {
       val activeDisplay =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display
         else windowManager?.defaultDisplay
       val currentMode = activeDisplay?.mode ?: return
-      val bestMode =
-        activeDisplay.supportedModes
-          .filter {
-            it.physicalWidth == currentMode.physicalWidth &&
-              it.physicalHeight == currentMode.physicalHeight
-          }
-          .maxByOrNull { it.refreshRate }
-          ?: return
-      if (bestMode.modeId != currentMode.modeId && bestMode.refreshRate > currentMode.refreshRate) {
-        val attrs = window.attributes
-        attrs.preferredDisplayModeId = bestMode.modeId
+      val sameSizeModes =
+        activeDisplay.supportedModes.filter {
+          it.physicalWidth == currentMode.physicalWidth &&
+            it.physicalHeight == currentMode.physicalHeight
+        }
+      val targetMode =
+        sameSizeModes.filter { it.refreshRate <= 60.5f }.maxByOrNull { it.refreshRate }
+          ?: sameSizeModes.minByOrNull { abs(it.refreshRate - 60f) }
+          ?: currentMode
+      val attrs = window.attributes
+      var changed = false
+      if (targetMode.modeId != currentMode.modeId || attrs.preferredDisplayModeId != targetMode.modeId) {
+        attrs.preferredDisplayModeId = targetMode.modeId
+        changed = true
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        attrs.preferredRefreshRate = targetMode.refreshRate.coerceAtMost(60f)
+        changed = true
+      }
+      if (changed) {
         window.attributes = attrs
       }
     }
@@ -239,7 +253,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       if (activeWeatherOverlayEffect != null) {
         WeatherAnimatedOverlay(
           effect = activeWeatherOverlayEffect,
-          modifier = Modifier.fillMaxSize().graphicsLayer { },
+          modifier = Modifier.fillMaxSize(),
         )
       }
 
@@ -266,6 +280,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onSelectTab = viewModel::selectTab,
           onMoveDownToCarousel = moveDownToCarouselCallback,
           onOpenSettings = viewModel::openSettings,
+          onOpenCameraSettings = viewModel::openCameraSettings,
           onOpenWeatherSettings = viewModel::openWeatherSettings,
           onOpenSystemSettings = viewModel::openSystemSettings,
           onOpenAppearance = viewModel::openAppearance,
@@ -294,6 +309,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                   onPreviewActivated = viewModel::onPreviewActivated,
                   onOpenCameraFullscreen = viewModel::openCameraFullscreen,
                   onRetryCamera = retryCameraCallback,
+                  onPrevCamera = viewModel::selectPreviousCamera,
+                  onNextCamera = viewModel::selectNextCamera,
                   onHdmiClick = viewModel::onHdmiInputClicked,
                   onOpenHdmiConfig = viewModel::openHdmiConfig,
                   onOpenWifiSettings = viewModel::openWifiSettings,
@@ -365,6 +382,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       if (state.isCameraFullscreen) {
         FullscreenCameraOverlay(
           resolution = state.cameraResolution,
+          cameraTitle = state.activeCameraEntry?.title.orEmpty(),
+          activeCameraIndex = state.activeCameraIndex,
+          selectedCameraCount = state.selectedCameras.size,
+          onPrevCamera = viewModel::selectPreviousCamera,
+          onNextCamera = viewModel::selectNextCamera,
           onRetry = { viewModel.probeCameraStream(force = true) },
           onClose = viewModel::closeCameraFullscreen,
         )
@@ -469,8 +491,53 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
       }
 
+      if (state.isCameraSettingsOpen) {
+        CameraSettingsDialog(
+          disableCamera = state.settings.disableCamera,
+          cameraInsteadOfCarousel = state.settings.cameraInsteadOfCarousel,
+          selectedCameraCount = state.selectedCameras.size,
+          totalCameraCount = state.cameraPlaylist.size,
+          hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+          onOpenCameraSelection = viewModel::openCameraSelection,
+          onSave = viewModel::saveCameraSettings,
+          onDismiss = viewModel::closeCameraSettings,
+        )
+      }
+
+      if (state.isCameraSelectionOpen) {
+        val selectedCameraIds =
+          if (state.settings.hasCustomCameraSelection) {
+            state.settings.selectedCameraIds
+          } else {
+            state.cameraPlaylist.map { it.id }
+          }
+        CameraSelectionDialog(
+          cameras = state.cameraPlaylist,
+          selectedIds = selectedCameraIds,
+          isLoading = state.isCameraPlaylistLoading,
+          errorMessage = state.cameraPlaylistError,
+          onToggleCamera = viewModel::toggleCameraSelection,
+          onRefresh = viewModel::refreshCameraPlaylist,
+          onDismiss = viewModel::closeCameraSelection,
+        )
+      }
+
       if (state.isAboutOpen) {
-        AboutAppDialog(onDismiss = viewModel::closeAbout)
+        AboutAppDialog(
+          onForceUpdate = viewModel::startForceUpdate,
+          onDismiss = viewModel::closeAbout,
+        )
+      }
+
+      if (state.appUpdatePhase !is AppUpdatePhase.Idle) {
+        AppUpdateDialog(
+          phase = state.appUpdatePhase,
+          onRetryDownload = viewModel::startForceUpdate,
+          onOpenInstallPermission = viewModel::openInstallUnknownSourcesSettings,
+          onInstallPendingApk = viewModel::installPendingUpdateApk,
+          onCancelDownload = viewModel::cancelForceUpdate,
+          onDismiss = viewModel::dismissUpdateDialog,
+        )
       }
 
       if (state.isAppearanceOpen) {

@@ -78,6 +78,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,6 +114,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppItem
+import com.example.model.AppUpdatePhase
 import com.example.model.HdmiInputItem
 import com.example.model.InputIconType
 import com.example.model.LauncherTab
@@ -122,9 +124,8 @@ import com.example.model.QuickActionKind
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
 import com.example.ui.theme.ViturTheme
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -141,6 +142,7 @@ fun AeroTopBar(
   onSelectTab: (LauncherTab) -> Unit,
   onMoveDownToCarousel: () -> Unit,
   onOpenSettings: () -> Unit,
+  onOpenCameraSettings: () -> Unit,
   onOpenWeatherSettings: () -> Unit,
   onOpenSystemSettings: () -> Unit,
   onOpenAppearance: () -> Unit,
@@ -241,6 +243,16 @@ fun AeroTopBar(
             onOpenSettings()
           },
           modifier = Modifier.testTag("menu_app_settings"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
+          icon = Icons.Rounded.Videocam,
+          label = "Камера",
+          onClick = {
+            showSettingsMenu = false
+            onOpenCameraSettings()
+          },
+          modifier = Modifier.testTag("menu_camera_settings"),
         )
         Spacer(modifier = Modifier.height(4.dp))
         SettingsMenuRow(
@@ -495,6 +507,8 @@ fun HomeDashboardContent(
   onPreviewActivated: (PreviewItem) -> Unit,
   onOpenCameraFullscreen: () -> Unit,
   onRetryCamera: () -> Unit,
+  onPrevCamera: () -> Unit = {},
+  onNextCamera: () -> Unit = {},
   onHdmiClick: (HdmiInputItem) -> Unit,
   onOpenHdmiConfig: (HdmiInputItem) -> Unit,
   onOpenWifiSettings: () -> Unit,
@@ -505,6 +519,7 @@ fun HomeDashboardContent(
   val pageSize = 6
   var currentPage by remember { mutableIntStateOf(0) }
   var pendingDockFocusIndex by remember { mutableIntStateOf(-1) }
+  var dockTransitionTick by remember { mutableIntStateOf(0) }
   var initialFocusRequested by remember { mutableStateOf(false) }
   var enterCarouselTick by remember { mutableIntStateOf(0) }
   var restoreCarouselTick by remember { mutableIntStateOf(0) }
@@ -521,9 +536,12 @@ fun HomeDashboardContent(
       state.configuringHdmiInput != null ||
       state.isSettingsOpen ||
       state.isWeatherSettingsOpen ||
+      state.isCameraSettingsOpen ||
+      state.isCameraSelectionOpen ||
       state.isAppearanceOpen ||
       state.isAboutOpen ||
-      state.isAddTileDialogOpen
+      state.isAddTileDialogOpen ||
+      state.appUpdatePhase !is AppUpdatePhase.Idle
   var wasOverlayOpen by remember { mutableStateOf(isOverlayOpen) }
 
   val favoritePages =
@@ -554,6 +572,7 @@ fun HomeDashboardContent(
       allowDockBridgeFocus = true
       runCatching { dockBridgeFocusRequester.requestFocus() }
       pendingDockFocusIndex = 0
+      dockTransitionTick++
       currentPage = 0
       currentOnHomeBack()
     }
@@ -572,6 +591,7 @@ fun HomeDashboardContent(
       allowDockBridgeFocus = true
       runCatching { dockBridgeFocusRequester.requestFocus() }
       pendingDockFocusIndex = 0
+      dockTransitionTick++
       currentPage = 0
     }
   }
@@ -597,13 +617,16 @@ fun HomeDashboardContent(
     }
   }
 
-  // Immediate next-frame focus transfer after page transitions so focus never leaps to top bar or slot 0
-  LaunchedEffect(currentPage, pendingDockFocusIndex, pageItems.size) {
-    if (pendingDockFocusIndex >= 0 && pageItems.isNotEmpty()) {
-      val clamped = pendingDockFocusIndex.coerceIn(0, pageItems.lastIndex)
-      pendingDockFocusIndex = -1
+  // Immediate next-frame focus transfer after page transitions keyed by monotonic tick so recomposition cannot cancel it
+  LaunchedEffect(dockTransitionTick) {
+    if (dockTransitionTick > 0 && pendingDockFocusIndex >= 0) {
       withFrameNanos {}
-      runCatching { dockFocusRequesters[clamped].requestFocus() }
+      val list = currentPageItems
+      if (list.isNotEmpty()) {
+        val clamped = pendingDockFocusIndex.coerceIn(0, list.lastIndex)
+        runCatching { dockFocusRequesters[clamped].requestFocus() }
+      }
+      pendingDockFocusIndex = -1
       allowDockBridgeFocus = false
     } else if (allowDockBridgeFocus) {
       allowDockBridgeFocus = false
@@ -650,6 +673,7 @@ fun HomeDashboardContent(
       allowDockBridgeFocus = true
       runCatching { dockBridgeFocusRequester.requestFocus() }
       pendingDockFocusIndex = focusIndex
+      dockTransitionTick++
       currentPage = target
       val targetList = currentFavoritePages[target]
       val safeIdx = focusIndex.coerceIn(0, (targetList.size - 1).coerceAtLeast(0))
@@ -683,6 +707,7 @@ fun HomeDashboardContent(
       allowDockBridgeFocus = true
       runCatching { dockBridgeFocusRequester.requestFocus() }
       pendingDockFocusIndex = 0
+      dockTransitionTick++
       currentPage = next
       currentFavoritePages[next].firstOrNull()?.let {
         dockFocusRef.appId = it.id
@@ -694,7 +719,8 @@ fun HomeDashboardContent(
 
   // Use settledApp for header/carousel so dock Left/Right movement never recomposes other screen sections
   val previewApp = state.settledApp ?: state.favoriteApps.firstOrNull()
-  val isCameraMode = previewApp?.isCamera == true
+  val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+  val isCameraMode = !state.settings.disableCamera && (forceCameraHero || previewApp?.isCamera == true)
 
   LaunchedEffect(returnFromTopBarTick) {
     if (returnFromTopBarTick > lastHandledTopBarReturnTick) {
@@ -755,6 +781,8 @@ fun HomeDashboardContent(
     ) {
       HeaderClockWeatherRow(
         focusedApp = previewApp,
+        isCameraMode = isCameraMode,
+        activeCameraTitle = state.activeCameraEntry?.title,
         activePreviewSources = state.activePreviewSources,
         activePreviewSourceId = state.activePreviewSourceId,
         weather = state.weather,
@@ -772,10 +800,16 @@ fun HomeDashboardContent(
           isCameraMode -> {
             CameraPreviewHero(
               cameraResolution = state.cameraResolution,
+              activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+              activeCameraIndex = state.activeCameraIndex,
+              selectedCameraCount = state.selectedCameras.size,
+              hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
               enterCarouselTick = enterCarouselTick,
               restoreCarouselTick = restoreCarouselTick,
               onOpenFullscreen = onOpenCameraFullscreen,
               onRetry = onRetryCamera,
+              onPrevCamera = onPrevCamera,
+              onNextCamera = onNextCamera,
               onNavigateUpToTopBar = navigateUpToAppsTab,
               onReturnToDock = onReturnToDockFromCarousel,
               onHomeBack = triggerHomeBackReset,
@@ -855,6 +889,8 @@ fun HomeDashboardContent(
 @Composable
 private fun HeaderClockWeatherRow(
   focusedApp: AppItem?,
+  isCameraMode: Boolean,
+  activeCameraTitle: String?,
   activePreviewSources: List<PreviewSourceOption>,
   activePreviewSourceId: String,
   weather: WeatherInfo,
@@ -868,6 +904,8 @@ private fun HeaderClockWeatherRow(
     activePreviewSources.firstOrNull { it.id == activePreviewSourceId }?.label
   val subtitle =
     when {
+      isCameraMode && !activeCameraTitle.isNullOrBlank() -> "Видеонаблюдение • $activeCameraTitle"
+      isCameraMode -> "Видеонаблюдение в реальном времени"
       focusedApp == null -> ""
       focusedApp.isCamera -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
       !sourceLabel.isNullOrBlank() -> "${focusedApp.title} • $sourceLabel"
@@ -881,7 +919,7 @@ private fun HeaderClockWeatherRow(
   ) {
     Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = if (focusedApp?.isCamera == true) "Camera" else "Для тебя",
+        text = if (isCameraMode) "Camera" else "Для тебя",
         color = colors.textPrimary,
         style =
           if (isCompact) MaterialTheme.typography.headlineMedium
@@ -915,23 +953,20 @@ private fun LiveClockAndWeather(
   isCompact: Boolean,
 ) {
   val colors = ViturTheme.colors
-  var nowTime by remember { mutableStateOf(LocalTime.now()) }
-  var nowDate by remember { mutableStateOf(LocalDate.now()) }
+  var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
   LaunchedEffect(Unit) {
     while (true) {
-      nowTime = LocalTime.now()
-      nowDate = LocalDate.now()
+      nowMillis = System.currentTimeMillis()
       delay(15_000L)
     }
   }
 
-  val ruLocale = remember { Locale("ru", "RU") }
-  val timeText = remember(nowTime) { nowTime.format(DateTimeFormatter.ofPattern("HH:mm")) }
-  val dateText =
-    remember(nowDate) {
-      nowDate.format(DateTimeFormatter.ofPattern("EEE, d MMMM", ruLocale)).lowercase(ruLocale)
-    }
+  val ruLocale = remember { Locale.forLanguageTag("ru-RU") }
+  val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
+  val dateFormatter = remember(ruLocale) { SimpleDateFormat("EEE, d MMMM", ruLocale) }
+  val timeText = remember(nowMillis) { timeFormatter.format(Date(nowMillis)) }
+  val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)).lowercase(ruLocale) }
 
   Column(horizontalAlignment = Alignment.End) {
     Row(
@@ -1065,14 +1100,13 @@ private fun FavoritesDockBar(
   var isAddTileFocused by remember(showAddTileButton) { mutableStateOf(false) }
   var dockHasFocus by remember { mutableStateOf(false) }
 
-  Box(modifier = Modifier.fillMaxWidth().testTag("favorites_dock")) {
-    Surface(
-      modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(20.dp),
-      color = colors.surfaceGlass,
-      border = BorderStroke(1.dp, colors.borderSubtle),
-    ) {
-      Box(modifier = Modifier.fillMaxWidth()) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().testTag("favorites_dock"),
+    shape = RoundedCornerShape(20.dp),
+    color = colors.surfaceGlass,
+    border = BorderStroke(1.dp, colors.borderSubtle),
+  ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
       // Transient 1dp bridge node active ONLY during cross-page focus handoff (never focusable during D-pad navigation)
       Box(
         modifier =
@@ -1269,15 +1303,14 @@ private fun FavoritesDockBar(
           )
         }
       }
-    }
 
-    NewYearSnowCap(
-      seed = 9991,
-      cornerRadius = 20.dp,
-      modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-6).dp).align(Alignment.TopCenter),
-    )
+      NewYearSnowCap(
+        cornerRadius = 20.dp,
+        seed = 301 + currentPage,
+        modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
+      )
+    }
   }
-}
 }
 
 @Composable
@@ -1331,9 +1364,14 @@ private fun FavoriteAppTile(
       animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
       label = "dock_tile_focus",
     )
+  val isLightArtwork = rememberIsAppArtworkLight(app)
   val baseBorderColor =
-    if (isSelected) colors.glowAccent.copy(alpha = 0.55f) else colors.borderSubtle
-  val focusBorderColor = colors.borderFocus
+    if (isSelected) {
+      if (isLightArtwork) Color(0xFF0F172A).copy(alpha = 0.72f) else colors.glowAccent.copy(alpha = 0.55f)
+    } else {
+      colors.borderSubtle
+    }
+  val focusBorderColor = if (isLightArtwork) Color(0xFF0F172A) else colors.borderFocus
   val baseBorderDp = if (isSelected) 1.5f else 1f
 
   Box(
@@ -1348,11 +1386,19 @@ private fun FavoriteAppTile(
         }
         .drawWithContent {
           drawContent()
-          if (focusProgress > 0.01f) {
+          if (focusProgress > 0.01f && !isLightArtwork) {
             drawRect(color = Color.White.copy(alpha = 0.08f * focusProgress))
           }
           val cornerPx = 13.dp.toPx()
-          val strokePx = (baseBorderDp + (2.5f - baseBorderDp) * focusProgress).dp.toPx()
+          val strokePx =
+            (baseBorderDp + ((if (isLightArtwork) 3.5f else 2.5f) - baseBorderDp) * focusProgress).dp.toPx()
+          if (isLightArtwork && focusProgress > 0.01f) {
+            drawRoundRect(
+              color = colors.glowAccent.copy(alpha = 0.9f * focusProgress),
+              cornerRadius = CornerRadius(cornerPx, cornerPx),
+              style = Stroke(width = strokePx + 2.5.dp.toPx()),
+            )
+          }
           drawRoundRect(
             color = lerp(baseBorderColor, focusBorderColor, focusProgress),
             cornerRadius = CornerRadius(cornerPx, cornerPx),
@@ -1833,6 +1879,7 @@ private fun VolumeQuickPillItem(
 
       NewYearSnowCap(
         cornerRadius = 13.dp,
+        seed = 501,
         modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
       )
     }
@@ -2004,6 +2051,7 @@ private fun QuickPillItem(
 
       NewYearSnowCap(
         cornerRadius = 13.dp,
+        seed = title.hashCode(),
         modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
       )
     }

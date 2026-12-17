@@ -636,4 +636,130 @@ class ExampleRobolectricTest {
         firstBatch.map { it.id } != deterministicIds || secondBatch.map { it.id } != deterministicIds
       )
     }
+
+  @Test
+  fun `multi camera m3u playlist parses multiple cameras and preserves stable ids across token updates`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = TvAppRepository(context)
+    val playlist1 =
+      """
+      #EXTM3U
+      #EXTINF:-1,Камера 211098
+      https://myvideo.beltelecom.by/controller-hls/adac70e0-719a-496c-917b-551f2ae398ab/live.m3u8?token=TOKEN_A
+      #EXTINF:-1,Камера 211113
+      https://myvideo.beltelecom.by/controller-hls/08d1c19f-aaaa-bbbb-cccc-111122223333/live.m3u8?token=TOKEN_B
+      #EXTINF:-1,Камера 211114
+      https://myvideo.beltelecom.by/controller-hls/11111111-aaaa-bbbb-cccc-111122223333/live.m3u8?token=TOKEN_C
+      """
+        .trimIndent()
+    val playlist2 =
+      """
+      #EXTM3U
+      #EXTINF:-1,Камера 211098
+      https://myvideo.beltelecom.by/controller-hls/adac70e0-719a-496c-917b-551f2ae398ab/live.m3u8?token=TOKEN_NEW_XYZ
+      """
+        .trimIndent()
+
+    val parsed1 = repo.parseCameraPlaylist(playlist1, LauncherDefaults.DEFAULT_CAMERA_URL)
+    val parsed2 = repo.parseCameraPlaylist(playlist2, LauncherDefaults.DEFAULT_CAMERA_URL)
+
+    assertEquals(3, parsed1.size)
+    assertEquals("Камера 211098", parsed1[0].title)
+    assertEquals("Камера 211113", parsed1[1].title)
+    assertEquals("Камера 211114", parsed1[2].title)
+    assertEquals(parsed1[0].id, parsed2[0].id)
+  }
+
+  @Test
+  fun `camera preferences persist disableCamera, cameraInsteadOfCarousel, and selectedCameraIds`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val prefs = LauncherPreferencesRepository(app)
+
+      prefs.updateDisableCamera(true)
+      prefs.updateCameraInsteadOfCarousel(true)
+      prefs.setSelectedCameraIds(listOf("cam_1", "cam_2"))
+
+      val updated =
+        withTimeout(5000) {
+          prefs.settingsFlow.first {
+            it.disableCamera && it.cameraInsteadOfCarousel && it.hasCustomCameraSelection && it.selectedCameraIds.size == 2
+          }
+        }
+      assertTrue(updated.disableCamera)
+      assertTrue(updated.cameraInsteadOfCarousel)
+      assertEquals(listOf("cam_1", "cam_2"), updated.selectedCameraIds)
+
+      prefs.toggleSelectedCamera("cam_1")
+      val toggled =
+        withTimeout(5000) {
+          prefs.settingsFlow.first { it.selectedCameraIds == listOf("cam_2") }
+        }
+      assertEquals(listOf("cam_2"), toggled.selectedCameraIds)
+
+      prefs.resetDefaults()
+    }
+
+  @Test
+  fun `view model filters selected cameras, wraps next and previous, and hides camera when disabled`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val prefs = LauncherPreferencesRepository(app)
+      prefs.resetDefaults()
+
+      val vm = LauncherViewModel(app)
+      withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
+
+      val cams =
+        listOf(
+          com.example.model.CameraEntry("c1", "Камера 1", "https://example.com/1/live.m3u8?token=1"),
+          com.example.model.CameraEntry("c2", "Камера 2", "https://example.com/2/live.m3u8?token=2"),
+          com.example.model.CameraEntry("c3", "Камера 3", "https://example.com/3/live.m3u8?token=3"),
+        )
+      vm.applyCameraPlaylistForTest(cams)
+
+      val allSelectedState = withTimeout(5000) { vm.uiState.first { it.cameraPlaylist.size == 3 } }
+      assertEquals(3, allSelectedState.selectedCameras.size)
+      assertEquals("c1", allSelectedState.activeCameraEntry?.id)
+
+      vm.selectNextCamera()
+      val secondCam = withTimeout(5000) { vm.uiState.first { it.activeCameraEntry?.id == "c2" } }
+      assertEquals(1, secondCam.activeCameraIndex)
+
+      vm.selectPreviousCamera()
+      vm.selectPreviousCamera()
+      val wrappedBack = withTimeout(5000) { vm.uiState.first { it.activeCameraEntry?.id == "c3" } }
+      assertEquals(2, wrappedBack.activeCameraIndex)
+
+      prefs.setSelectedCameraIds(listOf("c2", "c3"))
+      val filtered = withTimeout(5000) { vm.uiState.first { it.selectedCameras.size == 2 } }
+      assertEquals(listOf("c2", "c3"), filtered.selectedCameras.map { it.id })
+
+      vm.saveCameraSettings(disableCamera = true, cameraInsteadOfCarousel = false)
+      val disabled = withTimeout(5000) { vm.uiState.first { it.settings.disableCamera } }
+      assertFalse(disabled.allApps.any { it.isCamera })
+      assertFalse(disabled.favoriteApps.any { it.isCamera })
+
+      vm.saveCameraSettings(disableCamera = false, cameraInsteadOfCarousel = false)
+      prefs.resetDefaults()
+    }
+
+  @Test
+  fun `computeIsLightArtwork detects bright white icons versus dark icons`() {
+    val whiteBitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+    whiteBitmap.eraseColor(android.graphics.Color.WHITE)
+    assertTrue(com.example.ui.components.computeIsLightArtwork(whiteBitmap))
+
+    val darkBitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+    darkBitmap.eraseColor(android.graphics.Color.rgb(18, 24, 38))
+    assertFalse(com.example.ui.components.computeIsLightArtwork(darkBitmap))
+  }
+
+  @Test
+  fun `force update apk url points to github latest debug release`() {
+    assertEquals(
+      "https://github.com/Gismetio/ViturTV/releases/download/latest/app-debug.apk",
+      LauncherViewModel.FORCE_UPDATE_APK_URL,
+    )
+  }
 }

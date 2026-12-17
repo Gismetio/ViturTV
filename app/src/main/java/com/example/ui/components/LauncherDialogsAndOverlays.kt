@@ -55,9 +55,12 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -78,6 +81,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -124,6 +128,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.BuildConfig
 import com.example.data.LauncherSettings
 import com.example.model.AppItem
+import com.example.model.AppUpdatePhase
+import com.example.model.CameraEntry
 import com.example.model.HdmiInputItem
 import com.example.model.InputIconType
 import com.example.model.PreviewItem
@@ -1059,7 +1065,6 @@ fun SettingsDialog(
   onRequestTvPermission: () -> Unit,
   onOpenHomeSettings: () -> Unit,
   onSave: (
-    cameraUrl: String,
     autoplayPreviews: Boolean,
     showTrailers: Boolean,
     randomCarouselVideos: Boolean,
@@ -1070,15 +1075,12 @@ fun SettingsDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  var cameraUrl by remember(settings.cameraUrl) { mutableStateOf(settings.cameraUrl) }
   var autoplay by remember(settings.autoplayVideoPreviews) { mutableStateOf(settings.autoplayVideoPreviews) }
   var showTrailers by remember(settings.showTrailers) { mutableStateOf(settings.showTrailers) }
   var randomVideos by remember(settings.randomCarouselVideos) { mutableStateOf(settings.randomCarouselVideos) }
   var showFpsCounter by remember(settings.showFpsCounter) { mutableStateOf(settings.showFpsCounter) }
   var muteNavSound by remember(settings.muteNavSound) { mutableStateOf(settings.muteNavSound) }
   var maxPreviews by remember(settings.maxPreviews) { mutableIntStateOf(settings.maxPreviews) }
-
-  var editingCameraUrl by remember { mutableStateOf(false) }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -1110,15 +1112,6 @@ fun SettingsDialog(
           )
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
-
-        SettingClickableItem(
-          title = "URL потока камеры",
-          value = cameraUrl,
-          hint = "Нажмите OK для ввода URL потока",
-          icon = Icons.Rounded.Videocam,
-          onClick = { editingCameraUrl = true },
-          modifier = Modifier.testTag("settings_camera_url_row"),
-        )
 
         Surface(
           shape = RoundedCornerShape(14.dp),
@@ -1261,24 +1254,12 @@ fun SettingsDialog(
           DialogPillButton(
             label = "Сохранить",
             primary = true,
-            onClick = { onSave(cameraUrl, autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, maxPreviews) },
+            onClick = { onSave(autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, maxPreviews) },
             modifier = Modifier.testTag("settings_save_button"),
           )
         }
       }
     }
-  }
-
-  if (editingCameraUrl) {
-    TextInputDialog(
-      title = "URL потока камеры",
-      initialValue = cameraUrl,
-      onConfirm = {
-        cameraUrl = it
-        editingCameraUrl = false
-      },
-      onDismiss = { editingCameraUrl = false },
-    )
   }
 }
 
@@ -1419,6 +1400,457 @@ fun WeatherSettingsDialog(
       },
       onDismiss = { editingCity = false },
     )
+  }
+}
+
+@Composable
+fun CameraSettingsDialog(
+  disableCamera: Boolean,
+  cameraInsteadOfCarousel: Boolean,
+  selectedCameraCount: Int,
+  totalCameraCount: Int,
+  hasCustomCameraSelection: Boolean,
+  onOpenCameraSelection: () -> Unit,
+  onSave: (disableCamera: Boolean, cameraInsteadOfCarousel: Boolean) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var disable by remember(disableCamera) { mutableStateOf(disableCamera) }
+  var replaceCarousel by remember(cameraInsteadOfCarousel) { mutableStateOf(cameraInsteadOfCarousel) }
+  val initialFocus = remember { FocusRequester() }
+
+  LaunchedEffect(Unit) {
+    delay(120L)
+    runCatching { initialFocus.requestFocus() }
+  }
+
+  val selectionSummary =
+    when {
+      totalCameraCount <= 0 -> "Загрузить список камер"
+      !hasCustomCameraSelection -> "Все доступные ($totalCameraCount)"
+      selectedCameraCount == 0 -> "Не выбрано (0 из $totalCameraCount)"
+      else -> "Выбрано $selectedCameraCount из $totalCameraCount"
+    }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 560.dp)
+          .fillMaxWidth(0.88f)
+          .heightIn(max = 520.dp)
+          .testTag("camera_settings_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(38.dp)
+                  .clip(CircleShape)
+                  .background(colors.cameraAccent.copy(alpha = 0.18f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Videocam,
+                contentDescription = null,
+                tint = colors.cameraAccent,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Text(
+              text = "Настройки камеры",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineMedium,
+            )
+          }
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        SettingClickableItem(
+          title = "Выбор камер",
+          value = selectionSummary,
+          hint = "Сетка 2×2 с перелистыванием страниц и выбором камер для вывода",
+          icon = Icons.Rounded.Videocam,
+          onClick = onOpenCameraSelection,
+          modifier =
+            Modifier.focusRequester(initialFocus).testTag("camera_settings_select_cameras_row"),
+        )
+
+        SettingToggleRow(
+          title = "Отключить камеру",
+          subtitle = "Скрыть виджет и видеопоток камер на главном экране",
+          checked = disable,
+          onCheckedChange = { disable = it },
+          icon = Icons.Rounded.Videocam,
+          modifier = Modifier.testTag("camera_settings_disable_switch"),
+        )
+
+        SettingToggleRow(
+          title = "Камера вместо карусели",
+          subtitle = "Всегда выводить выбранные камеры на главном экране вместо карусели превью",
+          checked = replaceCarousel,
+          onCheckedChange = { replaceCarousel = it },
+          icon = Icons.Rounded.Tv,
+          modifier = Modifier.testTag("camera_settings_replace_carousel_switch"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          DialogPillButton(
+            label = "Сохранить",
+            primary = true,
+            onClick = { onSave(disable, replaceCarousel) },
+            modifier = Modifier.testTag("camera_settings_save_button"),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun CameraSelectionDialog(
+  cameras: List<CameraEntry>,
+  selectedIds: List<String>,
+  isLoading: Boolean,
+  errorMessage: String?,
+  onToggleCamera: (String) -> Unit,
+  onRefresh: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val pageSize = 4
+  val totalPages = ((cameras.size - 1).coerceAtLeast(0) / pageSize) + 1
+  var currentPage by remember { mutableIntStateOf(0) }
+  if (currentPage >= totalPages) {
+    currentPage = (totalPages - 1).coerceAtLeast(0)
+  }
+
+  val startIdx = currentPage * pageSize
+  val pageCameras = cameras.drop(startIdx).take(pageSize)
+  val selectedSet = remember(selectedIds) { selectedIds.toSet() }
+  val firstTileFocusRequester = remember { FocusRequester() }
+  val doneFocusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(cameras.isEmpty(), isLoading, currentPage) {
+    delay(100L)
+    if (pageCameras.isNotEmpty()) {
+      runCatching { firstTileFocusRequester.requestFocus() }
+    } else if (!isLoading) {
+      runCatching { doneFocusRequester.requestFocus() }
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 720.dp)
+          .fillMaxWidth(0.92f)
+          .heightIn(max = 580.dp)
+          .testTag("camera_selection_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Выбор камер",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineMedium,
+            )
+            Text(
+              text =
+                if (cameras.isEmpty()) "Загрузка списка камер из плейлиста"
+                else "Выбрано: ${selectedIds.size} из ${cameras.size} • Нажмите OK на камере",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconPillButton(
+              icon = Icons.Rounded.Refresh,
+              label = "Обновить",
+              onClick = onRefresh,
+              modifier = Modifier.testTag("camera_selection_refresh"),
+            )
+            IconPillButton(
+              icon = Icons.Rounded.Check,
+              label = "Готово",
+              onClick = onDismiss,
+              modifier = Modifier.focusRequester(doneFocusRequester).testTag("camera_selection_done"),
+            )
+          }
+        }
+
+        when {
+          isLoading && cameras.isEmpty() -> {
+            Box(
+              modifier = Modifier.fillMaxWidth().height(230.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                LinearProgressIndicator(
+                  color = colors.cameraAccent,
+                  trackColor = colors.surfaceGlass,
+                  modifier = Modifier.width(240.dp).clip(RoundedCornerShape(4.dp)),
+                )
+                Text(
+                  text = "Загружаем список камер…",
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.bodyMedium,
+                )
+              }
+            }
+          }
+          cameras.isEmpty() -> {
+            Box(
+              modifier = Modifier.fillMaxWidth().height(230.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Text(
+                  text = errorMessage ?: "Не удалось загрузить список камер",
+                  color = colors.textPrimary,
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                DialogPillButton(
+                  label = "Повторить",
+                  icon = Icons.Rounded.Refresh,
+                  primary = true,
+                  onClick = onRefresh,
+                  modifier = Modifier.testTag("camera_selection_retry"),
+                )
+              }
+            }
+          }
+          else -> {
+            val rows = pageCameras.chunked(2)
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              rows.forEachIndexed { rowIdx, rowItems ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  rowItems.forEachIndexed { colIdx, camera ->
+                    val globalIndex = startIdx + rowIdx * 2 + colIdx
+                    val isFirstOnPage = rowIdx == 0 && colIdx == 0
+                    CameraSelectionTile(
+                      camera = camera,
+                      displayIndex = globalIndex + 1,
+                      isSelected = camera.id in selectedSet,
+                      onClick = { onToggleCamera(camera.id) },
+                      modifier =
+                        Modifier.weight(1f)
+                          .then(if (isFirstOnPage) Modifier.focusRequester(firstTileFocusRequester) else Modifier),
+                    )
+                  }
+                  if (rowItems.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                  }
+                }
+              }
+            }
+
+            if (totalPages > 1) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                DialogPillButton(
+                  label = "Пред. стр.",
+                  icon = Icons.Rounded.ChevronLeft,
+                  enabled = currentPage > 0,
+                  onClick = { if (currentPage > 0) currentPage-- },
+                  modifier = Modifier.testTag("camera_selection_prev_page"),
+                )
+                Text(
+                  text = "Страница ${currentPage + 1} из $totalPages",
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                DialogPillButton(
+                  label = "След. стр.",
+                  icon = Icons.Rounded.ChevronRight,
+                  enabled = currentPage < totalPages - 1,
+                  onClick = { if (currentPage < totalPages - 1) currentPage++ },
+                  modifier = Modifier.testTag("camera_selection_next_page"),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CameraSelectionTile(
+  camera: CameraEntry,
+  displayIndex: Int,
+  isSelected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.03f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "cam_select_tile_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          isSelected -> Color(0xFF22C55E).copy(alpha = 0.78f)
+          else -> colors.borderSubtle
+        },
+      label = "cam_select_tile_border",
+    )
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 112.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(camera.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .testTag("camera_select_item_${camera.id}"),
+    shape = RoundedCornerShape(16.dp),
+    color =
+      when {
+        active -> colors.surfaceGlassStrong
+        isSelected -> colors.surfaceGlassStrong.copy(alpha = 0.86f)
+        else -> colors.surfaceGlass
+      },
+    border =
+      BorderStroke(
+        width = if (active) 3.dp else if (isSelected) 1.8.dp else 1.dp,
+        color = borderColor,
+      ),
+  ) {
+    Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+      Box(
+        modifier =
+          Modifier.align(Alignment.TopStart)
+            .size(18.dp)
+            .clip(CircleShape)
+            .background(
+              if (isSelected) Color(0xFF22C55E) else Color.White.copy(alpha = 0.14f)
+            )
+            .border(
+              width = 1.5.dp,
+              color = if (isSelected) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.32f),
+              shape = CircleShape,
+            )
+            .testTag("camera_selected_dot_${camera.id}"),
+      )
+
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Videocam,
+            contentDescription = null,
+            tint = if (isSelected) Color(0xFF22C55E) else colors.cameraAccent,
+            modifier = Modifier.size(20.dp),
+          )
+          Text(
+            text = camera.title,
+            color = if (active) Color.White else colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Text(
+          text = "Камера №$displayIndex • HLS поток",
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.bodySmall,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = if (isSelected) "Выбрана для вывода на главный экран" else "Нажмите OK для выбора",
+          color = if (isSelected) Color(0xFF4ADE80) else colors.textMuted,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
   }
 }
 
@@ -1677,6 +2109,7 @@ private fun HdmiPresetChip(
 
 @Composable
 fun AboutAppDialog(
+  onForceUpdate: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -1703,7 +2136,7 @@ fun AboutAppDialog(
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 580.dp)
+        Modifier.widthIn(max = 600.dp)
           .fillMaxWidth(0.88f)
           .testTag("about_app_dialog"),
       shape = RoundedCornerShape(26.dp),
@@ -1812,15 +2245,208 @@ fun AboutAppDialog(
           }
         }
 
-        DialogPillButton(
-          label = "Закрыть",
-          primary = true,
-          onClick = onDismiss,
-          modifier =
-            Modifier.fillMaxWidth()
-              .focusRequester(closeFocusRequester)
-              .testTag("about_close_button"),
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          DialogPillButton(
+            label = "Принудительно обновить приложение",
+            icon = Icons.Rounded.CloudDownload,
+            accentOutline = true,
+            onClick = onForceUpdate,
+            modifier = Modifier.weight(1.45f).testTag("about_force_update_button"),
+          )
+          DialogPillButton(
+            label = "Закрыть",
+            primary = true,
+            onClick = onDismiss,
+            modifier =
+              Modifier.weight(0.75f)
+                .focusRequester(closeFocusRequester)
+                .testTag("about_close_button"),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun AppUpdateDialog(
+  phase: AppUpdatePhase,
+  onRetryDownload: () -> Unit,
+  onOpenInstallPermission: () -> Unit,
+  onInstallPendingApk: () -> Unit,
+  onCancelDownload: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  if (phase is AppUpdatePhase.Idle) return
+  val colors = ViturTheme.colors
+  val actionFocusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(phase::class) {
+    delay(100L)
+    runCatching { actionFocusRequester.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = {
+      if (phase is AppUpdatePhase.Downloading) {
+        onCancelDownload()
+      } else {
+        onDismiss()
+      }
+    },
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 520.dp)
+          .fillMaxWidth(0.86f)
+          .testTag("app_update_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier.size(40.dp)
+                .clip(CircleShape)
+                .background(colors.glowAccent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.CloudDownload,
+              contentDescription = null,
+              tint = colors.glowAccent,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+          Text(
+            text = "Обновление Vitur TV",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+
+        when (phase) {
+          is AppUpdatePhase.Downloading -> {
+            val mbDown = phase.downloadedBytes / (1024f * 1024f)
+            val mbTotal = phase.totalBytes / (1024f * 1024f)
+            Text(
+              text =
+                if (phase.totalBytes > 0L) {
+                  "Загрузка обновления: ${phase.progressPercent}% (%.1f / %.1f МБ)".format(mbDown, mbTotal)
+                } else {
+                  "Загрузка обновления: %.1f МБ".format(mbDown)
+                },
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            if (phase.totalBytes > 0L) {
+              LinearProgressIndicator(
+                progress = { (phase.progressPercent / 100f).coerceIn(0f, 1f) },
+                color = colors.glowAccent,
+                trackColor = colors.surfaceGlass,
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+              )
+            } else {
+              LinearProgressIndicator(
+                color = colors.glowAccent,
+                trackColor = colors.surfaceGlass,
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+              )
+            }
+            DialogPillButton(
+              label = "Отмена",
+              onClick = onCancelDownload,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .focusRequester(actionFocusRequester)
+                  .testTag("update_cancel_button"),
+            )
+          }
+          is AppUpdatePhase.NeedsInstallPermission -> {
+            Text(
+              text = "Разрешите установку приложений из этого источника в настройках Android TV, затем установка продолжится автоматически.",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              DialogPillButton(
+                label = "Разрешить",
+                primary = true,
+                onClick = onOpenInstallPermission,
+                modifier =
+                  Modifier.weight(1f)
+                    .focusRequester(actionFocusRequester)
+                    .testTag("update_permission_button"),
+              )
+              DialogPillButton(
+                label = "Закрыть",
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+          is AppUpdatePhase.ReadyToInstall -> {
+            Text(
+              text = "Файл обновления загружен. Если окно установщика Android не открылось автоматически, нажмите «Установить».",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              DialogPillButton(
+                label = "Установить",
+                primary = true,
+                onClick = onInstallPendingApk,
+                modifier =
+                  Modifier.weight(1f)
+                    .focusRequester(actionFocusRequester)
+                    .testTag("update_install_button"),
+              )
+              DialogPillButton(
+                label = "Закрыть",
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+          is AppUpdatePhase.Error -> {
+            Text(
+              text = phase.message,
+              color = colors.liveRed,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              DialogPillButton(
+                label = "Повторить",
+                icon = Icons.Rounded.Refresh,
+                primary = true,
+                onClick = onRetryDownload,
+                modifier =
+                  Modifier.weight(1f)
+                    .focusRequester(actionFocusRequester)
+                    .testTag("update_retry_button"),
+              )
+              DialogPillButton(
+                label = "Закрыть",
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+          AppUpdatePhase.Idle -> Unit
+        }
       }
     }
   }
@@ -2275,12 +2901,13 @@ private fun DialogPillButton(
   modifier: Modifier = Modifier,
   primary: Boolean = false,
   accentOutline: Boolean = false,
+  enabled: Boolean = true,
   icon: ImageVector? = null,
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
+  val active = enabled && (isFocused || isHovered)
   val scale by
     animateFloatAsState(
       targetValue = if (active) 1.05f else 1f,
@@ -2319,14 +2946,16 @@ private fun DialogPillButton(
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
+          alpha = if (enabled) 1f else 0.45f
         }
+        .focusProperties { canFocus = enabled }
         .onFocusChanged { isFocused = it.isFocused }
-        .pointerInput(label) {
+        .pointerInput(label, enabled) {
           awaitPointerEventScope {
             while (true) {
               val event = awaitPointerEvent()
               when (event.type) {
-                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Enter -> if (enabled) isHovered = true
                 PointerEventType.Exit -> isHovered = false
                 else -> Unit
               }
@@ -2334,6 +2963,7 @@ private fun DialogPillButton(
           }
         }
         .clickable(
+          enabled = enabled,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = onClick,
@@ -2382,6 +3012,11 @@ private fun DialogPillButton(
 @Composable
 fun FullscreenCameraOverlay(
   resolution: StreamResolution,
+  cameraTitle: String = "",
+  activeCameraIndex: Int = 0,
+  selectedCameraCount: Int = 0,
+  onPrevCamera: () -> Unit = {},
+  onNextCamera: () -> Unit = {},
   onRetry: () -> Unit,
   onClose: () -> Unit,
 ) {
@@ -2542,8 +3177,11 @@ fun FullscreenCameraOverlay(
                     modifier = Modifier.size(12.dp),
                   )
                   Spacer(modifier = Modifier.width(6.dp))
+                  val headerTitle = cameraTitle.ifBlank { "Камера наблюдения" }
+                  val counterSuffix =
+                    if (selectedCameraCount > 1) " (${activeCameraIndex + 1}/$selectedCameraCount)" else ""
                   Text(
-                    text = "LIVE • Камера наблюдения",
+                    text = "LIVE • $headerTitle$counterSuffix",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                   )
@@ -2582,6 +3220,26 @@ fun FullscreenCameraOverlay(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
               modifier = Modifier.focusGroup(),
             ) {
+              if (selectedCameraCount > 1) {
+                IconPillButton(
+                  icon = Icons.Rounded.ChevronLeft,
+                  label = "Пред.",
+                  onClick = {
+                    controlsInteractionTick++
+                    onPrevCamera()
+                  },
+                  modifier = Modifier.testTag("camera_fullscreen_prev"),
+                )
+                IconPillButton(
+                  icon = Icons.Rounded.ChevronRight,
+                  label = "След.",
+                  onClick = {
+                    controlsInteractionTick++
+                    onNextCamera()
+                  },
+                  modifier = Modifier.testTag("camera_fullscreen_next"),
+                )
+              }
               IconPillButton(
                 icon =
                   if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff

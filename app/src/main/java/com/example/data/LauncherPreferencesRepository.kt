@@ -69,6 +69,10 @@ data class LauncherSettings(
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
   val showWeatherTab: Boolean = true,
+  val disableCamera: Boolean = false,
+  val cameraInsteadOfCarousel: Boolean = false,
+  val selectedCameraIds: List<String> = emptyList(),
+  val hasCustomCameraSelection: Boolean = false,
   val appPreviewSources: Map<String, String> = emptyMap(),
   val hdmiOverrides: Map<String, HdmiInputOverride> = emptyMap(),
 )
@@ -89,6 +93,10 @@ class LauncherPreferencesRepository(private val context: Context) {
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
     val SHOW_WEATHER_TAB = booleanPreferencesKey("show_weather_tab")
+    val DISABLE_CAMERA = booleanPreferencesKey("disable_camera")
+    val CAMERA_INSTEAD_OF_CAROUSEL = booleanPreferencesKey("camera_instead_of_carousel")
+    val SELECTED_CAMERA_IDS_JSON = stringPreferencesKey("selected_camera_ids_json")
+    val HAS_CUSTOM_CAMERA_SELECTION = booleanPreferencesKey("has_custom_camera_selection")
     val MAX_PREVIEWS = intPreferencesKey("max_preview_count")
     val APP_PREVIEW_SOURCES_JSON = stringPreferencesKey("app_preview_sources_json")
     val HDMI_OVERRIDES_JSON = stringPreferencesKey("hdmi_overrides_json")
@@ -108,6 +116,10 @@ class LauncherPreferencesRepository(private val context: Context) {
       val hdmiMap =
         prefs[Keys.HDMI_OVERRIDES_JSON]?.let(::decodeHdmiOverrides) ?: emptyMap()
       val maxCount = (prefs[Keys.MAX_PREVIEWS] ?: 15).coerceIn(10, 25)
+      val selectedCameraIds =
+        prefs[Keys.SELECTED_CAMERA_IDS_JSON]?.let(::decodeStringList) ?: emptyList()
+      val hasCustomCameraSelection =
+        (prefs[Keys.HAS_CUSTOM_CAMERA_SELECTION] ?: false) || prefs.contains(Keys.SELECTED_CAMERA_IDS_JSON)
       LauncherSettings(
         favoriteIds = favorites,
         hasCustomFavorites = prefs[Keys.HAS_CUSTOM_FAVORITES] ?: false,
@@ -125,6 +137,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
         showWeatherTab = prefs[Keys.SHOW_WEATHER_TAB] ?: true,
+        disableCamera = prefs[Keys.DISABLE_CAMERA] ?: false,
+        cameraInsteadOfCarousel = prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] ?: false,
+        selectedCameraIds = selectedCameraIds,
+        hasCustomCameraSelection = hasCustomCameraSelection,
         appPreviewSources = sources,
         hdmiOverrides = hdmiMap,
       )
@@ -292,6 +308,38 @@ class LauncherPreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_WEATHER_TAB] = enabled }
   }
 
+  suspend fun updateDisableCamera(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.DISABLE_CAMERA] = enabled }
+  }
+
+  suspend fun updateCameraInsteadOfCarousel(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] = enabled }
+  }
+
+  suspend fun toggleSelectedCamera(cameraId: String) {
+    val cleanId = cameraId.trim()
+    if (cleanId.isEmpty()) return
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.SELECTED_CAMERA_IDS_JSON]?.let(::decodeStringList) ?: emptyList()).toMutableList()
+      if (current.contains(cleanId)) {
+        current.removeAll { it == cleanId }
+      } else {
+        current.add(cleanId)
+      }
+      prefs[Keys.SELECTED_CAMERA_IDS_JSON] = encodeStringList(current)
+      prefs[Keys.HAS_CUSTOM_CAMERA_SELECTION] = true
+    }
+  }
+
+  suspend fun setSelectedCameraIds(ids: List<String>) {
+    val cleaned = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.SELECTED_CAMERA_IDS_JSON] = encodeStringList(cleaned)
+      prefs[Keys.HAS_CUSTOM_CAMERA_SELECTION] = true
+    }
+  }
+
   suspend fun resetDefaults(installedApps: List<AppItem> = emptyList()) {
     val defaults =
       if (installedApps.isNotEmpty()) {
@@ -313,6 +361,10 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.SHOW_FPS_COUNTER] = false
       prefs[Keys.MUTE_NAV_SOUND] = false
       prefs[Keys.SHOW_WEATHER_TAB] = true
+      prefs[Keys.DISABLE_CAMERA] = false
+      prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] = false
+      prefs.remove(Keys.SELECTED_CAMERA_IDS_JSON)
+      prefs[Keys.HAS_CUSTOM_CAMERA_SELECTION] = false
       prefs[Keys.MAX_PREVIEWS] = 15
       prefs[Keys.APP_PREVIEW_SOURCES_JSON] = "{}"
       prefs[Keys.HDMI_OVERRIDES_JSON] = "{}"

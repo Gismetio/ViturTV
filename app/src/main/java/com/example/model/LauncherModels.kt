@@ -181,3 +181,28 @@ data class VideoStreamTelemetry(
         else -> "Адаптивный"
       }
 }
+
+@Immutable
+data class CameraEntry(
+  val id: String,
+  val title: String,
+  val streamUrl: String,
+)
+
+@Immutable
+sealed interface AppUpdatePhase {
+  data object Idle : AppUpdatePhase
+
+  data class Downloading(
+    val progressPercent: Int,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+  ) : AppUpdatePhase
+
+  data class ReadyToInstall(val filePath: String) : AppUpdatePhase
+
+  data class NeedsInstallPermission(val filePath: String) : AppUpdatePhase
+
+  data class Error(val message: String) : AppUpdatePhase
+}
+
