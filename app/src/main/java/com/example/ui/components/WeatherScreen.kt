@@ -1435,7 +1435,7 @@ fun WeatherAnimatedOverlay(
   LaunchedEffect(effect) {
     var lastNanos = 0L
     var lastEmitNanos = 0L
-    val minFrameStepNanos = 15_500_000L // Cap overlay animation updates at ~60 FPS
+    val minFrameStepNanos = 16_666_667L // Cap overlay animation updates strictly at 60 FPS
     while (isActive) {
       withFrameNanos { now ->
         if (lastNanos > 0L && now - lastEmitNanos >= minFrameStepNanos) {

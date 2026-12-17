@@ -1499,28 +1499,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   private fun triggerInstallForFile(apkFile: File) {
-    val app = getApplication<Application>()
-    pendingUpdateFilePath = apkFile.absolutePath
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
-      appUpdatePhase.value = AppUpdatePhase.NeedsInstallPermission(apkFile.absolutePath)
-      return
-    }
-    val launched =
-      runCatching {
-          val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
-          val intent =
-            Intent(Intent.ACTION_VIEW).apply {
-              setDataAndType(uri, "application/vnd.android.package-archive")
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-          app.startActivity(intent)
-          true
-        }
-        .getOrDefault(false)
-    if (launched) {
-      appUpdatePhase.value = AppUpdatePhase.ReadyToInstall(apkFile.absolutePath)
-    } else {
-      appUpdatePhase.value = AppUpdatePhase.Error("Не удалось запустить установщик Android")
+    viewModelScope.launch(Dispatchers.Main) {
+      val app = getApplication<Application>()
+      pendingUpdateFilePath = apkFile.absolutePath
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+        appUpdatePhase.value = AppUpdatePhase.NeedsInstallPermission(apkFile.absolutePath)
+        return@launch
+      }
+      val launched =
+        runCatching {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
+            val intent =
+              Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+              }
+            app.startActivity(intent)
+            true
+          }
+          .getOrDefault(false)
+      if (launched) {
+        appUpdatePhase.value = AppUpdatePhase.ReadyToInstall(apkFile.absolutePath)
+      } else {
+        appUpdatePhase.value = AppUpdatePhase.Error("Не удалось запустить установщик Android")
+      }
     }
   }
 

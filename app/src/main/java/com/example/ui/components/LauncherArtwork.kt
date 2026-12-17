@@ -81,12 +81,12 @@ object ViturImageLoader {
     return synchronized(this) {
       instance
         ?: ImageLoader.Builder(context.applicationContext)
-          .fetcherDispatcher(Dispatchers.IO.limitedParallelism(3))
-          .decoderDispatcher(Dispatchers.Default.limitedParallelism(2))
+          .fetcherDispatcher(Dispatchers.IO.limitedParallelism(2))
+          .decoderDispatcher(Dispatchers.IO.limitedParallelism(1))
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
-              .maxSizePercent(0.25)
+              .maxSizePercent(0.20)
               .build()
           }
           .diskCache {
@@ -99,6 +99,39 @@ object ViturImageLoader {
           .crossfade(false)
           .build()
           .also { instance = it }
+    }
+  }
+
+  internal fun carouselMemoryCacheKey(url: String): String = "carousel_360x202_$url"
+
+  internal fun buildPreviewImageRequest(context: Context, url: String): ImageRequest =
+    ImageRequest.Builder(context.applicationContext)
+      .data(url)
+      .memoryCacheKey(carouselMemoryCacheKey(url))
+      .diskCacheKey(url)
+      .size(360, 202)
+      .scale(Scale.FILL)
+      .precision(Precision.INEXACT)
+      .bitmapConfig(Bitmap.Config.RGB_565)
+      .diskCachePolicy(CachePolicy.ENABLED)
+      .memoryCachePolicy(CachePolicy.ENABLED)
+      .crossfade(false)
+      .allowHardware(true)
+      .build()
+
+  internal fun getCachedPreviewBitmap(context: Context, url: String?): Bitmap? {
+    if (url.isNullOrBlank()) return null
+    val entry = get(context).memoryCache?.get(MemoryCache.Key(carouselMemoryCacheKey(url)))
+    return entry?.bitmap?.takeIf { !it.isRecycled }
+  }
+
+  internal suspend fun preloadSinglePreviewImage(context: Context, preview: PreviewItem) {
+    val primary = preview.imageUrl?.takeIf { it.isNotBlank() } ?: return
+    if (getCachedPreviewBitmap(context, primary) != null) return
+    withContext(Dispatchers.IO) {
+      runCatching {
+        get(context).execute(buildPreviewImageRequest(context, primary))
+      }
     }
   }
 }
@@ -223,27 +256,11 @@ suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
 suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
   withContext(Dispatchers.IO) {
     if (previews.size <= 3) return@withContext
-    // Let visible cards 0..2 decode and present cleanly before preloading upcoming cards
-    delay(480L)
-    val loader = ViturImageLoader.get(context)
-    previews.drop(3).take(12).forEach { preview ->
-      val primary = preview.imageUrl?.takeIf { it.isNotBlank() }
-      if (primary != null) {
-        runCatching {
-          val req =
-            ImageRequest.Builder(context)
-              .data(primary)
-              .size(360, 202)
-              .scale(Scale.FILL)
-              .precision(Precision.INEXACT)
-              .bitmapConfig(Bitmap.Config.RGB_565)
-              .diskCachePolicy(CachePolicy.ENABLED)
-              .memoryCachePolicy(CachePolicy.ENABLED)
-              .build()
-          loader.enqueue(req)
-        }
-        delay(45L)
-      }
+    // Let visible cards 0..2 render cleanly at 60 FPS before gently warming upcoming covers
+    delay(650L)
+    previews.drop(3).take(15).forEach { preview ->
+      ViturImageLoader.preloadSinglePreviewImage(context, preview)
+      delay(150L)
     }
   }
 
@@ -644,7 +661,11 @@ fun InstalledAppTileArt(
 }
 
 @Composable
-fun PreviewCardBackdrop(preview: PreviewItem, modifier: Modifier = Modifier) {
+fun PreviewCardBackdrop(
+  preview: PreviewItem,
+  modifier: Modifier = Modifier,
+  deferNetworkLoad: Boolean = false,
+) {
   val context = LocalContext.current
   val colors = ViturTheme.colors
   var useFallback by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
@@ -657,6 +678,11 @@ fun PreviewCardBackdrop(preview: PreviewItem, modifier: Modifier = Modifier) {
       else -> preview.imageUrl?.takeIf { it.isNotBlank() } ?: preview.fallbackImageUrl?.takeIf { it.isNotBlank() }
     }
 
+  val cachedImageBitmap =
+    remember(activeUrl) {
+      ViturImageLoader.getCachedPreviewBitmap(context, activeUrl)?.asImageBitmap()
+    }
+
   val fallbackBrush =
     remember(preview.accentStartHex, preview.accentEndHex, colors.cardGradientStart, colors.cardGradientEnd) {
       if (preview.accentStartHex == 0xFF0F294A && preview.accentEndHex == 0xFF1E3A8A) {
@@ -667,21 +693,32 @@ fun PreviewCardBackdrop(preview: PreviewItem, modifier: Modifier = Modifier) {
     }
 
   Box(modifier = modifier.background(colors.surfaceGlass)) {
-    if (activeUrl != null) {
+    if (cachedImageBitmap != null) {
+      // Synchronous frame-0 draw directly from RAM MemoryCache with zero AsyncImage flicker or allocation
+      Image(
+        bitmap = cachedImageBitmap,
+        contentDescription = preview.title,
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.Low,
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else if (activeUrl != null && deferNetworkLoad) {
+      Box(
+        modifier = Modifier.fillMaxSize().background(fallbackBrush),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "Загружаем обложку",
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+        )
+      }
+    } else if (activeUrl != null) {
       val imageLoader = remember(context) { ViturImageLoader.get(context) }
       val imageRequest =
         remember(activeUrl, context) {
-          ImageRequest.Builder(context)
-            .data(activeUrl)
-            .size(360, 202)
-            .scale(Scale.FILL)
-            .precision(Precision.INEXACT)
-            .bitmapConfig(Bitmap.Config.RGB_565)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .crossfade(false)
-            .allowHardware(true)
-            .build()
+          ViturImageLoader.buildPreviewImageRequest(context, activeUrl)
         }
       AsyncImage(
         model = imageRequest,

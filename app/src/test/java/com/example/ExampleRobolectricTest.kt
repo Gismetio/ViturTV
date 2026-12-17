@@ -773,4 +773,73 @@ class ExampleRobolectricTest {
     val text = "Загрузка обновления: ${phase.progressPercent}% ($downStr / $totalStr МБ)"
     assertEquals("Загрузка обновления: 0% (0.0 / 21.9 МБ)", text)
   }
+
+  @Test
+  fun `apps library column navigation calculation preserves exact column between pages`() {
+    val columns = 6
+    val fullPageSize = 18
+    val partialNextPageSize = 12
+
+    // Page 0 bottom row column 3 -> Page 1 row 0 column 3
+    assertEquals(
+      3,
+      com.example.ui.components.computeTargetSlotWhenMovingDownToNextPage(
+        colIndex = 3,
+        nextPageSize = partialNextPageSize,
+      ),
+    )
+
+    // Page 0 bottom row column 5 -> Page 1 with only 2 items clamps to last available (slot 1)
+    assertEquals(
+      1,
+      com.example.ui.components.computeTargetSlotWhenMovingDownToNextPage(
+        colIndex = 5,
+        nextPageSize = 2,
+      ),
+    )
+
+    // Page 1 row 0 column 3 -> Page 0 bottom row column 3 (2 * 6 + 3 = 15)
+    assertEquals(
+      15,
+      com.example.ui.components.computeTargetSlotWhenMovingUpToPreviousPage(
+        colIndex = 3,
+        columns = columns,
+        prevPageSize = fullPageSize,
+      ),
+    )
+
+    // Column 5 when previous page has 15 items (row 2 only has cols 0..2) -> row 1 col 5 (slot 11)
+    assertEquals(
+      11,
+      com.example.ui.components.computeTargetSlotWhenMovingUpToPreviousPage(
+        colIndex = 5,
+        columns = columns,
+        prevPageSize = 15,
+      ),
+    )
+  }
+
+  @Test
+  fun `three tile sliding carousel advances 4th 5th 6th cards cleanly without peeking`() {
+    var state = com.example.ui.components.CarouselWindowState(windowStart = 0, focusedIndex = 0)
+    // Right within initial [0, 1, 2]
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, 1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(0, 1), state)
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, 1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(0, 2), state)
+    // Stepping right past 3rd card brings in 4th, 5th, 6th sequentially
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, 1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(1, 3), state)
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, 1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(2, 4), state)
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, 1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(3, 5), state)
+    // Stepping left stays inside [3, 4, 5] until crossing windowStart
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, -1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(3, 4), state)
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, -1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(3, 3), state)
+    state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, -1, 8, 3)
+    assertEquals(com.example.ui.components.CarouselWindowState(2, 2), state)
+  }
 }

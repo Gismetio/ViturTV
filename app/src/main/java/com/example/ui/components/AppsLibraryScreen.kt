@@ -2,13 +2,9 @@ package com.example.ui.components
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -26,7 +22,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,9 +42,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -84,6 +81,29 @@ import kotlinx.coroutines.launch
 private val AppCardShape = RoundedCornerShape(14.dp)
 private val AppArtShape = RoundedCornerShape(10.dp)
 
+internal fun computeTargetSlotWhenMovingDownToNextPage(
+  colIndex: Int,
+  nextPageSize: Int,
+): Int {
+  if (nextPageSize <= 0) return 0
+  return colIndex.coerceIn(0, nextPageSize - 1)
+}
+
+internal fun computeTargetSlotWhenMovingUpToPreviousPage(
+  colIndex: Int,
+  columns: Int,
+  prevPageSize: Int,
+): Int {
+  if (prevPageSize <= 0 || columns <= 0) return 0
+  val totalRows = (prevPageSize + columns - 1) / columns
+  var targetRow = (totalRows - 1).coerceAtLeast(0)
+  while (targetRow > 0 && targetRow * columns + colIndex >= prevPageSize) {
+    targetRow--
+  }
+  return (targetRow * columns + colIndex).coerceIn(0, prevPageSize - 1)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AppsLibraryScreen(
   apps: List<AppItem>,
@@ -114,43 +134,60 @@ fun AppsLibraryScreen(
       currentPage = (totalPages - 1).coerceAtLeast(0)
     }
 
+    // Use a monotonic tick so clearing pendingFocusIndex NEVER cancels the active focus handoff coroutine
     var pendingFocusIndex by remember { mutableIntStateOf(-1) }
-    var allowBridgeFocus by remember { mutableStateOf(false) }
+    var pageTransitionTick by remember { mutableIntStateOf(0) }
     var initialFocusDone by remember { mutableStateOf(false) }
-    val bridgeFocusRequester = remember { FocusRequester() }
-    val pageRequesters = remember(pageSize) { List(pageSize) { FocusRequester() } }
+
+    // Transient focus bridge prevents Compose from evicting focus to AeroTopBar while pages swap
+    val gridBridgeFocusRequester = remember { FocusRequester() }
+    var allowGridBridgeFocus by remember { mutableStateOf(false) }
+
+    // Fresh FocusRequester pool per page prevents stale detached node collisions during page swaps
+    val pageRequesters = remember(currentPage, pageSize) { List(pageSize) { FocusRequester() } }
+
+    val latestPages by rememberUpdatedState(pages)
+    val latestPage by rememberUpdatedState(currentPage)
+    val latestPageRequesters by rememberUpdatedState(pageRequesters)
 
     LaunchedEffect(apps.isNotEmpty()) {
       if (apps.isNotEmpty() && !initialFocusDone) {
         initialFocusDone = true
         withFrameNanos {}
-        runCatching { pageRequesters[0].requestFocus() }
+        runCatching { latestPageRequesters[0].requestFocus() }
       }
     }
 
-    LaunchedEffect(currentPage, pendingFocusIndex) {
-      if (pendingFocusIndex >= 0) {
-        val currentList = pages.getOrElse(currentPage) { emptyList() }
+    LaunchedEffect(pageTransitionTick) {
+      if (pageTransitionTick > 0 && pendingFocusIndex >= 0) {
+        val requestedSlot = pendingFocusIndex
+        pendingFocusIndex = -1
+        // Wait for the new page composition & layout pass to attach all FocusRequesters
+        withFrameNanos {}
+        val currentList = latestPages.getOrElse(latestPage) { emptyList() }
         if (currentList.isNotEmpty()) {
-          val targetIdx = pendingFocusIndex.coerceIn(0, currentList.lastIndex)
-          pendingFocusIndex = -1
-          withFrameNanos {}
-          runCatching { pageRequesters[targetIdx].requestFocus() }
-        } else {
-          pendingFocusIndex = -1
+          val targetIdx = requestedSlot.coerceIn(0, currentList.lastIndex)
+          val focused = runCatching { latestPageRequesters[targetIdx].requestFocus() }.isSuccess
+          if (!focused) {
+            withFrameNanos {}
+            runCatching { latestPageRequesters[targetIdx].requestFocus() }
+          }
         }
-        allowBridgeFocus = false
+        allowGridBridgeFocus = false
+      } else if (allowGridBridgeFocus) {
+        allowGridBridgeFocus = false
       }
     }
 
     fun switchPage(targetPage: Int, targetSlotInPage: Int) {
       val clampedPage = targetPage.coerceIn(0, totalPages - 1)
       if (clampedPage == currentPage) return
-      // Temporarily allow bridge focus ONLY during page transition so D-pad never lands on an invisible node
-      allowBridgeFocus = true
-      runCatching { bridgeFocusRequester.requestFocus() }
+      // Hold focus on the transient bridge while the exiting page unmounts
+      allowGridBridgeFocus = true
+      runCatching { gridBridgeFocusRequester.requestFocus() }
       pendingFocusIndex = targetSlotInPage
       currentPage = clampedPage
+      pageTransitionTick++
     }
 
     val footerHeight = if (totalPages > 1) 40.dp else 8.dp
@@ -162,28 +199,25 @@ fun AppsLibraryScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        // Temporary 1dp focus anchor active ONLY during page transitions
+        // Transient 1dp bridge node active ONLY during page transitions so focus never escapes to top bar
         Box(
           modifier =
             Modifier.size(1.dp)
-              .focusProperties { canFocus = allowBridgeFocus }
-              .focusRequester(bridgeFocusRequester)
+              .focusProperties { canFocus = allowGridBridgeFocus }
+              .focusRequester(gridBridgeFocusRequester)
               .focusable()
         )
 
-        AnimatedContent(
-          targetState = currentPage,
-          transitionSpec = {
-            fadeIn(tween(75, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(45))
-          },
-          label = "apps_page_transition",
-          modifier = Modifier.fillMaxSize().testTag("apps_library_grid"),
-        ) { pageIdx ->
-          val pageApps = pages.getOrElse(pageIdx) { emptyList() }
+        key(currentPage) {
+          val pageApps = pages.getOrElse(currentPage) { emptyList() }
           val rowChunks = pageApps.chunked(columns)
 
           Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 6.dp).focusGroup(),
+            modifier =
+              Modifier.fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .focusGroup()
+                .testTag("apps_library_grid"),
             verticalArrangement = Arrangement.spacedBy(rowSpacing),
           ) {
             for (rowIndex in 0 until rows) {
@@ -197,10 +231,12 @@ fun AppsLibraryScreen(
                   val item = rowItems.getOrNull(colIndex)
                   val slotIndex = rowIndex * columns + colIndex
                   if (item != null) {
-                    key(pageIdx, item.id) {
-                      val isBottomRowOnPage =
-                        rowIndex == (rowChunks.size - 1) ||
-                          (rowIndex + 1) * columns + colIndex > pageApps.lastIndex
+                    key(item.id) {
+                      val aboveSlotIndex = (rowIndex - 1) * columns + colIndex
+                      val belowSlotIndex = (rowIndex + 1) * columns + colIndex
+                      val hasItemBelowInColumn = belowSlotIndex < pageApps.size
+                      val isBottomInColumnOnPage = !hasItemBelowInColumn
+
                       AppLibraryCard(
                         app = item,
                         onOpen = { onAppClick(item) },
@@ -209,24 +245,34 @@ fun AppsLibraryScreen(
                           Modifier.weight(1f)
                             .height(cardHeight)
                             .focusRequester(pageRequesters[slotIndex])
-                            .then(
-                              if (rowIndex == 0 && pageIdx == 0) {
-                                Modifier.focusProperties { up = homeTabFocusRequester }
-                              } else {
-                                Modifier
-                              }
-                            )
+                            .focusProperties {
+                              up =
+                                when {
+                                  rowIndex > 0 -> pageRequesters[aboveSlotIndex]
+                                  currentPage == 0 -> homeTabFocusRequester
+                                  else -> FocusRequester.Cancel
+                                }
+                              down =
+                                if (hasItemBelowInColumn) {
+                                  pageRequesters[belowSlotIndex]
+                                } else {
+                                  FocusRequester.Cancel
+                                }
+                            }
                             .onPreviewKeyEvent { keyEvent ->
                               if (keyEvent.type == KeyEventType.KeyDown) {
                                 when (keyEvent.key) {
                                   Key.DirectionUp -> {
                                     if (rowIndex == 0) {
-                                      if (pageIdx > 0) {
-                                        val prevList = pages.getOrElse(pageIdx - 1) { emptyList() }
-                                        val lastRowStart = ((prevList.size - 1) / columns) * columns
+                                      if (currentPage > 0) {
+                                        val prevList = pages.getOrElse(currentPage - 1) { emptyList() }
                                         val targetSlot =
-                                          (lastRowStart + colIndex).coerceIn(0, (prevList.size - 1).coerceAtLeast(0))
-                                        switchPage(pageIdx - 1, targetSlot)
+                                          computeTargetSlotWhenMovingUpToPreviousPage(
+                                            colIndex = colIndex,
+                                            columns = columns,
+                                            prevPageSize = prevList.size,
+                                          )
+                                        switchPage(currentPage - 1, targetSlot)
                                       } else {
                                         runCatching { homeTabFocusRequester.requestFocus() }
                                       }
@@ -236,10 +282,17 @@ fun AppsLibraryScreen(
                                     }
                                   }
                                   Key.DirectionDown -> {
-                                    if (isBottomRowOnPage && pageIdx < totalPages - 1) {
-                                      val nextList = pages.getOrElse(pageIdx + 1) { emptyList() }
-                                      val targetSlot = colIndex.coerceIn(0, (nextList.size - 1).coerceAtLeast(0))
-                                      switchPage(pageIdx + 1, targetSlot)
+                                    if (isBottomInColumnOnPage) {
+                                      if (currentPage < totalPages - 1) {
+                                        val nextList = pages.getOrElse(currentPage + 1) { emptyList() }
+                                        val targetSlot =
+                                          computeTargetSlotWhenMovingDownToNextPage(
+                                            colIndex = colIndex,
+                                            nextPageSize = nextList.size,
+                                          )
+                                        switchPage(currentPage + 1, targetSlot)
+                                      }
+                                      // Always consume on bottom row so focus never jumps sideways on last page
                                       true
                                     } else {
                                       false

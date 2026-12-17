@@ -10,13 +10,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -24,13 +23,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,10 +49,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -67,7 +64,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,7 +75,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,6 +146,31 @@ fun PreviewSkeletonRow(
   }
 }
 
+internal data class CarouselWindowState(
+  val windowStart: Int,
+  val focusedIndex: Int,
+)
+
+internal fun stepCarouselWindow(
+  currentWindowStart: Int,
+  currentFocusedIndex: Int,
+  delta: Int,
+  totalCount: Int,
+  visibleCount: Int,
+): CarouselWindowState {
+  if (totalCount <= 0) return CarouselWindowState(0, 0)
+  val safeVisible = visibleCount.coerceAtLeast(1)
+  val maxWindowStart = (totalCount - safeVisible).coerceAtLeast(0)
+  val targetIndex = (currentFocusedIndex + delta).coerceIn(0, totalCount - 1)
+  val nextWindowStart =
+    when {
+      targetIndex < currentWindowStart -> targetIndex
+      targetIndex >= currentWindowStart + safeVisible -> targetIndex - safeVisible + 1
+      else -> currentWindowStart
+    }.coerceIn(0, maxWindowStart)
+  return CarouselWindowState(windowStart = nextWindowStart, focusedIndex = targetIndex)
+}
+
 @Composable
 fun AppVideoPreviewRow(
   previews: List<PreviewItem>,
@@ -168,84 +189,113 @@ fun AppVideoPreviewRow(
 ) {
   if (previews.isEmpty()) return
 
-  val colors = ViturTheme.colors
-  val listState = rememberLazyListState()
+  val context = LocalContext.current
+  val visibleCount = if (isCompact) 2 else 3
   val coroutineScope = rememberCoroutineScope()
-  var scrollJob by remember { mutableStateOf<Job?>(null) }
+  var fastScrollSettleJob by remember { mutableStateOf<Job?>(null) }
+  var isFastScrolling by remember { mutableStateOf(false) }
   var carouselHasFocus by remember { mutableStateOf(false) }
   var hoveredPreviewId by remember(previews) { mutableStateOf<String?>(null) }
   var lastActivePreviewId by remember(previews.firstOrNull()?.appId) { mutableStateOf<String?>(null) }
-  var localFocusedIndex by remember(previews.firstOrNull()?.appId, previews.size) { mutableIntStateOf(0) }
+  var windowStart by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
+  var localFocusedIndex by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
   var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
   var lastHandledResetTick by remember { mutableIntStateOf(homeResetTick) }
-  val cardFocusRequesters = remember(previews) { List(previews.size) { FocusRequester() } }
+
+  // Fixed 3-slot (or 2 on compact) FocusRequesters never unmount during sliding window shifts
+  val slotFocusRequesters = remember(visibleCount) { List(visibleCount) { FocusRequester() } }
+
+  val maxWindowStart = (previews.size - visibleCount).coerceAtLeast(0)
+  if (windowStart > maxWindowStart) {
+    windowStart = maxWindowStart
+  }
+  if (localFocusedIndex > previews.lastIndex) {
+    localFocusedIndex = previews.lastIndex.coerceAtLeast(0)
+  }
+
+  val latestPreviews by rememberUpdatedState(previews)
 
   BackHandler(enabled = carouselHasFocus) {
     onHomeBack()
   }
 
-  // Track active preview locally to avoid triggering ViewModel/full-screen recompositions while scrolling
-
   LaunchedEffect(homeResetTick) {
     if (homeResetTick > lastHandledResetTick) {
       lastHandledResetTick = homeResetTick
-      scrollJob?.cancel()
+      fastScrollSettleJob?.cancel()
+      isFastScrolling = false
+      windowStart = 0
       localFocusedIndex = 0
       lastActivePreviewId = null
       onPreviewFocused(null)
-      runCatching { listState.scrollToItem(0) }
     }
   }
 
-  // Focus the leftmost card currently visible on screen whenever the user presses UP from the dock
+  // Focus the leftmost currently visible slot whenever user presses UP from the dock
   LaunchedEffect(enterCarouselTick) {
     if (enterCarouselTick > lastHandledEnterTick && previews.isNotEmpty()) {
       lastHandledEnterTick = enterCarouselTick
-      val visibleItems = listState.layoutInfo.visibleItemsInfo
-      val leftmostVisible =
-        visibleItems
-          .filter { it.offset + it.size > 0 }
-          .firstOrNull { it.offset >= -12 }
-          ?: visibleItems.minByOrNull { it.index }
-      val targetIndex =
-        (leftmostVisible?.index ?: listState.firstVisibleItemIndex)
-          .coerceIn(0, previews.lastIndex)
+      val targetIndex = windowStart.coerceIn(0, previews.lastIndex)
       localFocusedIndex = targetIndex
-      runCatching { cardFocusRequesters[targetIndex].requestFocus() }
+      lastActivePreviewId = previews[targetIndex].id
+      runCatching { slotFocusRequesters[0].requestFocus() }
     }
   }
 
-  // Restore focus to the exact carousel item from which the user previously left or opened preview
+  // Restore focus to the exact item from which the user left to TopBar or Fullscreen Preview
   LaunchedEffect(restoreCarouselTick) {
     if (restoreCarouselTick > lastHandledRestoreTick && previews.isNotEmpty()) {
       lastHandledRestoreTick = restoreCarouselTick
       val savedIndex =
         lastActivePreviewId?.let { savedId -> previews.indexOfFirst { it.id == savedId } }
           ?.takeIf { it >= 0 }
-          ?: listState.firstVisibleItemIndex.coerceIn(0, previews.lastIndex)
-      localFocusedIndex = savedIndex
-      val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == savedIndex }
-      if (!isVisible) {
-        listState.scrollToItem(savedIndex)
-        withFrameNanos {}
-      }
-      runCatching { cardFocusRequesters[savedIndex].requestFocus() }
-      delay(80L)
+          ?: windowStart.coerceIn(0, previews.lastIndex)
+      val adjusted =
+        stepCarouselWindow(
+          currentWindowStart = windowStart,
+          currentFocusedIndex = savedIndex,
+          delta = 0,
+          totalCount = previews.size,
+          visibleCount = visibleCount,
+        )
+      windowStart = adjusted.windowStart
+      localFocusedIndex = adjusted.focusedIndex
+      val targetSlot = (adjusted.focusedIndex - adjusted.windowStart).coerceIn(0, visibleCount - 1)
+      withFrameNanos {}
+      runCatching { slotFocusRequesters[targetSlot].requestFocus() }
+      delay(70L)
       if (!carouselHasFocus) {
-        runCatching { cardFocusRequesters[savedIndex].requestFocus() }
+        runCatching { slotFocusRequesters[targetSlot].requestFocus() }
       }
     }
   }
 
-  // Observe scroll & focus settle inside snapshotFlow so Left/Right moves trigger ZERO AppVideoPreviewRow recompositions
+  // Gently warm adjacent upcoming covers 1-by-1 in background IO so stepping 3 -> 4 -> 5 -> 6 is instant at 60 FPS
+  LaunchedEffect(windowStart, previews, isFastScrolling) {
+    if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect
+    delay(220L)
+    val adjacentCandidates =
+      listOfNotNull(
+        previews.getOrNull(windowStart + visibleCount),
+        previews.getOrNull(windowStart + visibleCount + 1),
+        previews.getOrNull(windowStart - 1),
+        previews.getOrNull(windowStart + visibleCount + 2),
+      )
+    for (candidate in adjacentCandidates) {
+      ViturImageLoader.preloadSinglePreviewImage(context, candidate)
+      delay(140L)
+    }
+  }
+
+  // Autoplay video preview only after sitting still on a card (never during navigation)
   var activeVideoPreviewId by remember(previews) { mutableStateOf<String?>(null) }
   LaunchedEffect(autoplayEnabled, previews) {
     activeVideoPreviewId = null
     if (!autoplayEnabled || previews.isEmpty()) return@LaunchedEffect
     snapshotFlow {
-      Triple(carouselHasFocus, localFocusedIndex, hoveredPreviewId) to listState.isScrollInProgress
-    }.collectLatest { (focusState, scrolling) ->
+      Triple(carouselHasFocus, localFocusedIndex, hoveredPreviewId) to isFastScrolling
+    }.collectLatest { (focusState, fastScrolling) ->
       val (hasFocus, idx, hoveredId) = focusState
       activeVideoPreviewId = null
       val targetId =
@@ -254,19 +304,49 @@ fun AppVideoPreviewRow(
           hoveredId != null -> hoveredId
           else -> null
         }
-      if (!scrolling && targetId != null) {
-        delay(650L)
-        if (!listState.isScrollInProgress) {
+      if (!fastScrolling && targetId != null) {
+        delay(700L)
+        if (!isFastScrolling) {
           activeVideoPreviewId = targetId
         }
       }
     }
   }
 
-  LaunchedEffect(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) {
-    localFocusedIndex = 0
-    if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-      runCatching { listState.scrollToItem(0) }
+  fun stepDirection(delta: Int, isRepeat: Boolean) {
+    val list = latestPreviews
+    if (list.isEmpty()) return
+    val next =
+      stepCarouselWindow(
+        currentWindowStart = windowStart,
+        currentFocusedIndex = localFocusedIndex,
+        delta = delta,
+        totalCount = list.size,
+        visibleCount = visibleCount,
+      )
+    if (next.focusedIndex == localFocusedIndex && next.windowStart == windowStart) return
+
+    if (isRepeat) {
+      isFastScrolling = true
+      fastScrollSettleJob?.cancel()
+      fastScrollSettleJob =
+        coroutineScope.launch {
+          delay(150L)
+          isFastScrolling = false
+        }
+    } else {
+      fastScrollSettleJob?.cancel()
+      isFastScrolling = false
+    }
+
+    val prevSlot = (localFocusedIndex - windowStart).coerceIn(0, visibleCount - 1)
+    windowStart = next.windowStart
+    localFocusedIndex = next.focusedIndex
+    lastActivePreviewId = list[next.focusedIndex].id
+
+    val targetSlot = (next.focusedIndex - next.windowStart).coerceIn(0, visibleCount - 1)
+    if (targetSlot != prevSlot) {
+      runCatching { slotFocusRequesters[targetSlot].requestFocus() }
     }
   }
 
@@ -274,100 +354,58 @@ fun AppVideoPreviewRow(
     val horizontalPad = if (isCompact) 8.dp else 12.dp
     val verticalPad = 8.dp
     val spacing = if (isCompact) 12.dp else 16.dp
-    val visibleCards = if (isCompact) 2f else 3f
     val cardWidth =
-      ((maxWidth - horizontalPad * 2f - spacing * (visibleCards - 1f)) / visibleCards)
+      ((maxWidth - horizontalPad * 2f - spacing * (visibleCount - 1f)) / visibleCount.toFloat())
         .coerceAtLeast(180.dp)
     val textBlockHeight = 46.dp
     val availableMediaHeight =
       (maxHeight - textBlockHeight - verticalPad * 2f).coerceAtLeast(96.dp)
     val mediaHeight = minOf(availableMediaHeight, cardWidth * 9f / 16f)
-    val cardStepPx = with(LocalDensity.current) { (cardWidth + spacing).toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
-      LazyRow(
-        state = listState,
-        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
-        horizontalArrangement = Arrangement.spacedBy(spacing),
+      Row(
         modifier =
           Modifier.fillMaxSize()
             .clipToBounds()
+            .padding(horizontal = horizontalPad, vertical = verticalPad)
             .focusGroup()
             .onFocusChanged {
               carouselHasFocus = it.hasFocus
               onCarouselFocusChanged(it.hasFocus)
+              if (!it.hasFocus) {
+                fastScrollSettleJob?.cancel()
+                isFastScrolling = false
+              }
+            }
+            .pointerInput(previews.size, visibleCount) {
+              var dragAccumulatorPx = 0f
+              detectHorizontalDragGestures(
+                onDragStart = { dragAccumulatorPx = 0f },
+                onHorizontalDrag = { _, dragAmount ->
+                  dragAccumulatorPx += dragAmount
+                  val threshold = 110f
+                  if (dragAccumulatorPx <= -threshold) {
+                    dragAccumulatorPx = 0f
+                    stepDirection(delta = 1, isRepeat = false)
+                  } else if (dragAccumulatorPx >= threshold) {
+                    dragAccumulatorPx = 0f
+                    stepDirection(delta = -1, isRepeat = false)
+                  }
+                },
+              )
             }
             .onPreviewKeyEvent { keyEvent ->
               val key = keyEvent.key
               if (key == Key.DirectionLeft || key == Key.DirectionRight) {
                 if (keyEvent.type == KeyEventType.KeyUp) {
+                  fastScrollSettleJob?.cancel()
+                  isFastScrolling = false
                   return@onPreviewKeyEvent carouselHasFocus
                 }
                 if (keyEvent.type == KeyEventType.KeyDown && carouselHasFocus) {
                   val delta = if (key == Key.DirectionLeft) -1 else 1
-                  val target = (localFocusedIndex + delta).coerceIn(0, previews.lastIndex)
-                  if (target == localFocusedIndex) {
-                    // Clamped at card 0 or last card — prevent cursor from escaping off-screen
-                    return@onPreviewKeyEvent true
-                  }
                   val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
-                  localFocusedIndex = target
-                  lastActivePreviewId = previews[target].id
-
-                  val layoutInfo = listState.layoutInfo
-                  val viewportStart = layoutInfo.viewportStartOffset
-                  val viewportEnd = layoutInfo.viewportEndOffset
-                  val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
-
-                  if (itemInfo != null && itemInfo.offset >= viewportStart && itemInfo.offset + itemInfo.size <= viewportEnd) {
-                    scrollJob?.cancel()
-                    runCatching { cardFocusRequesters[target].requestFocus() }
-                  } else {
-                    scrollJob?.cancel()
-                    scrollJob =
-                      coroutineScope.launch {
-                        runCatching {
-                          if (itemInfo == null) {
-                            val scrollIdx =
-                              if (delta < 0) target
-                              else (target - (if (isCompact) 1 else 2)).coerceAtLeast(0)
-                            if (isRepeat) {
-                              listState.scrollToItem(scrollIdx)
-                              withFrameNanos {}
-                            } else {
-                              listState.animateScrollBy(
-                                delta * cardStepPx,
-                                tween(durationMillis = 85, easing = FastOutSlowInEasing),
-                              )
-                            }
-                          } else if (itemInfo.offset < viewportStart) {
-                            if (isRepeat) {
-                              listState.scrollToItem(target)
-                              withFrameNanos {}
-                            } else {
-                              val scrollDelta = (itemInfo.offset - viewportStart - 16).toFloat()
-                              listState.animateScrollBy(
-                                scrollDelta,
-                                tween(durationMillis = 85, easing = FastOutSlowInEasing),
-                              )
-                            }
-                          } else if (itemInfo.offset + itemInfo.size > viewportEnd) {
-                            if (isRepeat) {
-                              val scrollIdx = (target - (if (isCompact) 1 else 2)).coerceAtLeast(0)
-                              listState.scrollToItem(scrollIdx)
-                              withFrameNanos {}
-                            } else {
-                              val scrollDelta = (itemInfo.offset + itemInfo.size - viewportEnd + 16).toFloat()
-                              listState.animateScrollBy(
-                                scrollDelta,
-                                tween(durationMillis = 85, easing = FastOutSlowInEasing),
-                              )
-                            }
-                          }
-                          runCatching { cardFocusRequesters[target].requestFocus() }
-                        }
-                      }
-                  }
+                  stepDirection(delta = delta, isRepeat = isRepeat)
                   return@onPreviewKeyEvent true
                 }
               }
@@ -375,15 +413,21 @@ fun AppVideoPreviewRow(
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (key) {
                   Key.DirectionUp -> {
+                    fastScrollSettleJob?.cancel()
+                    isFastScrolling = false
                     onNavigateUpToTopBar()
                     true
                   }
                   Key.DirectionDown -> {
+                    fastScrollSettleJob?.cancel()
+                    isFastScrolling = false
                     onPreviewFocused(null)
                     onReturnToDock()
                     true
                   }
                   Key.Back -> {
+                    fastScrollSettleJob?.cancel()
+                    isFastScrolling = false
                     onPreviewFocused(null)
                     onHomeBack()
                     true
@@ -395,54 +439,56 @@ fun AppVideoPreviewRow(
               }
             }
             .testTag("preview_carousel"),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
       ) {
-        itemsIndexed(previews, key = { _, item -> item.id }) { index, item ->
-          val isExcludedAutoplay =
-            remember(item.id) {
-              item.appId.contains("smarttube", true) ||
-                item.appId.contains("lazymedia", true) ||
-                item.targetPackage?.contains("smarttube", true) == true ||
-                item.targetPackage?.contains("liskovsoft", true) == true ||
-                item.targetPackage?.contains("lazymedia", true) == true ||
-                item.targetPackage?.contains(".lmd", true) == true
-            }
-
-          val canAutoplay = !isExcludedAutoplay && !item.videoUrl.isNullOrBlank()
-          val isCardVideoActive = (item.id == activeVideoPreviewId) && canAutoplay
-          val itemOnFocused = remember(index, item.id) {
-            {
-              localFocusedIndex = index
-              lastActivePreviewId = item.id
-            }
-          }
-          val itemOnHoverChanged = remember(index, item.id) {
-            { hovered: Boolean ->
-              if (hovered) {
-                hoveredPreviewId = item.id
-                localFocusedIndex = index
-                lastActivePreviewId = item.id
-              } else if (hoveredPreviewId == item.id) {
-                hoveredPreviewId = null
+        // Strictly render ONLY visibleCount slots (3 on TV, 2 on compact) — zero 4th card peeking or offscreen composition
+        for (slot in 0 until visibleCount) {
+          val itemIndex = windowStart + slot
+          val item = previews.getOrNull(itemIndex)
+          if (item != null) {
+            val isExcludedAutoplay =
+              remember(item.id) {
+                item.appId.contains("smarttube", true) ||
+                  item.appId.contains("lazymedia", true) ||
+                  item.targetPackage?.contains("smarttube", true) == true ||
+                  item.targetPackage?.contains("liskovsoft", true) == true ||
+                  item.targetPackage?.contains("lazymedia", true) == true ||
+                  item.targetPackage?.contains(".lmd", true) == true
               }
-            }
+            val canAutoplay = !isExcludedAutoplay && !item.videoUrl.isNullOrBlank()
+            val isCardVideoActive = (item.id == activeVideoPreviewId) && canAutoplay
+
+            PreviewVideoCard(
+              item = item,
+              slotIndex = slot,
+              mediaHeight = mediaHeight,
+              isVideoActive = isCardVideoActive,
+              canAutoplay = canAutoplay,
+              deferNetworkLoad = isFastScrolling,
+              focusRequester = slotFocusRequesters[slot],
+              onFocused = {
+                localFocusedIndex = itemIndex
+                lastActivePreviewId = item.id
+              },
+              onHoverChanged = { hovered ->
+                if (hovered) {
+                  hoveredPreviewId = item.id
+                  localFocusedIndex = itemIndex
+                  lastActivePreviewId = item.id
+                } else if (hoveredPreviewId == item.id) {
+                  hoveredPreviewId = null
+                }
+              },
+              onClick = { onPreviewActivated(item) },
+              modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+          } else {
+            Spacer(modifier = Modifier.weight(1f).fillMaxHeight())
           }
-          val itemOnClick = remember(item.id) { { onPreviewActivated(item) } }
-          PreviewVideoCard(
-            item = item,
-            mediaHeight = mediaHeight,
-            isVideoActive = isCardVideoActive,
-            canAutoplay = canAutoplay,
-            isScrolling = listState.isScrollInProgress,
-            focusRequester = cardFocusRequesters[index],
-            onFocused = itemOnFocused,
-            onHoverChanged = itemOnHoverChanged,
-            onClick = itemOnClick,
-            modifier = Modifier.width(cardWidth).fillMaxHeight(),
-          )
         }
       }
 
-      if (previews.size > 3) {
+      if (previews.size > visibleCount) {
         CarouselCounterBadge(
           indexProvider = { localFocusedIndex },
           total = previews.size,
@@ -477,13 +523,15 @@ private fun CarouselCounterBadge(
   }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PreviewVideoCard(
   item: PreviewItem,
+  slotIndex: Int,
   mediaHeight: androidx.compose.ui.unit.Dp,
   isVideoActive: Boolean,
   canAutoplay: Boolean,
-  isScrolling: Boolean,
+  deferNetworkLoad: Boolean,
   focusRequester: FocusRequester,
   onFocused: () -> Unit,
   onHoverChanged: (Boolean) -> Unit,
@@ -495,6 +543,9 @@ private fun PreviewVideoCard(
   var isHovered by remember { mutableStateOf(false) }
   var videoReady by remember(item.id, isVideoActive, item.videoUrl) { mutableStateOf(false) }
   var videoFailed by remember(item.id, isVideoActive, item.videoUrl) { mutableStateOf(false) }
+  val latestOnFocused by rememberUpdatedState(onFocused)
+  val latestOnHoverChanged by rememberUpdatedState(onHoverChanged)
+  val latestOnClick by rememberUpdatedState(onClick)
   val active = isFocused || isHovered
 
   val focusProgress by
@@ -531,22 +582,28 @@ private fun PreviewVideoCard(
             )
           }
           .focusRequester(focusRequester)
+          .focusProperties {
+            left = FocusRequester.Cancel
+            right = FocusRequester.Cancel
+            up = FocusRequester.Cancel
+            down = FocusRequester.Cancel
+          }
           .onFocusChanged {
             isFocused = it.isFocused
-            if (it.isFocused) onFocused()
+            if (it.isFocused) latestOnFocused()
           }
-          .pointerInput(item.id) {
+          .pointerInput(slotIndex) {
             awaitPointerEventScope {
               while (true) {
                 val event = awaitPointerEvent()
                 when (event.type) {
                   PointerEventType.Enter -> {
                     isHovered = true
-                    onHoverChanged(true)
+                    latestOnHoverChanged(true)
                   }
                   PointerEventType.Exit -> {
                     isHovered = false
-                    onHoverChanged(false)
+                    latestOnHoverChanged(false)
                   }
                   else -> Unit
                 }
@@ -561,7 +618,7 @@ private fun PreviewVideoCard(
                 key == Key.NumPadEnter ||
                 keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
             if (isSelect && keyEvent.type == KeyEventType.KeyUp) {
-              onClick()
+              latestOnClick()
               true
             } else {
               false
@@ -570,7 +627,7 @@ private fun PreviewVideoCard(
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
-            onClick = onClick,
+            onClick = { latestOnClick() },
           )
           .testTag("preview_card_${item.id}")
     ) {
@@ -591,20 +648,12 @@ private fun PreviewVideoCard(
         )
       }
 
-      if (isScrolling) {
-        Box(
-          modifier = Modifier.fillMaxSize().background(colors.surfaceGlass),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = "Загружаем обложку",
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-          )
-        }
-      } else if (!showVideo || !videoReady) {
-        PreviewCardBackdrop(preview = item, modifier = Modifier.fillMaxSize())
+      if (!showVideo || !videoReady) {
+        PreviewCardBackdrop(
+          preview = item,
+          deferNetworkLoad = deferNetworkLoad,
+          modifier = Modifier.fillMaxSize(),
+        )
       }
 
       NewYearSnowCap(

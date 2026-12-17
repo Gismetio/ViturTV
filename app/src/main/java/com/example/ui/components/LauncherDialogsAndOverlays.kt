@@ -127,6 +127,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.BuildConfig
 import com.example.data.LauncherSettings
+import com.example.lockRefreshRateTo60Fps
 import com.example.model.AppItem
 import com.example.model.AppUpdatePhase
 import com.example.model.CameraEntry
@@ -140,6 +141,24 @@ import com.example.model.VideoStreamTelemetry
 import com.example.ui.theme.ViturTheme
 import com.example.ui.theme.ViturThemes
 import kotlinx.coroutines.delay
+
+@Composable
+private fun ViturDialog(
+  onDismissRequest: () -> Unit,
+  properties: DialogProperties = DialogProperties(),
+  content: @Composable () -> Unit,
+) {
+  Dialog(
+    onDismissRequest = onDismissRequest,
+    properties = properties,
+  ) {
+    val view = LocalView.current
+    LaunchedEffect(view) {
+      (view.parent as? DialogWindowProvider)?.window?.lockRefreshRateTo60Fps(view.context)
+    }
+    content()
+  }
+}
 
 @Composable
 private fun Modifier.longPressKeyReleaseShield(): Modifier {
@@ -202,7 +221,7 @@ fun TileConfigDialog(
     runCatching { initialFocus.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -495,7 +514,7 @@ fun AppContextMenuDialog(
     runCatching { primaryFocus.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -753,7 +772,7 @@ fun AddFavoriteDialog(
   val colors = ViturTheme.colors
   val candidates = remember(allApps, favoriteIds) { allApps.filter { !favoriteIds.contains(it.id) } }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -1082,7 +1101,7 @@ fun SettingsDialog(
   var muteNavSound by remember(settings.muteNavSound) { mutableStateOf(settings.muteNavSound) }
   var maxPreviews by remember(settings.maxPreviews) { mutableIntStateOf(settings.maxPreviews) }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -1290,7 +1309,7 @@ fun WeatherSettingsDialog(
     runCatching { initialFocus.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -1432,7 +1451,7 @@ fun CameraSettingsDialog(
       else -> "Выбрано $selectedCameraCount из $totalCameraCount"
     }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -1559,7 +1578,7 @@ fun CameraSelectionDialog(
     }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -1882,7 +1901,7 @@ fun HdmiInputConfigDialog(
     runCatching { initialFocus.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -2125,7 +2144,7 @@ fun AboutAppDialog(
     runCatching { closeFocusRequester.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -2284,7 +2303,7 @@ fun AppUpdateDialog(
     runCatching { actionFocusRequester.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = {
       if (phase is AppUpdatePhase.Downloading) {
         onCancelDownload()
@@ -2298,6 +2317,7 @@ fun AppUpdateDialog(
       modifier =
         Modifier.widthIn(max = 520.dp)
           .fillMaxWidth(0.86f)
+          .longPressKeyReleaseShield()
           .testTag("app_update_dialog"),
       shape = RoundedCornerShape(24.dp),
       color = colors.surfaceElevated,
@@ -2352,7 +2372,7 @@ fun AppUpdateDialog(
             if (phase.totalBytes > 0L) {
               val progressFraction = (phase.progressPercent / 100f).coerceIn(0f, 1f)
               LinearProgressIndicator(
-                progress = { progressFraction },
+                progress = progressFraction,
                 color = colors.glowAccent,
                 trackColor = colors.surfaceGlass,
                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
@@ -2731,7 +2751,7 @@ private fun TextInputDialog(
     runCatching { focusRequester.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
@@ -3042,7 +3062,7 @@ fun FullscreenCameraOverlay(
     runCatching { target.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onClose,
     properties =
       DialogProperties(
@@ -3310,7 +3330,7 @@ fun FullscreenPreviewOverlay(
     runCatching { target.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onClose,
     properties =
       DialogProperties(
@@ -3690,7 +3710,7 @@ fun AppearanceDialog(
     runCatching { initialFocus.requestFocus() }
   }
 
-  Dialog(
+  ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {

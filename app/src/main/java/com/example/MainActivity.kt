@@ -1,9 +1,16 @@
 package com.example
 
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Choreographer
+import android.view.Display
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,7 +54,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -61,7 +67,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.isActive
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -95,11 +100,73 @@ import com.example.ui.components.resolveWeatherEffect
 import com.example.ui.theme.AeroTvTheme
 import com.example.ui.theme.ViturTheme
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal fun Window.lockRefreshRateTo60Fps(context: Context) {
+  runCatching {
+    val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    val activeDisplay =
+      runCatching {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display else null
+        }
+        .getOrNull()
+        ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        ?: @Suppress("DEPRECATION") windowManager?.defaultDisplay
+    val currentMode = activeDisplay?.mode
+    val attrs = attributes
+    var changed = false
+    if (currentMode != null && activeDisplay != null) {
+      val sameSizeModes =
+        activeDisplay.supportedModes.filter {
+          it.physicalWidth == currentMode.physicalWidth &&
+            it.physicalHeight == currentMode.physicalHeight
+        }
+      val targetMode =
+        sameSizeModes.filter { it.refreshRate <= 60.5f }.maxByOrNull { it.refreshRate }
+          ?: sameSizeModes.minByOrNull { abs(it.refreshRate - 60f) }
+          ?: currentMode
+      if (attrs.preferredDisplayModeId != targetMode.modeId) {
+        attrs.preferredDisplayModeId = targetMode.modeId
+        changed = true
+      }
+      val desiredHz = targetMode.refreshRate.coerceAtMost(60f)
+      if (abs(attrs.preferredRefreshRate - desiredHz) > 0.1f) {
+        attrs.preferredRefreshRate = desiredHz
+        changed = true
+      }
+    } else if (abs(attrs.preferredRefreshRate - 60f) > 0.1f) {
+      attrs.preferredRefreshRate = 60f
+      changed = true
+    }
+    if (changed) {
+      attributes = attrs
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      setFrameRateBoostOnTouchEnabled(false)
+      decorView.setRequestedFrameRate(60f)
+    }
+  }
+}
 
 class MainActivity : ComponentActivity() {
+  private var displayManager: DisplayManager? = null
+  private val displayListener =
+    object : DisplayManager.DisplayListener {
+      override fun onDisplayAdded(displayId: Int) = Unit
+
+      override fun onDisplayRemoved(displayId: Int) = Unit
+
+      override fun onDisplayChanged(displayId: Int) {
+        if (displayId == Display.DEFAULT_DISPLAY) {
+          window.lockRefreshRateTo60Fps(this@MainActivity)
+        }
+      }
+    }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    capRefreshRateTo60Fps()
+    displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    window.lockRefreshRateTo60Fps(this)
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -111,38 +178,37 @@ class MainActivity : ComponentActivity() {
         AeroTvLauncherScreen(viewModel = launcherViewModel)
       }
     }
+    window.lockRefreshRateTo60Fps(this)
   }
 
-  @Suppress("DEPRECATION")
-  private fun capRefreshRateTo60Fps() {
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    window.lockRefreshRateTo60Fps(this)
+  }
+
+  override fun onStart() {
+    super.onStart()
     runCatching {
-      val activeDisplay =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display
-        else windowManager?.defaultDisplay
-      val currentMode = activeDisplay?.mode ?: return
-      val sameSizeModes =
-        activeDisplay.supportedModes.filter {
-          it.physicalWidth == currentMode.physicalWidth &&
-            it.physicalHeight == currentMode.physicalHeight
-        }
-      val targetMode =
-        sameSizeModes.filter { it.refreshRate <= 60.5f }.maxByOrNull { it.refreshRate }
-          ?: sameSizeModes.minByOrNull { abs(it.refreshRate - 60f) }
-          ?: currentMode
-      val attrs = window.attributes
-      var changed = false
-      if (targetMode.modeId != currentMode.modeId || attrs.preferredDisplayModeId != targetMode.modeId) {
-        attrs.preferredDisplayModeId = targetMode.modeId
-        changed = true
-      }
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        attrs.preferredRefreshRate = targetMode.refreshRate.coerceAtMost(60f)
-        changed = true
-      }
-      if (changed) {
-        window.attributes = attrs
-      }
+      displayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
     }
+    window.lockRefreshRateTo60Fps(this)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    window.lockRefreshRateTo60Fps(this)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      window.lockRefreshRateTo60Fps(this)
+    }
+  }
+
+  override fun onStop() {
+    runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+    super.onStop()
   }
 }
 
@@ -565,24 +631,45 @@ private fun FpsCounterOverlay(modifier: Modifier = Modifier) {
   val colors = ViturTheme.colors
   var currentFps by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(Unit) {
+  DisposableEffect(Unit) {
+    val choreographer = Choreographer.getInstance()
     var windowStartNanos = 0L
+    var lastFrameNanos = 0L
     var framesInWindow = 0
-    while (isActive) {
-      withFrameNanos { frameTimeNanos ->
-        if (windowStartNanos == 0L) {
-          windowStartNanos = frameTimeNanos
-        } else {
-          framesInWindow++
-          val elapsedNanos = frameTimeNanos - windowStartNanos
-          if (elapsedNanos >= 450_000_000L) {
-            val fps = ((framesInWindow * 1_000_000_000.0) / elapsedNanos).toInt().coerceAtLeast(1)
-            currentFps = fps
+    var active = true
+
+    val callback =
+      object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+          if (!active) return
+          if (windowStartNanos == 0L) {
             windowStartNanos = frameTimeNanos
-            framesInWindow = 0
+            lastFrameNanos = frameTimeNanos
+          } else {
+            val deltaNanos = frameTimeNanos - lastFrameNanos
+            if (deltaNanos >= 2_000_000L) {
+              framesInWindow++
+              lastFrameNanos = frameTimeNanos
+            }
+            val elapsedNanos = frameTimeNanos - windowStartNanos
+            if (elapsedNanos >= 750_000_000L) {
+              val measured = ((framesInWindow * 1_000_000_000.0) / elapsedNanos).roundToInt()
+              val capped = measured.coerceIn(1, 60)
+              if (capped != currentFps) {
+                currentFps = capped
+              }
+              windowStartNanos = frameTimeNanos
+              framesInWindow = 0
+            }
           }
+          choreographer.postFrameCallback(this)
         }
       }
+
+    choreographer.postFrameCallback(callback)
+    onDispose {
+      active = false
+      choreographer.removeFrameCallback(callback)
     }
   }
 
@@ -594,8 +681,8 @@ private fun FpsCounterOverlay(modifier: Modifier = Modifier) {
         width = 1.dp,
         color =
           when {
-            currentFps >= 90 -> Color(0xFF4ADE80)
-            currentFps >= 50 -> colors.glowAccent
+            currentFps >= 55 -> Color(0xFF4ADE80)
+            currentFps >= 40 -> colors.glowAccent
             else -> Color(0xFFFBBF24)
           }.copy(alpha = 0.65f),
       ),
@@ -605,8 +692,8 @@ private fun FpsCounterOverlay(modifier: Modifier = Modifier) {
       text = if (currentFps > 0) "$currentFps FPS" else "-- FPS",
       color =
         when {
-          currentFps >= 90 -> Color(0xFF4ADE80)
-          currentFps >= 50 -> colors.textPrimary
+          currentFps >= 55 -> Color(0xFF4ADE80)
+          currentFps >= 40 -> colors.textPrimary
           else -> Color(0xFFFBBF24)
         },
       style = MaterialTheme.typography.labelMedium,
