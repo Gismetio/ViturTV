@@ -1,0 +1,183 @@
+package com.example.model
+
+import androidx.compose.runtime.Immutable
+
+enum class LauncherTab {
+  HOME,
+  APPS,
+  WEATHER,
+}
+
+@Immutable
+data class PreviewSourceOption(
+  val id: String,
+  val label: String,
+  val channelId: Long? = null,
+) {
+  companion object {
+    const val ID_ALL = "ALL"
+    const val ID_WATCH_NEXT = "WATCH_NEXT"
+    const val ID_RECOMMENDED = "RECOMMENDED"
+    const val ID_POPULAR = "POPULAR"
+    const val ID_NEW = "NEW"
+    const val ID_CUB_FAVORITES = "CUB_FAVORITES"
+    const val ID_FAVORITES = "FAVORITES"
+    const val ID_HISTORY = "HISTORY"
+
+    val ALL = PreviewSourceOption(id = ID_ALL, label = "Выводить все")
+  }
+}
+
+enum class PreviewArtKind {
+  FIREPLACE,
+  GADGET_CAT,
+  COMEDY,
+  CINEMA_A,
+  CINEMA_B,
+  CINEMA_C,
+  WEB,
+  LIVE_TV,
+  CAMERA,
+  GENERIC,
+}
+
+enum class InputIconType {
+  HDMI,
+  CONSOLE,
+  PLAYSTATION,
+  PC,
+  SOUNDBAR,
+  CAMERA,
+  WIFI,
+  SYSTEM_SETTINGS,
+}
+
+@Immutable
+data class HdmiInputOverride(
+  val customTitle: String = "",
+  val iconType: InputIconType = InputIconType.HDMI,
+)
+
+@Immutable
+data class AppItem(
+  val id: String,
+  val title: String,
+  val packageName: String? = null,
+  val isCamera: Boolean = false,
+  val isInstalled: Boolean = false,
+  val isSystemApp: Boolean = false,
+  val presetKey: String? = null,
+  val categoryLabel: String = "Приложение",
+)
+
+@Immutable
+data class PreviewItem(
+  val id: String,
+  val appId: String,
+  val title: String,
+  val subtitle: String,
+  val badge: String? = null,
+  val imageUrl: String? = null,
+  val fallbackImageUrl: String? = null,
+  val videoUrl: String? = null,
+  val youtubeVideoId: String? = null,
+  val intentUri: String? = null,
+  val targetPackage: String? = null,
+  val accentStartHex: Long,
+  val accentEndHex: Long,
+  val artKind: PreviewArtKind = PreviewArtKind.GENERIC,
+)
+
+@Immutable
+data class HdmiInputItem(
+  val id: String,
+  val title: String,
+  val subtitle: String,
+  val tvInputId: String? = null,
+  val actionKind: QuickActionKind = QuickActionKind.TV_INPUT,
+  val isConnected: Boolean = false,
+  val iconType: InputIconType = InputIconType.HDMI,
+)
+
+enum class QuickActionKind {
+  TV_INPUT,
+  OPEN_CAMERA,
+  OPEN_WIFI_SETTINGS,
+  OPEN_SYSTEM_SETTINGS,
+}
+
+@Immutable
+data class WeatherHourPoint(
+  val time: String,
+  val temp: Int,
+  val condition: String,
+)
+
+@Immutable
+data class WeatherDayPoint(
+  val dayName: String,
+  val date: String,
+  val tempMax: Int,
+  val tempMin: Int,
+  val condition: String,
+  val pop: Int,
+)
+
+@Immutable
+data class WeatherInfo(
+  val city: String = "Борисов",
+  val temperatureCelsius: Int = -2,
+  val conditionText: String = "Облачно",
+  val isLive: Boolean = false,
+  val apparentCelsius: Int = temperatureCelsius,
+  val windSpeedMs: Int = 4,
+  val humidityPercent: Int = 78,
+  val hourly: List<WeatherHourPoint> = emptyList(),
+  val daily: List<WeatherDayPoint> = emptyList(),
+)
+
+enum class StreamKind {
+  PROBING,
+  EXOPLAYER_HLS,
+  EXOPLAYER_MEDIA,
+  WEB_PLAYER,
+  ERROR,
+}
+
+@Immutable
+data class StreamResolution(
+  val url: String,
+  val kind: StreamKind,
+  val contentType: String = "",
+  val errorMessage: String? = null,
+)
+
+@Immutable
+data class VideoStreamTelemetry(
+  val width: Int = 0,
+  val height: Int = 0,
+  val frameRate: Float = 0f,
+  val bitrateBps: Int = 0,
+  val codecLabel: String = "",
+  val protocolLabel: String = "HLS Live",
+  val bufferPercent: Int = 0,
+  val isPlaying: Boolean = false,
+) {
+  val resolutionLabel: String
+    get() =
+      when {
+        width > 0 && height >= 2160 -> "${width}×${height} • 4K"
+        width > 0 && height >= 1080 -> "${width}×${height} • Full HD"
+        width > 0 && height >= 720 -> "${width}×${height} • HD"
+        width > 0 && height > 0 -> "${width}×${height}"
+        else -> "Автоопределение…"
+      }
+
+  val bitrateLabel: String
+    get() =
+      when {
+        bitrateBps >= 1_000_000 -> String.format("%.1f Мбит/с", bitrateBps / 1_000_000f)
+        bitrateBps >= 1_000 -> "${bitrateBps / 1_000} Кбит/с"
+        else -> "Адаптивный"
+      }
+}

@@ -1,0 +1,2076 @@
+package com.example.ui.components
+
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbCloudy
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.AppItem
+import com.example.model.HdmiInputItem
+import com.example.model.InputIconType
+import com.example.model.LauncherTab
+import com.example.model.PreviewItem
+import com.example.model.PreviewSourceOption
+import com.example.model.QuickActionKind
+import com.example.model.WeatherInfo
+import com.example.ui.LauncherUiState
+import com.example.ui.theme.ViturTheme
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val DockTileShape = RoundedCornerShape(13.dp)
+
+@Composable
+fun AeroTopBar(
+  activeTab: LauncherTab,
+  showWeatherTab: Boolean,
+  homeTabFocusRequester: FocusRequester,
+  appsTabFocusRequester: FocusRequester,
+  onSelectTab: (LauncherTab) -> Unit,
+  onMoveDownToCarousel: () -> Unit,
+  onOpenSettings: () -> Unit,
+  onOpenWeatherSettings: () -> Unit,
+  onOpenSystemSettings: () -> Unit,
+  onOpenAppearance: () -> Unit,
+  onOpenAbout: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var showSettingsMenu by remember { mutableStateOf(false) }
+
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .focusGroup()
+        .onPreviewKeyEvent { keyEvent ->
+          if (
+            !showSettingsMenu &&
+              activeTab == LauncherTab.HOME &&
+              keyEvent.type == KeyEventType.KeyDown &&
+              keyEvent.key == Key.DirectionDown
+          ) {
+            onMoveDownToCarousel()
+            true
+          } else {
+            false
+          }
+        },
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        text = "Vitur TV",
+        color = colors.textPrimary,
+        fontSize = 21.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.4).sp,
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(colors.glowAccent))
+    }
+
+    Surface(
+      shape = RoundedCornerShape(50),
+      color = colors.surfaceGlass,
+      border = BorderStroke(1.dp, colors.borderSubtle),
+    ) {
+      Row(
+        modifier = Modifier.padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        TopPillTab(
+          label = "Главная",
+          selected = activeTab == LauncherTab.HOME,
+          onClick = { onSelectTab(LauncherTab.HOME) },
+          modifier = Modifier.focusRequester(homeTabFocusRequester).testTag("tab_home"),
+        )
+        TopPillTab(
+          label = "Приложения",
+          selected = activeTab == LauncherTab.APPS,
+          onClick = { onSelectTab(LauncherTab.APPS) },
+          modifier = Modifier.focusRequester(appsTabFocusRequester).testTag("tab_apps"),
+        )
+        if (showWeatherTab) {
+          TopPillTab(
+            label = "Погода",
+            selected = activeTab == LauncherTab.WEATHER,
+            onClick = { onSelectTab(LauncherTab.WEATHER) },
+            modifier = Modifier.testTag("tab_weather"),
+          )
+        }
+      }
+    }
+
+    Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
+      TopActionTextButton(
+        label = "Настройки",
+        onClick = { showSettingsMenu = true },
+        modifier = Modifier.testTag("settings_button"),
+      )
+
+      DropdownMenu(
+        expanded = showSettingsMenu,
+        onDismissRequest = { showSettingsMenu = false },
+        shape = RoundedCornerShape(18.dp),
+        containerColor = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier =
+          Modifier.clip(RoundedCornerShape(18.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+      ) {
+        SettingsMenuRow(
+          icon = Icons.Rounded.Settings,
+          label = "Настройка Vitur",
+          onClick = {
+            showSettingsMenu = false
+            onOpenSettings()
+          },
+          modifier = Modifier.testTag("menu_app_settings"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
+          icon = Icons.Rounded.WbSunny,
+          label = "Погода",
+          onClick = {
+            showSettingsMenu = false
+            onOpenWeatherSettings()
+          },
+          modifier = Modifier.testTag("menu_weather_settings"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
+          icon = Icons.Rounded.Palette,
+          label = "Оформление",
+          onClick = {
+            showSettingsMenu = false
+            onOpenAppearance()
+          },
+          modifier = Modifier.testTag("menu_appearance"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
+          icon = Icons.Rounded.Tv,
+          label = "Настройки Андроид",
+          onClick = {
+            showSettingsMenu = false
+            onOpenSystemSettings()
+          },
+          modifier = Modifier.testTag("menu_android_settings"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(horizontal = 6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
+          icon = Icons.Rounded.Info,
+          label = "О приложении",
+          onClick = {
+            showSettingsMenu = false
+            onOpenAbout()
+          },
+          modifier = Modifier.testTag("menu_about_app"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsMenuRow(
+  icon: ImageVector,
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp))
+        .background(if (active) colors.glowAccent.copy(alpha = 0.24f) else Color.Transparent)
+        .border(
+          width = if (active) 2.dp else 0.dp,
+          color = if (active) colors.borderFocus else Color.Transparent,
+          shape = RoundedCornerShape(10.dp),
+        )
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = label,
+      tint = if (active) Color.White else colors.glowAccent,
+      modifier = Modifier.size(18.dp),
+    )
+    Text(
+      text = label,
+      color = if (active) Color.White else colors.textPrimary,
+      style = MaterialTheme.typography.bodyMedium,
+      fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+    )
+  }
+}
+
+@Composable
+private fun TopPillTab(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.04f else 1f,
+      animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+      label = "top_pill_scale",
+    )
+  val bgColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.glowAccent.copy(alpha = 0.34f)
+          selected -> colors.activePill
+          else -> Color.Transparent
+        },
+      animationSpec = tween(durationMillis = 80),
+      label = "top_pill_bg",
+    )
+  Box(
+    modifier =
+      modifier
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .clip(RoundedCornerShape(50))
+        .background(bgColor)
+        .border(
+          width = if (active) 2.5.dp else 0.dp,
+          color = if (active) colors.borderFocus else Color.Transparent,
+          shape = RoundedCornerShape(50),
+        )
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .padding(horizontal = 18.dp, vertical = 7.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = if (selected || active) Color.White else colors.textSecondary,
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+    )
+  }
+}
+
+@Composable
+private fun TopActionTextButton(
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  Box(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(50))
+        .background(if (active) colors.glowAccent.copy(alpha = 0.30f) else Color.Transparent)
+        .border(
+          width = if (active) 2.5.dp else 0.dp,
+          color = if (active) colors.borderFocus else Color.Transparent,
+          shape = RoundedCornerShape(50),
+        )
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .padding(horizontal = 14.dp, vertical = 7.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = if (active) Color.White else colors.textSecondary,
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+    )
+  }
+}
+
+private enum class HomeFocusZone {
+  DOCK,
+  CAROUSEL,
+  TOP_BAR,
+}
+
+private class DockFocusRef(
+  var appId: String? = null,
+  var zone: HomeFocusZone = HomeFocusZone.DOCK,
+)
+
+@Composable
+fun HomeDashboardContent(
+  state: LauncherUiState,
+  appsTabFocusRequester: FocusRequester,
+  returnFromTopBarTick: Int,
+  onAppFocused: (AppItem) -> Unit,
+  onAppActivated: (AppItem) -> Unit,
+  onOpenTileConfig: (AppItem) -> Unit,
+  onOpenAddTile: () -> Unit,
+  onPreviewFocused: (String?) -> Unit,
+  onPreviewActivated: (PreviewItem) -> Unit,
+  onOpenCameraFullscreen: () -> Unit,
+  onRetryCamera: () -> Unit,
+  onHdmiClick: (HdmiInputItem) -> Unit,
+  onOpenHdmiConfig: (HdmiInputItem) -> Unit,
+  onOpenWifiSettings: () -> Unit,
+  onAdjustVolume: (Int) -> Unit = {},
+  onHomeBack: () -> Unit = {},
+  modifier: Modifier = Modifier,
+) {
+  val pageSize = 6
+  var currentPage by remember { mutableIntStateOf(0) }
+  var pendingDockFocusIndex by remember { mutableIntStateOf(-1) }
+  var initialFocusRequested by remember { mutableStateOf(false) }
+  var enterCarouselTick by remember { mutableIntStateOf(0) }
+  var restoreCarouselTick by remember { mutableIntStateOf(0) }
+  var lastHandledTopBarReturnTick by remember { mutableIntStateOf(returnFromTopBarTick) }
+  var lastHandledResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
+  var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
+  val dockFocusRef = remember { DockFocusRef(appId = state.focusedApp?.id, zone = HomeFocusZone.DOCK) }
+
+  val isOverlayOpen =
+    state.isCameraFullscreen ||
+      state.fullscreenPreview != null ||
+      state.configuringTileApp != null ||
+      state.contextMenuApp != null ||
+      state.configuringHdmiInput != null ||
+      state.isSettingsOpen ||
+      state.isWeatherSettingsOpen ||
+      state.isAppearanceOpen ||
+      state.isAboutOpen ||
+      state.isAddTileDialogOpen
+  var wasOverlayOpen by remember { mutableStateOf(isOverlayOpen) }
+
+  val favoritePages =
+    remember(state.favoriteApps) {
+      val chunks = state.favoriteApps.chunked(pageSize)
+      if (chunks.isEmpty()) listOf(emptyList()) else chunks
+    }
+  val totalPages = favoritePages.size.coerceAtLeast(1)
+  if (currentPage >= totalPages) {
+    currentPage = (totalPages - 1).coerceAtLeast(0)
+  }
+
+  val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
+  val dockFocusRequesters = remember { List(pageSize) { FocusRequester() } }
+  val dockBridgeFocusRequester = remember { FocusRequester() }
+  var allowDockBridgeFocus by remember { mutableStateOf(false) }
+
+  val currentPageItems by rememberUpdatedState(pageItems)
+  val currentFavoritePages by rememberUpdatedState(favoritePages)
+  val currentTotalPages by rememberUpdatedState(totalPages)
+  val currentPageState by rememberUpdatedState(currentPage)
+  val currentOnAppFocused by rememberUpdatedState(onAppFocused)
+  val currentOnHomeBack by rememberUpdatedState(onHomeBack)
+
+  val triggerHomeBackReset = remember {
+    {
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      allowDockBridgeFocus = true
+      runCatching { dockBridgeFocusRequester.requestFocus() }
+      pendingDockFocusIndex = 0
+      currentPage = 0
+      currentOnHomeBack()
+    }
+  }
+
+  // Pressing Back anywhere on the Home screen never exits/restarts the launcher; it jumps to Page 1, Tile 1
+  BackHandler(enabled = !isOverlayOpen) {
+    triggerHomeBackReset()
+  }
+
+  LaunchedEffect(state.homeResetTick) {
+    if (state.homeResetTick > lastHandledHomeResetTick) {
+      lastHandledHomeResetTick = state.homeResetTick
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
+      allowDockBridgeFocus = true
+      runCatching { dockBridgeFocusRequester.requestFocus() }
+      pendingDockFocusIndex = 0
+      currentPage = 0
+    }
+  }
+
+  LaunchedEffect(state.focusedApp?.id, state.favoriteApps) {
+    dockFocusRef.appId = state.focusedApp?.id
+    if (pendingDockFocusIndex < 0) {
+      val idx = state.favoriteApps.indexOfFirst { it.id == state.focusedApp?.id }
+      if (idx >= 0) {
+        val targetPage = idx / pageSize
+        if (targetPage != currentPage) {
+          currentPage = targetPage
+        }
+      }
+    }
+  }
+
+  LaunchedEffect(pageItems.size) {
+    if (!initialFocusRequested && pageItems.isNotEmpty()) {
+      initialFocusRequested = true
+      withFrameNanos {}
+      runCatching { dockFocusRequesters[0].requestFocus() }
+    }
+  }
+
+  // Immediate next-frame focus transfer after page transitions so focus never leaps to top bar or slot 0
+  LaunchedEffect(currentPage, pendingDockFocusIndex, pageItems.size) {
+    if (pendingDockFocusIndex >= 0 && pageItems.isNotEmpty()) {
+      val clamped = pendingDockFocusIndex.coerceIn(0, pageItems.lastIndex)
+      pendingDockFocusIndex = -1
+      withFrameNanos {}
+      runCatching { dockFocusRequesters[clamped].requestFocus() }
+      allowDockBridgeFocus = false
+    } else if (allowDockBridgeFocus) {
+      allowDockBridgeFocus = false
+    }
+  }
+
+  val returnToSelectedDockTile = remember {
+    {
+      val list = currentPageItems
+      if (list.isNotEmpty()) {
+        val idx = list.indexOfFirst { it.id == dockFocusRef.appId }.takeIf { it >= 0 } ?: 0
+        runCatching { dockFocusRequesters[idx.coerceIn(0, list.lastIndex)].requestFocus() }
+      }
+      Unit
+    }
+  }
+
+  val navigateUpToAppsTab = remember {
+    {
+      dockFocusRef.zone = HomeFocusZone.TOP_BAR
+      runCatching { appsTabFocusRequester.requestFocus() }
+      Unit
+    }
+  }
+
+  val onReturnToDockFromCarousel = remember {
+    {
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      returnToSelectedDockTile()
+    }
+  }
+
+  val onCarouselFocusChanged = remember {
+    { hasFocus: Boolean ->
+      if (hasFocus) dockFocusRef.zone = HomeFocusZone.CAROUSEL
+    }
+  }
+
+  val onDockPageChange = remember {
+    { newPage: Int, focusIndex: Int ->
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      val target = newPage.coerceIn(0, currentTotalPages - 1)
+      // Temporarily enable bridge node only during cross-page transition so focus never escapes
+      allowDockBridgeFocus = true
+      runCatching { dockBridgeFocusRequester.requestFocus() }
+      pendingDockFocusIndex = focusIndex
+      currentPage = target
+      val targetList = currentFavoritePages[target]
+      val safeIdx = focusIndex.coerceIn(0, (targetList.size - 1).coerceAtLeast(0))
+      targetList.getOrNull(safeIdx)?.let {
+        dockFocusRef.appId = it.id
+        currentOnAppFocused(it)
+      }
+      Unit
+    }
+  }
+
+  val onFocusCarouselFromDock = remember {
+    {
+      dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      enterCarouselTick++
+      Unit
+    }
+  }
+
+  val onDockAppFocused = remember {
+    { app: AppItem ->
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      dockFocusRef.appId = app.id
+      currentOnAppFocused(app)
+    }
+  }
+
+  val onNextFooterPage = remember {
+    {
+      val next = (currentPageState + 1) % currentTotalPages
+      allowDockBridgeFocus = true
+      runCatching { dockBridgeFocusRequester.requestFocus() }
+      pendingDockFocusIndex = 0
+      currentPage = next
+      currentFavoritePages[next].firstOrNull()?.let {
+        dockFocusRef.appId = it.id
+        currentOnAppFocused(it)
+      }
+      Unit
+    }
+  }
+
+  // Use settledApp for header/carousel so dock Left/Right movement never recomposes other screen sections
+  val previewApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+  val isCameraMode = previewApp?.isCamera == true
+
+  LaunchedEffect(returnFromTopBarTick) {
+    if (returnFromTopBarTick > lastHandledTopBarReturnTick) {
+      lastHandledTopBarReturnTick = returnFromTopBarTick
+      if (isCameraMode || state.activePreviews.isNotEmpty()) {
+        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        restoreCarouselTick++
+      } else {
+        dockFocusRef.zone = HomeFocusZone.DOCK
+        returnToSelectedDockTile()
+      }
+    }
+  }
+
+  LaunchedEffect(isOverlayOpen) {
+    val closed = wasOverlayOpen && !isOverlayOpen
+    wasOverlayOpen = isOverlayOpen
+    if (closed && state.activeTab == LauncherTab.HOME) {
+      delay(60L)
+      when (dockFocusRef.zone) {
+        HomeFocusZone.CAROUSEL ->
+          if (isCameraMode || state.activePreviews.isNotEmpty()) {
+            restoreCarouselTick++
+          } else {
+            returnToSelectedDockTile()
+          }
+        HomeFocusZone.DOCK -> returnToSelectedDockTile()
+        HomeFocusZone.TOP_BAR -> Unit
+      }
+    }
+  }
+
+  LaunchedEffect(state.resumeFocusTick) {
+    if (state.resumeFocusTick > lastHandledResumeTick) {
+      lastHandledResumeTick = state.resumeFocusTick
+      if (state.activeTab == LauncherTab.HOME && !isOverlayOpen) {
+        delay(80L)
+        when (dockFocusRef.zone) {
+          HomeFocusZone.CAROUSEL ->
+            if (isCameraMode || state.activePreviews.isNotEmpty()) {
+              restoreCarouselTick++
+            } else {
+              returnToSelectedDockTile()
+            }
+          HomeFocusZone.DOCK -> returnToSelectedDockTile()
+          HomeFocusZone.TOP_BAR -> Unit
+        }
+      }
+    }
+  }
+
+  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val isCompact = maxWidth < 680.dp
+
+    Column(
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+      HeaderClockWeatherRow(
+        focusedApp = previewApp,
+        activePreviewSources = state.activePreviewSources,
+        activePreviewSourceId = state.activePreviewSourceId,
+        weather = state.weather,
+        isWifiConnected = state.isWifiConnected,
+        isCompact = isCompact,
+      )
+
+      Spacer(modifier = Modifier.height(6.dp))
+
+      Box(
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+      ) {
+        when {
+          isCameraMode -> {
+            CameraPreviewHero(
+              cameraResolution = state.cameraResolution,
+              enterCarouselTick = enterCarouselTick,
+              restoreCarouselTick = restoreCarouselTick,
+              onOpenFullscreen = onOpenCameraFullscreen,
+              onRetry = onRetryCamera,
+              onNavigateUpToTopBar = navigateUpToAppsTab,
+              onReturnToDock = onReturnToDockFromCarousel,
+              onHomeBack = triggerHomeBackReset,
+              onCarouselFocusChanged = onCarouselFocusChanged,
+              isCompact = isCompact,
+            )
+          }
+          state.isCarouselLoading -> {
+            PreviewSkeletonRow(isCompact = isCompact)
+          }
+          else -> {
+            AppVideoPreviewRow(
+              previews = state.activePreviews,
+              focusedPreviewId = state.focusedPreviewId,
+              autoplayEnabled = state.settings.autoplayVideoPreviews,
+              enterCarouselTick = enterCarouselTick,
+              restoreCarouselTick = restoreCarouselTick,
+              homeResetTick = state.homeResetTick,
+              onPreviewFocused = onPreviewFocused,
+              onPreviewActivated = onPreviewActivated,
+              onNavigateUpToTopBar = navigateUpToAppsTab,
+              onReturnToDock = onReturnToDockFromCarousel,
+              onHomeBack = triggerHomeBackReset,
+              onCarouselFocusChanged = onCarouselFocusChanged,
+              isCompact = isCompact,
+            )
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      FavoritesDockBar(
+        pageItems = pageItems,
+        settledAppId = state.settledApp?.id,
+        currentPage = currentPage,
+        totalPages = totalPages,
+        showAddTileButton = currentPage == totalPages - 1 && pageItems.size < pageSize,
+        canEnterCarousel = isCameraMode || state.activePreviews.isNotEmpty(),
+        dockFocusRequesters = dockFocusRequesters,
+        dockBridgeFocusRequester = dockBridgeFocusRequester,
+        allowDockBridgeFocus = allowDockBridgeFocus,
+        onPageChange = onDockPageChange,
+        onFocusCarouselFromDock = onFocusCarouselFromDock,
+        onAppFocused = onDockAppFocused,
+        onAppActivated = onAppActivated,
+        onOpenTileConfig = onOpenTileConfig,
+        onOpenAddTile = onOpenAddTile,
+        isCompact = isCompact,
+      )
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      QuickInputsBar(
+        hdmiInputs = state.hdmiInputs,
+        volumePercent = state.systemVolumePercent,
+        isWifiConnected = state.isWifiConnected,
+        wifiNetworkName = state.wifiNetworkName,
+        onHdmiClick = onHdmiClick,
+        onOpenHdmiConfig = onOpenHdmiConfig,
+        onAdjustVolume = onAdjustVolume,
+        onOpenWifiSettings = onOpenWifiSettings,
+        isCompact = isCompact,
+      )
+
+      Spacer(modifier = Modifier.height(6.dp))
+
+      FooterHintRow(
+        currentPage = currentPage,
+        totalPages = totalPages,
+        onNextPage = onNextFooterPage,
+      )
+    }
+  }
+}
+
+@Composable
+private fun HeaderClockWeatherRow(
+  focusedApp: AppItem?,
+  activePreviewSources: List<PreviewSourceOption>,
+  activePreviewSourceId: String,
+  weather: WeatherInfo,
+  isWifiConnected: Boolean,
+  isCompact: Boolean,
+) {
+  val colors = ViturTheme.colors
+  val tempSign = if (weather.temperatureCelsius > 0) "+" else ""
+  val weatherSummary = "${weather.city} $tempSign${weather.temperatureCelsius}° ${weather.conditionText}"
+  val sourceLabel =
+    activePreviewSources.firstOrNull { it.id == activePreviewSourceId }?.label
+  val subtitle =
+    when {
+      focusedApp == null -> ""
+      focusedApp.isCamera -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
+      !sourceLabel.isNullOrBlank() -> "${focusedApp.title} • $sourceLabel"
+      else -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
+    }
+
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.Bottom,
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = if (focusedApp?.isCamera == true) "Camera" else "Для тебя",
+        color = colors.textPrimary,
+        style =
+          if (isCompact) MaterialTheme.typography.headlineMedium
+          else MaterialTheme.typography.headlineLarge,
+      )
+      if (subtitle.isNotBlank()) {
+        Text(
+          text = subtitle,
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    LiveClockAndWeather(
+      weather = weather,
+      weatherSummary = weatherSummary,
+      isWifiConnected = isWifiConnected,
+      isCompact = isCompact,
+    )
+  }
+}
+
+@Composable
+private fun LiveClockAndWeather(
+  weather: WeatherInfo,
+  weatherSummary: String,
+  isWifiConnected: Boolean,
+  isCompact: Boolean,
+) {
+  val colors = ViturTheme.colors
+  var nowTime by remember { mutableStateOf(LocalTime.now()) }
+  var nowDate by remember { mutableStateOf(LocalDate.now()) }
+
+  LaunchedEffect(Unit) {
+    while (true) {
+      nowTime = LocalTime.now()
+      nowDate = LocalDate.now()
+      delay(15_000L)
+    }
+  }
+
+  val ruLocale = remember { Locale("ru", "RU") }
+  val timeText = remember(nowTime) { nowTime.format(DateTimeFormatter.ofPattern("HH:mm")) }
+  val dateText =
+    remember(nowDate) {
+      nowDate.format(DateTimeFormatter.ofPattern("EEE, d MMMM", ruLocale)).lowercase(ruLocale)
+    }
+
+  Column(horizontalAlignment = Alignment.End) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      if (!isWifiConnected) {
+        Surface(
+          shape = CircleShape,
+          color = colors.liveRed.copy(alpha = 0.22f),
+          border = BorderStroke(1.5.dp, colors.liveRed.copy(alpha = 0.88f)),
+          modifier =
+            Modifier.size(if (isCompact) 38.dp else 46.dp)
+              .testTag("wifi_disconnected_badge"),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.WifiOff,
+              contentDescription = "Нет подключения по Wi-Fi",
+              tint = colors.liveRed,
+              modifier = Modifier.size(if (isCompact) 22.dp else 28.dp),
+            )
+          }
+        }
+      }
+
+      Text(
+        text = timeText,
+        color = colors.textPrimary,
+        fontSize = if (isCompact) 26.sp else 36.sp,
+        fontWeight = FontWeight.Light,
+        letterSpacing = (-0.5).sp,
+      )
+
+      LargeWeatherIndicator(
+        weather = weather,
+        isCompact = isCompact,
+      )
+    }
+
+    Text(
+      text = "$dateText  •  $weatherSummary",
+      color = colors.textSecondary,
+      style = MaterialTheme.typography.labelMedium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun LargeWeatherIndicator(
+  weather: WeatherInfo,
+  isCompact: Boolean,
+) {
+  val colors = ViturTheme.colors
+  val condition = weather.conditionText.lowercase()
+  val (icon, iconTint, bgGlow) =
+    when {
+      condition.contains("ясно") || condition.contains("солн") ->
+        Triple(Icons.Rounded.WbSunny, Color(0xFFFBBF24), Color(0x33FBBF24))
+      condition.contains("снег") || condition.contains("мороз") || condition.contains("метел") ->
+        Triple(Icons.Rounded.AcUnit, Color(0xFF67E8F9), Color(0x3367E8F9))
+      condition.contains("дожд") || condition.contains("ливень") || condition.contains("морос") ->
+        Triple(Icons.Rounded.WaterDrop, Color(0xFF38BDF8), Color(0x3338BDF8))
+      condition.contains("гроз") ->
+        Triple(Icons.Rounded.Thunderstorm, Color(0xFFF59E0B), Color(0x33F59E0B))
+      condition.contains("малооблачно") || condition.contains("перемен") ->
+        Triple(Icons.Rounded.WbCloudy, Color(0xFFFDE047), Color(0x3338BDF8))
+      else ->
+        Triple(Icons.Rounded.Cloud, Color(0xFFBAE6FD), Color(0x3338BDF8))
+    }
+
+  val sign = if (weather.temperatureCelsius > 0) "+" else ""
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = colors.surfaceGlass,
+    border = BorderStroke(1.dp, iconTint.copy(alpha = 0.45f)),
+    modifier = Modifier.padding(start = 4.dp).testTag("large_weather_indicator"),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier.size(if (isCompact) 28.dp else 34.dp)
+            .clip(CircleShape)
+            .background(bgGlow),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = weather.conditionText,
+          tint = iconTint,
+          modifier = Modifier.size(if (isCompact) 20.dp else 26.dp),
+        )
+      }
+      Text(
+        text = "$sign${weather.temperatureCelsius}°",
+        color = colors.textPrimary,
+        fontSize = if (isCompact) 18.sp else 24.sp,
+        fontWeight = FontWeight.Medium,
+      )
+    }
+  }
+}
+
+@Composable
+private fun FavoritesDockBar(
+  pageItems: List<AppItem>,
+  settledAppId: String?,
+  currentPage: Int,
+  totalPages: Int,
+  showAddTileButton: Boolean,
+  canEnterCarousel: Boolean,
+  dockFocusRequesters: List<FocusRequester>,
+  dockBridgeFocusRequester: FocusRequester,
+  allowDockBridgeFocus: Boolean,
+  onPageChange: (newPage: Int, focusIndex: Int) -> Unit,
+  onFocusCarouselFromDock: () -> Unit,
+  onAppFocused: (AppItem) -> Unit,
+  onAppActivated: (AppItem) -> Unit,
+  onOpenTileConfig: (AppItem) -> Unit,
+  onOpenAddTile: () -> Unit,
+  isCompact: Boolean,
+) {
+  val colors = ViturTheme.colors
+  var isAddTileFocused by remember(showAddTileButton) { mutableStateOf(false) }
+  var dockHasFocus by remember { mutableStateOf(false) }
+
+  Box(modifier = Modifier.fillMaxWidth().testTag("favorites_dock")) {
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(20.dp),
+      color = colors.surfaceGlass,
+      border = BorderStroke(1.dp, colors.borderSubtle),
+    ) {
+      Box(modifier = Modifier.fillMaxWidth()) {
+      // Transient 1dp bridge node active ONLY during cross-page focus handoff (never focusable during D-pad navigation)
+      Box(
+        modifier =
+          Modifier.size(1.dp)
+            .focusProperties { canFocus = allowDockBridgeFocus }
+            .focusRequester(dockBridgeFocusRequester)
+            .focusable()
+      )
+
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .focusGroup()
+            .onFocusChanged { dockHasFocus = it.hasFocus }
+            .onPreviewKeyEvent { keyEvent ->
+              if (
+                canEnterCarousel &&
+                  keyEvent.type == KeyEventType.KeyDown &&
+                  keyEvent.key == Key.DirectionUp
+              ) {
+                onFocusCarouselFromDock()
+                true
+              } else {
+                false
+              }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (totalPages > 1) {
+          DockPageArrow(
+            icon = Icons.Rounded.ChevronLeft,
+            contentDescription = "Предыдущая страница",
+            enabled = currentPage > 0,
+            onClick = { onPageChange(currentPage - 1, 5) },
+            modifier =
+              Modifier.focusProperties { canFocus = false }.testTag("dock_prev_page"),
+          )
+        }
+
+        if (isCompact) {
+          LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            itemsIndexed(pageItems, key = { _, it -> "${currentPage}_${it.id}" }) { index, app ->
+              val tileOnFocused = remember(app.id) {
+                {
+                  isAddTileFocused = false
+                  onAppFocused(app)
+                }
+              }
+              val tileOnClick = remember(app.id) { { onAppActivated(app) } }
+              val tileOnLongClick = remember(app.id) { { onOpenTileConfig(app) } }
+              FavoriteAppTile(
+                app = app,
+                isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
+                onFocused = tileOnFocused,
+                onClick = tileOnClick,
+                onLongClick = tileOnLongClick,
+                modifier =
+                  Modifier.width(124.dp)
+                    .height(70.dp)
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type == KeyEventType.KeyDown) {
+                        when {
+                          keyEvent.key == Key.DirectionLeft && index == 0 && currentPage == 0 -> true
+                          keyEvent.key == Key.DirectionRight &&
+                            index == pageItems.lastIndex &&
+                            !showAddTileButton &&
+                            currentPage == totalPages - 1 -> true
+                          else -> false
+                        }
+                      } else {
+                        false
+                      }
+                    },
+              )
+            }
+            if (showAddTileButton) {
+              item(key = "add_tile") {
+                AddFavoriteTile(
+                  onFocusedChanged = { isAddTileFocused = it },
+                  onClick = onOpenAddTile,
+                  modifier =
+                    Modifier.width(124.dp)
+                      .height(70.dp)
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown &&
+                          keyEvent.key == Key.DirectionRight &&
+                          currentPage == totalPages - 1
+                        ) {
+                          true
+                        } else {
+                          false
+                        }
+                      },
+                )
+              }
+            }
+          }
+        } else {
+          Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            pageItems.forEachIndexed { index, app ->
+              // Key by both page and app ID so slot 0 never inherits focus across page flips
+              key(currentPage, app.id) {
+                val req = dockFocusRequesters[index]
+                val tileOnFocused = remember(app.id) {
+                  {
+                    isAddTileFocused = false
+                    onAppFocused(app)
+                  }
+                }
+                val tileOnClick = remember(app.id) { { onAppActivated(app) } }
+                val tileOnLongClick = remember(app.id) { { onOpenTileConfig(app) } }
+                FavoriteAppTile(
+                  app = app,
+                  isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
+                  onFocused = tileOnFocused,
+                  onClick = tileOnClick,
+                  onLongClick = tileOnLongClick,
+                  modifier =
+                    Modifier.weight(1f)
+                      .height(74.dp)
+                      .focusRequester(req)
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                          when {
+                            keyEvent.key == Key.DirectionLeft && index == 0 && currentPage > 0 -> {
+                              onPageChange(currentPage - 1, 5)
+                              true
+                            }
+                            keyEvent.key == Key.DirectionLeft && index == 0 && currentPage == 0 -> true
+                            keyEvent.key == Key.DirectionRight &&
+                              index == pageItems.lastIndex &&
+                              !showAddTileButton &&
+                              currentPage < totalPages - 1 -> {
+                              onPageChange(currentPage + 1, 0)
+                              true
+                            }
+                            keyEvent.key == Key.DirectionRight &&
+                              index == pageItems.lastIndex &&
+                              !showAddTileButton &&
+                              currentPage == totalPages - 1 -> true
+                            else -> false
+                          }
+                        } else {
+                          false
+                        }
+                      },
+                )
+              }
+            }
+
+            if (showAddTileButton) {
+              AddFavoriteTile(
+                onFocusedChanged = { isAddTileFocused = it },
+                onClick = onOpenAddTile,
+                modifier =
+                  Modifier.weight(1f)
+                    .height(74.dp)
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type == KeyEventType.KeyDown) {
+                        when {
+                          keyEvent.key == Key.DirectionRight && currentPage == totalPages - 1 -> true
+                          keyEvent.key == Key.DirectionLeft && pageItems.isEmpty() && currentPage == 0 -> true
+                          else -> false
+                        }
+                      } else {
+                        false
+                      }
+                    },
+              )
+            }
+
+            val filled = pageItems.size + if (showAddTileButton) 1 else 0
+            repeat((6 - filled).coerceAtLeast(0)) { Spacer(modifier = Modifier.weight(1f)) }
+          }
+        }
+
+        if (totalPages > 1) {
+          DockPageArrow(
+            icon = Icons.Rounded.ChevronRight,
+            contentDescription = "Следующая страница",
+            enabled = currentPage < totalPages - 1,
+            onClick = { onPageChange(currentPage + 1, 0) },
+            modifier =
+              Modifier.focusProperties { canFocus = false }.testTag("dock_next_page"),
+          )
+        }
+      }
+    }
+
+    NewYearSnowCap(
+      seed = 9991,
+      cornerRadius = 20.dp,
+      modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-6).dp).align(Alignment.TopCenter),
+    )
+  }
+}
+
+@Composable
+private fun DockPageArrow(
+  icon: ImageVector,
+  contentDescription: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  Box(
+    modifier =
+      modifier
+        .size(32.dp)
+        .clip(CircleShape)
+        .background(Color.White.copy(alpha = if (enabled) 0.1f else 0.03f))
+        .clickable(enabled = enabled, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = contentDescription,
+      tint = if (enabled) colors.textPrimary else colors.textMuted,
+      modifier = Modifier.size(18.dp),
+    )
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoriteAppTile(
+  app: AppItem,
+  isSelected: Boolean,
+  onFocused: () -> Unit,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val coroutineScope = rememberCoroutineScope()
+  var longPressJob by remember { mutableStateOf<Job?>(null) }
+  var longPressTriggered by remember { mutableStateOf(false) }
+  var sawSelectKeyDown by remember { mutableStateOf(false) }
+  val directlyFocused = isFocused || isHovered
+  val focusProgress by
+    animateFloatAsState(
+      targetValue = if (directlyFocused) 1f else 0f,
+      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      label = "dock_tile_focus",
+    )
+  val baseBorderColor =
+    if (isSelected) colors.glowAccent.copy(alpha = 0.55f) else colors.borderSubtle
+  val focusBorderColor = colors.borderFocus
+  val baseBorderDp = if (isSelected) 1.5f else 1f
+
+  Box(
+    modifier =
+      modifier
+        .graphicsLayer {
+          val s = 1f + 0.045f * focusProgress
+          scaleX = s
+          scaleY = s
+          shape = DockTileShape
+          clip = true
+        }
+        .drawWithContent {
+          drawContent()
+          if (focusProgress > 0.01f) {
+            drawRect(color = Color.White.copy(alpha = 0.08f * focusProgress))
+          }
+          val cornerPx = 13.dp.toPx()
+          val strokePx = (baseBorderDp + (2.5f - baseBorderDp) * focusProgress).dp.toPx()
+          drawRoundRect(
+            color = lerp(baseBorderColor, focusBorderColor, focusProgress),
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+            style = Stroke(width = strokePx),
+          )
+        }
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (it.isFocused) {
+            onFocused()
+          } else {
+            longPressJob?.cancel()
+            longPressTriggered = false
+            sawSelectKeyDown = false
+          }
+        }
+        .pointerInput(app.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> {
+                  isHovered = true
+                  onFocused()
+                }
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .onPreviewKeyEvent { keyEvent ->
+          val key = keyEvent.key
+          val isSelectKey =
+            key == Key.DirectionCenter ||
+              key == Key.Enter ||
+              key == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+          when {
+            isSelectKey && keyEvent.type == KeyEventType.KeyDown -> {
+              if (!sawSelectKeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                sawSelectKeyDown = true
+                longPressTriggered = false
+                longPressJob?.cancel()
+                longPressJob =
+                  coroutineScope.launch {
+                    delay(480L)
+                    if (!longPressTriggered) {
+                      longPressTriggered = true
+                      onLongClick()
+                    }
+                  }
+              } else if (keyEvent.nativeKeyEvent.repeatCount >= 4 && !longPressTriggered) {
+                longPressJob?.cancel()
+                longPressTriggered = true
+                onLongClick()
+              }
+              true
+            }
+            isSelectKey && keyEvent.type == KeyEventType.KeyUp -> {
+              longPressJob?.cancel()
+              val wasDown = sawSelectKeyDown
+              sawSelectKeyDown = false
+              if (longPressTriggered) {
+                longPressTriggered = false
+              } else if (wasDown) {
+                onClick()
+              }
+              true
+            }
+            keyEvent.type == KeyEventType.KeyDown &&
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU -> {
+              longPressJob?.cancel()
+              onLongClick()
+              true
+            }
+            else -> false
+          }
+        }
+        .combinedClickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+          onLongClick = onLongClick,
+        )
+        .testTag("fav_tile_${app.id}")
+  ) {
+    AppTileArtwork(app = app, modifier = Modifier.fillMaxSize())
+  }
+}
+
+@Composable
+private fun AddFavoriteTile(
+  onFocusedChanged: (Boolean) -> Unit,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val focusProgress by
+    animateFloatAsState(
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      label = "add_tile_focus",
+    )
+  val idleBg = colors.surfaceGlass.copy(alpha = 0.55f)
+  val activeBg = colors.surfaceGlassStrong
+  val idleBorder = colors.borderSubtle
+  val focusBorder = colors.borderFocus
+
+  Box(
+    modifier =
+      modifier
+        .graphicsLayer {
+          val s = 1f + 0.04f * focusProgress
+          scaleX = s
+          scaleY = s
+          shape = DockTileShape
+          clip = true
+        }
+        .drawBehind {
+          drawRect(color = lerp(idleBg, activeBg, focusProgress))
+        }
+        .drawWithContent {
+          drawContent()
+          val cornerPx = 13.dp.toPx()
+          val strokePx = (1.dp + 1.5.dp * focusProgress).toPx()
+          drawRoundRect(
+            color = lerp(idleBorder, focusBorder, focusProgress),
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+            style = Stroke(width = strokePx),
+          )
+        }
+        .onFocusChanged {
+          isFocused = it.isFocused
+          onFocusedChanged(it.isFocused)
+        }
+        .pointerInput(Unit) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              if (event.type == PointerEventType.Enter) isHovered = true
+              if (event.type == PointerEventType.Exit) isHovered = false
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .testTag("add_favorite_tile"),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Icon(
+        imageVector = Icons.Rounded.Add,
+        contentDescription = "Добавить в избранное",
+        tint = colors.glowAccent,
+        modifier = Modifier.size(22.dp),
+      )
+      Spacer(modifier = Modifier.height(2.dp))
+      Text(
+        text = "Добавить",
+        color = colors.textSecondary,
+        style = MaterialTheme.typography.labelSmall,
+      )
+    }
+  }
+}
+
+@Composable
+private fun QuickInputsBar(
+  hdmiInputs: List<HdmiInputItem>,
+  volumePercent: Int,
+  isWifiConnected: Boolean,
+  wifiNetworkName: String?,
+  onHdmiClick: (HdmiInputItem) -> Unit,
+  onOpenHdmiConfig: (HdmiInputItem) -> Unit,
+  onAdjustVolume: (Int) -> Unit,
+  onOpenWifiSettings: () -> Unit,
+  isCompact: Boolean,
+) {
+  fun iconFor(type: InputIconType): ImageVector =
+    when (type) {
+      InputIconType.CONSOLE, InputIconType.PLAYSTATION -> Icons.Rounded.SportsEsports
+      InputIconType.PC -> Icons.Rounded.Computer
+      InputIconType.SOUNDBAR -> Icons.Rounded.Speaker
+      InputIconType.CAMERA -> Icons.Rounded.Videocam
+      InputIconType.WIFI -> Icons.Rounded.Wifi
+      InputIconType.SYSTEM_SETTINGS -> Icons.Rounded.Tv
+      InputIconType.HDMI -> Icons.Rounded.Input
+    }
+
+  val inputs = hdmiInputs.take(3)
+  val wifiIcon = if (isWifiConnected) Icons.Rounded.Wifi else Icons.Rounded.WifiOff
+  val wifiSubtitle =
+    when {
+      !isWifiConnected -> wifiNetworkName ?: "Нет подключения"
+      !wifiNetworkName.isNullOrBlank() -> wifiNetworkName
+      else -> "Подключено"
+    }
+
+  if (isCompact) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.focusGroup()) {
+      items(inputs, key = { it.id }) { input ->
+        QuickPillItem(
+          icon = iconFor(input.iconType),
+          title = input.title,
+          subtitle = input.subtitle,
+          isConnected = input.isConnected,
+          onClick = { onHdmiClick(input) },
+          onLongClick =
+            if (input.actionKind == QuickActionKind.TV_INPUT) {
+              { onOpenHdmiConfig(input) }
+            } else {
+              null
+            },
+          modifier = Modifier.width(150.dp),
+        )
+      }
+      item {
+        VolumeQuickPillItem(
+          volumePercent = volumePercent,
+          onAdjustVolume = onAdjustVolume,
+          modifier = Modifier.width(150.dp).testTag("quick_pill_volume"),
+        )
+      }
+      item {
+        QuickPillItem(
+          icon = wifiIcon,
+          title = "Wi-Fi",
+          subtitle = wifiSubtitle,
+          isConnected = isWifiConnected,
+          onClick = onOpenWifiSettings,
+          modifier = Modifier.width(150.dp).testTag("quick_pill_wifi"),
+        )
+      }
+    }
+  } else {
+    Row(
+      modifier = Modifier.fillMaxWidth().focusGroup(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      inputs.forEach { input ->
+        QuickPillItem(
+          icon = iconFor(input.iconType),
+          title = input.title,
+          subtitle = input.subtitle,
+          isConnected = input.isConnected,
+          onClick = { onHdmiClick(input) },
+          onLongClick =
+            if (input.actionKind == QuickActionKind.TV_INPUT) {
+              { onOpenHdmiConfig(input) }
+            } else {
+              null
+            },
+          modifier = Modifier.weight(1f).testTag("quick_pill_${input.id}"),
+        )
+      }
+
+      VolumeQuickPillItem(
+        volumePercent = volumePercent,
+        onAdjustVolume = onAdjustVolume,
+        modifier = Modifier.weight(1f).testTag("quick_pill_volume"),
+      )
+
+      QuickPillItem(
+        icon = wifiIcon,
+        title = "Wi-Fi",
+        subtitle = wifiSubtitle,
+        isConnected = isWifiConnected,
+        onClick = onOpenWifiSettings,
+        modifier = Modifier.weight(1f).testTag("quick_pill_wifi"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun VolumeQuickPillItem(
+  volumePercent: Int,
+  onAdjustVolume: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  var isVolumeEditMode by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (isVolumeEditMode) 1.05f else if (active) 1.03f else 1f,
+      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      label = "volume_pill_scale",
+    )
+
+  val fillFraction by
+    animateFloatAsState(
+      targetValue = (volumePercent.coerceIn(0, 100) / 100f),
+      animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+      label = "volume_fill_fraction",
+    )
+
+  val fillBrush =
+    remember(
+      active,
+      isVolumeEditMode,
+      colors.pillGradientStart,
+      colors.pillGradientEnd,
+      colors.glowAccent,
+    ) {
+      Brush.horizontalGradient(
+        colors =
+          if (isVolumeEditMode || active) {
+            listOf(
+              colors.pillGradientStart.copy(alpha = 0.65f),
+              colors.glowAccent.copy(alpha = 0.72f),
+              colors.pillGradientEnd.copy(alpha = 0.65f),
+            )
+          } else {
+            listOf(
+              colors.pillGradientStart.copy(alpha = 0.35f),
+              colors.glowAccent.copy(alpha = 0.40f),
+              colors.pillGradientEnd.copy(alpha = 0.35f),
+            )
+          }
+      )
+    }
+
+  val volumeIcon =
+    when {
+      volumePercent == 0 -> Icons.AutoMirrored.Rounded.VolumeOff
+      volumePercent < 45 -> Icons.AutoMirrored.Rounded.VolumeDown
+      else -> Icons.AutoMirrored.Rounded.VolumeUp
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .height(48.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (!it.isFocused) {
+            isVolumeEditMode = false
+          }
+        }
+        .pointerInput(Unit) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              if (event.type == PointerEventType.Enter) isHovered = true
+              if (event.type == PointerEventType.Exit) isHovered = false
+            }
+          }
+        }
+        .onPreviewKeyEvent { keyEvent ->
+          val key = keyEvent.key
+          val isOk =
+            key == Key.DirectionCenter ||
+              key == Key.Enter ||
+              key == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+          when (keyEvent.type) {
+            KeyEventType.KeyDown ->
+              when {
+                isOk -> {
+                  if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    isVolumeEditMode = !isVolumeEditMode
+                  }
+                  true
+                }
+                isVolumeEditMode && key == Key.DirectionLeft -> {
+                  onAdjustVolume(-5)
+                  true
+                }
+                isVolumeEditMode && key == Key.DirectionRight -> {
+                  onAdjustVolume(5)
+                  true
+                }
+                isVolumeEditMode && (key == Key.Back || key == Key.Escape) -> {
+                  isVolumeEditMode = false
+                  true
+                }
+                isVolumeEditMode && (key == Key.DirectionUp || key == Key.DirectionDown) -> {
+                  isVolumeEditMode = false
+                  false
+                }
+                else -> false
+              }
+            KeyEventType.KeyUp ->
+              when {
+                // Consume KeyUp for OK so Compose clickable doesn't immediately flip edit mode back OFF
+                isOk -> true
+                isVolumeEditMode && (key == Key.DirectionLeft || key == Key.DirectionRight) -> {
+                  // Key released — stop repeating
+                  true
+                }
+                isVolumeEditMode &&
+                  (key == Key.Back ||
+                    key == Key.Escape) -> true
+                else -> false
+              }
+            else -> false
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { isVolumeEditMode = !isVolumeEditMode },
+        ),
+    shape = RoundedCornerShape(13.dp),
+    color = if (isVolumeEditMode || active) colors.surfaceGlassStrong else colors.surfaceGlass,
+    border =
+      BorderStroke(
+        width = if (isVolumeEditMode) 3.dp else if (active) 2.5.dp else 1.dp,
+        color =
+          when {
+            isVolumeEditMode -> colors.glowAccent
+            active -> colors.borderFocus
+            else -> colors.borderSubtle
+          },
+      ),
+  ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      if (fillFraction > 0.01f) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxHeight()
+              .fillMaxWidth(fillFraction)
+              .clip(RoundedCornerShape(13.dp))
+              .background(fillBrush)
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = volumeIcon,
+          contentDescription = "Громкость $volumePercent%",
+          tint = if (isVolumeEditMode || active || volumePercent > 0) colors.glowAccent else colors.textSecondary,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column {
+          Text(
+            text = "Громкость",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text =
+              when {
+                isVolumeEditMode -> "◀ $volumePercent% ▶"
+                active -> "$volumePercent% • OK: изм."
+                else -> "$volumePercent%"
+              },
+            color = if (isVolumeEditMode) Color.White else if (active) colors.textPrimary else colors.glowAccent,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isVolumeEditMode) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      NewYearSnowCap(
+        cornerRadius = 13.dp,
+        modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickPillItem(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  isConnected: Boolean,
+  onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val coroutineScope = rememberCoroutineScope()
+  var longPressJob by remember { mutableStateOf<Job?>(null) }
+  var longPressTriggered by remember { mutableStateOf(false) }
+  var sawSelectKeyDown by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val focusProgress by
+    animateFloatAsState(
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      label = "quick_pill_focus",
+    )
+  val glassBg = colors.surfaceGlass
+  val glassStrongBg = colors.surfaceGlassStrong
+  val subtleBorder = colors.borderSubtle
+  val focusBorder = colors.borderFocus
+
+  Box(
+    modifier =
+      modifier
+        .height(48.dp)
+        .graphicsLayer {
+          val s = 1f + 0.03f * focusProgress
+          scaleX = s
+          scaleY = s
+          shape = DockTileShape
+          clip = true
+        }
+        .drawBehind {
+          drawRect(color = lerp(glassBg, glassStrongBg, focusProgress))
+        }
+        .drawWithContent {
+          drawContent()
+          val cornerPx = 13.dp.toPx()
+          val strokePx = (1.dp + 1.5.dp * focusProgress).toPx()
+          drawRoundRect(
+            color = lerp(subtleBorder, focusBorder, focusProgress),
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+            style = Stroke(width = strokePx),
+          )
+        }
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (!it.isFocused) {
+            longPressJob?.cancel()
+            longPressTriggered = false
+            sawSelectKeyDown = false
+          }
+        }
+        .pointerInput(title) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              if (event.type == PointerEventType.Enter) isHovered = true
+              if (event.type == PointerEventType.Exit) isHovered = false
+            }
+          }
+        }
+        .then(
+          if (onLongClick != null) {
+            Modifier.onPreviewKeyEvent { keyEvent ->
+              val key = keyEvent.key
+              val isSelectKey =
+                key == Key.DirectionCenter ||
+                  key == Key.Enter ||
+                  key == Key.NumPadEnter ||
+                  keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+              when {
+                isSelectKey && keyEvent.type == KeyEventType.KeyDown -> {
+                  if (!sawSelectKeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    sawSelectKeyDown = true
+                    longPressTriggered = false
+                    longPressJob?.cancel()
+                    longPressJob =
+                      coroutineScope.launch {
+                        delay(480L)
+                        if (!longPressTriggered) {
+                          longPressTriggered = true
+                          onLongClick()
+                        }
+                      }
+                  } else if (keyEvent.nativeKeyEvent.repeatCount >= 4 && !longPressTriggered) {
+                    longPressJob?.cancel()
+                    longPressTriggered = true
+                    onLongClick()
+                  }
+                  true
+                }
+                isSelectKey && keyEvent.type == KeyEventType.KeyUp -> {
+                  longPressJob?.cancel()
+                  val wasDown = sawSelectKeyDown
+                  sawSelectKeyDown = false
+                  if (longPressTriggered) {
+                    longPressTriggered = false
+                  } else if (wasDown) {
+                    onClick()
+                  }
+                  true
+                }
+                keyEvent.type == KeyEventType.KeyDown &&
+                  keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU -> {
+                  longPressJob?.cancel()
+                  onLongClick()
+                  true
+                }
+                else -> false
+              }
+            }
+          } else {
+            Modifier
+          }
+        )
+        .combinedClickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+          onLongClick = onLongClick,
+        ),
+  ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = title,
+          tint = if (isConnected) colors.glowAccent else colors.textSecondary,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column {
+          Text(
+            text = title,
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = subtitle,
+            color = if (isConnected) colors.glowAccent else colors.textMuted,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      NewYearSnowCap(
+        cornerRadius = 13.dp,
+        modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
+      )
+    }
+  }
+}
+
+@Composable
+private fun FooterHintRow(
+  currentPage: Int,
+  totalPages: Int,
+  onNextPage: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 4.dp)
+        .focusProperties { canFocus = false },
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(20.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      FooterKeyHint(keyLabel = "OK", description = "Открыть / Громкость")
+      FooterKeyHint(keyLabel = "OK", description = "Удерживать OK • Настроить плитку / HDMI")
+    }
+
+    Text(
+      text = "${currentPage + 1}/$totalPages",
+      color = colors.textSecondary,
+      style = MaterialTheme.typography.labelMedium,
+      modifier =
+        Modifier.clip(RoundedCornerShape(6.dp))
+          .focusProperties { canFocus = false }
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onNextPage,
+          )
+          .padding(horizontal = 8.dp, vertical = 2.dp)
+          .testTag("page_indicator"),
+    )
+  }
+}
+
+@Composable
+private fun FooterKeyHint(keyLabel: String, description: String) {
+  val colors = ViturTheme.colors
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(
+      modifier =
+        Modifier.size(17.dp)
+          .border(1.2.dp, colors.textSecondary, RoundedCornerShape(4.dp)),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = keyLabel,
+        color = colors.textSecondary,
+        fontSize = 7.sp,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+    Spacer(modifier = Modifier.width(6.dp))
+    Text(
+      text = description,
+      color = colors.textSecondary,
+      style = MaterialTheme.typography.labelSmall,
+    )
+  }
+}

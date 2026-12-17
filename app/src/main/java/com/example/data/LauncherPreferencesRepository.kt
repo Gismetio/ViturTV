@@ -1,0 +1,387 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppItem
+import com.example.model.HdmiInputOverride
+import com.example.model.InputIconType
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.launcherDataStore: DataStore<Preferences> by
+  preferencesDataStore(name = "aero_tv_prefs")
+
+object LauncherDefaults {
+  const val CAMERA_APP_ID = "camera_live"
+  private const val LEGACY_CAMERA_URL = "https://camera.jokerfull82.workers.dev/"
+  const val DEFAULT_CAMERA_URL =
+    "https://script.google.com/macros/s/AKfycbyNCpEcqcnYKjgOB1dfF0mOyTY0aHhjfKH4kRFGw5JMw3lv7v5IcsE0UmV3uYW8o4Ht/exec"
+  const val DEFAULT_WEATHER_CITY = "Борисов"
+
+  val DEFAULT_FAVORITE_IDS = listOf(CAMERA_APP_ID)
+
+  private val LEGACY_PRESET_IDS =
+    setOf(
+      "preset_smarttube",
+      "preset_lampa",
+      "preset_lmdeluxe",
+      "preset_kinopoisk",
+      "preset_tvbro",
+      "preset_livetv",
+    )
+
+  fun isLegacyPresetId(id: String): Boolean = LEGACY_PRESET_IDS.contains(id)
+
+  fun normalizeCameraUrl(stored: String?): String {
+    val trimmed = stored?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed == LEGACY_CAMERA_URL) {
+      return DEFAULT_CAMERA_URL
+    }
+    return trimmed
+  }
+
+  fun buildDefaultFavoritesFromInstalled(allApps: List<AppItem>): List<String> {
+    val realApps = allApps.filter { !it.isCamera && it.isInstalled }.take(6).map { it.id }
+    return (realApps + CAMERA_APP_ID).distinct()
+  }
+}
+
+data class LauncherSettings(
+  val favoriteIds: List<String> = LauncherDefaults.DEFAULT_FAVORITE_IDS,
+  val hasCustomFavorites: Boolean = false,
+  val cameraUrl: String = LauncherDefaults.DEFAULT_CAMERA_URL,
+  val weatherCity: String = LauncherDefaults.DEFAULT_WEATHER_CITY,
+  val autoplayVideoPreviews: Boolean = true,
+  val showTrailers: Boolean = true,
+  val randomCarouselVideos: Boolean = true,
+  val animatedWeather: Boolean = true,
+  val newYearMode: Boolean = false,
+  val maxPreviews: Int = 15,
+  val themeId: String = "standard",
+  val showFpsCounter: Boolean = false,
+  val muteNavSound: Boolean = false,
+  val showWeatherTab: Boolean = true,
+  val appPreviewSources: Map<String, String> = emptyMap(),
+  val hdmiOverrides: Map<String, HdmiInputOverride> = emptyMap(),
+)
+
+class LauncherPreferencesRepository(private val context: Context) {
+
+  private object Keys {
+    val FAVORITE_IDS_JSON = stringPreferencesKey("favorite_ids_json")
+    val HAS_CUSTOM_FAVORITES = booleanPreferencesKey("has_custom_favorites")
+    val CAMERA_URL = stringPreferencesKey("camera_url")
+    val WEATHER_CITY = stringPreferencesKey("weather_city")
+    val AUTOPLAY_PREVIEWS = booleanPreferencesKey("autoplay_previews")
+    val SHOW_TRAILERS = booleanPreferencesKey("show_trailers")
+    val RANDOM_CAROUSEL_VIDEOS = booleanPreferencesKey("random_carousel_videos")
+    val ANIMATED_WEATHER = booleanPreferencesKey("animated_weather")
+    val NEW_YEAR_MODE = booleanPreferencesKey("new_year_mode")
+    val THEME_ID = stringPreferencesKey("app_theme_id")
+    val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
+    val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
+    val SHOW_WEATHER_TAB = booleanPreferencesKey("show_weather_tab")
+    val MAX_PREVIEWS = intPreferencesKey("max_preview_count")
+    val APP_PREVIEW_SOURCES_JSON = stringPreferencesKey("app_preview_sources_json")
+    val HDMI_OVERRIDES_JSON = stringPreferencesKey("hdmi_overrides_json")
+  }
+
+  val settingsFlow: Flow<LauncherSettings> =
+    context.launcherDataStore.data.map { prefs ->
+      val storedList =
+        prefs[Keys.FAVORITE_IDS_JSON]
+          ?.let(::decodeStringList)
+          ?.filterNot { LauncherDefaults.isLegacyPresetId(it) }
+      val favorites =
+        if (storedList != null && storedList.isNotEmpty()) storedList
+        else LauncherDefaults.DEFAULT_FAVORITE_IDS
+      val sources =
+        prefs[Keys.APP_PREVIEW_SOURCES_JSON]?.let(::decodeStringMap) ?: emptyMap()
+      val hdmiMap =
+        prefs[Keys.HDMI_OVERRIDES_JSON]?.let(::decodeHdmiOverrides) ?: emptyMap()
+      val maxCount = (prefs[Keys.MAX_PREVIEWS] ?: 15).coerceIn(10, 25)
+      LauncherSettings(
+        favoriteIds = favorites,
+        hasCustomFavorites = prefs[Keys.HAS_CUSTOM_FAVORITES] ?: false,
+        cameraUrl = LauncherDefaults.normalizeCameraUrl(prefs[Keys.CAMERA_URL]),
+        weatherCity =
+          prefs[Keys.WEATHER_CITY]?.takeIf { it.isNotBlank() }
+            ?: LauncherDefaults.DEFAULT_WEATHER_CITY,
+        autoplayVideoPreviews = prefs[Keys.AUTOPLAY_PREVIEWS] ?: true,
+        showTrailers = prefs[Keys.SHOW_TRAILERS] ?: true,
+        randomCarouselVideos = prefs[Keys.RANDOM_CAROUSEL_VIDEOS] ?: true,
+        animatedWeather = prefs[Keys.ANIMATED_WEATHER] ?: true,
+        newYearMode = prefs[Keys.NEW_YEAR_MODE] ?: false,
+        maxPreviews = maxCount,
+        themeId = prefs[Keys.THEME_ID]?.takeIf { it.isNotBlank() } ?: "standard",
+        showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
+        muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
+        showWeatherTab = prefs[Keys.SHOW_WEATHER_TAB] ?: true,
+        appPreviewSources = sources,
+        hdmiOverrides = hdmiMap,
+      )
+    }
+
+  suspend fun seedDefaultFavorites(ids: List<String>) {
+    context.launcherDataStore.edit { prefs ->
+      if (prefs[Keys.HAS_CUSTOM_FAVORITES] != true) {
+        prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(ids)
+      }
+    }
+  }
+
+  suspend fun saveFavoriteIds(ids: List<String>) {
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(ids)
+      prefs[Keys.HAS_CUSTOM_FAVORITES] = true
+    }
+  }
+
+  suspend fun addFavorite(appId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.FAVORITE_IDS_JSON]?.let(::decodeStringList)
+            ?: LauncherDefaults.DEFAULT_FAVORITE_IDS)
+          .filterNot { LauncherDefaults.isLegacyPresetId(it) }
+          .toMutableList()
+      if (!current.contains(appId)) {
+        current.add(appId)
+        prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(current)
+        prefs[Keys.HAS_CUSTOM_FAVORITES] = true
+      }
+    }
+  }
+
+  suspend fun removeFavorite(appId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.FAVORITE_IDS_JSON]?.let(::decodeStringList)
+            ?: LauncherDefaults.DEFAULT_FAVORITE_IDS)
+          .filterNot { LauncherDefaults.isLegacyPresetId(it) }
+          .toMutableList()
+      current.remove(appId)
+      prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(current)
+      prefs[Keys.HAS_CUSTOM_FAVORITES] = true
+    }
+  }
+
+  suspend fun replaceFavorite(oldAppId: String, newAppId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.FAVORITE_IDS_JSON]?.let(::decodeStringList)
+            ?: LauncherDefaults.DEFAULT_FAVORITE_IDS)
+          .filterNot { LauncherDefaults.isLegacyPresetId(it) }
+          .toMutableList()
+      val existingNewIndex = current.indexOf(newAppId)
+      val targetIndex = current.indexOf(oldAppId)
+      if (targetIndex >= 0) {
+        if (existingNewIndex >= 0 && existingNewIndex != targetIndex) {
+          current[existingNewIndex] = oldAppId
+        }
+        current[targetIndex] = newAppId
+      } else if (!current.contains(newAppId)) {
+        current.add(newAppId)
+      }
+      prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(current)
+      prefs[Keys.HAS_CUSTOM_FAVORITES] = true
+    }
+  }
+
+  suspend fun moveFavorite(appId: String, delta: Int) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.FAVORITE_IDS_JSON]?.let(::decodeStringList)
+            ?: LauncherDefaults.DEFAULT_FAVORITE_IDS)
+          .filterNot { LauncherDefaults.isLegacyPresetId(it) }
+          .toMutableList()
+      val idx = current.indexOf(appId)
+      val newIdx = idx + delta
+      if (idx in current.indices && newIdx in current.indices) {
+        val item = current.removeAt(idx)
+        current.add(newIdx, item)
+        prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(current)
+        prefs[Keys.HAS_CUSTOM_FAVORITES] = true
+      }
+    }
+  }
+
+  suspend fun setAppPreviewSource(appId: String, sourceId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.APP_PREVIEW_SOURCES_JSON]?.let(::decodeStringMap) ?: emptyMap()).toMutableMap()
+      current[appId] = sourceId
+      prefs[Keys.APP_PREVIEW_SOURCES_JSON] = encodeStringMap(current)
+    }
+  }
+
+  suspend fun saveHdmiOverride(inputId: String, customTitle: String, iconType: InputIconType) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.HDMI_OVERRIDES_JSON]?.let(::decodeHdmiOverrides) ?: emptyMap()).toMutableMap()
+      current[inputId] = HdmiInputOverride(customTitle = customTitle.trim(), iconType = iconType)
+      prefs[Keys.HDMI_OVERRIDES_JSON] = encodeHdmiOverrides(current)
+    }
+  }
+
+  suspend fun removeHdmiOverride(inputId: String) {
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        (prefs[Keys.HDMI_OVERRIDES_JSON]?.let(::decodeHdmiOverrides) ?: emptyMap()).toMutableMap()
+      current.remove(inputId)
+      prefs[Keys.HDMI_OVERRIDES_JSON] = encodeHdmiOverrides(current)
+    }
+  }
+
+  suspend fun updateCameraUrl(url: String) {
+    val normalized = url.trim().ifEmpty { LauncherDefaults.DEFAULT_CAMERA_URL }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.CAMERA_URL] = normalized }
+  }
+
+  suspend fun updateWeatherCity(city: String) {
+    val normalized = city.trim().ifEmpty { LauncherDefaults.DEFAULT_WEATHER_CITY }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.WEATHER_CITY] = normalized }
+  }
+
+  suspend fun updateAutoplayPreviews(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.AUTOPLAY_PREVIEWS] = enabled }
+  }
+
+  suspend fun updateShowTrailers(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_TRAILERS] = enabled }
+  }
+
+  suspend fun updateRandomCarouselVideos(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.RANDOM_CAROUSEL_VIDEOS] = enabled }
+  }
+
+  suspend fun updateAnimatedWeather(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.ANIMATED_WEATHER] = enabled }
+  }
+
+  suspend fun updateNewYearMode(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.NEW_YEAR_MODE] = enabled }
+  }
+
+  suspend fun updateMaxPreviews(count: Int) {
+    val clamped = count.coerceIn(10, 25)
+    context.launcherDataStore.edit { prefs -> prefs[Keys.MAX_PREVIEWS] = clamped }
+  }
+
+  suspend fun updateThemeId(themeId: String) {
+    val cleanId = themeId.trim().ifEmpty { "standard" }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.THEME_ID] = cleanId }
+  }
+
+  suspend fun updateShowFpsCounter(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_FPS_COUNTER] = enabled }
+  }
+
+  suspend fun updateMuteNavSound(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.MUTE_NAV_SOUND] = enabled }
+  }
+
+  suspend fun updateShowWeatherTab(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_WEATHER_TAB] = enabled }
+  }
+
+  suspend fun resetDefaults(installedApps: List<AppItem> = emptyList()) {
+    val defaults =
+      if (installedApps.isNotEmpty()) {
+        LauncherDefaults.buildDefaultFavoritesFromInstalled(installedApps)
+      } else {
+        LauncherDefaults.DEFAULT_FAVORITE_IDS
+      }
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(defaults)
+      prefs[Keys.HAS_CUSTOM_FAVORITES] = false
+      prefs[Keys.CAMERA_URL] = LauncherDefaults.DEFAULT_CAMERA_URL
+      prefs[Keys.WEATHER_CITY] = LauncherDefaults.DEFAULT_WEATHER_CITY
+      prefs[Keys.AUTOPLAY_PREVIEWS] = true
+      prefs[Keys.SHOW_TRAILERS] = true
+      prefs[Keys.RANDOM_CAROUSEL_VIDEOS] = true
+      prefs[Keys.ANIMATED_WEATHER] = true
+      prefs[Keys.NEW_YEAR_MODE] = false
+      prefs[Keys.THEME_ID] = "standard"
+      prefs[Keys.SHOW_FPS_COUNTER] = false
+      prefs[Keys.MUTE_NAV_SOUND] = false
+      prefs[Keys.SHOW_WEATHER_TAB] = true
+      prefs[Keys.MAX_PREVIEWS] = 15
+      prefs[Keys.APP_PREVIEW_SOURCES_JSON] = "{}"
+      prefs[Keys.HDMI_OVERRIDES_JSON] = "{}"
+    }
+  }
+
+  private fun encodeStringList(list: List<String>): String {
+    val array = JSONArray()
+    list.forEach { array.put(it) }
+    return array.toString()
+  }
+
+  private fun decodeStringList(json: String): List<String>? =
+    runCatching {
+        val array = JSONArray(json)
+        buildList {
+          for (i in 0 until array.length()) {
+            val v = array.optString(i)
+            if (v.isNotBlank()) add(v)
+          }
+        }
+      }
+      .getOrNull()
+
+  private fun encodeStringMap(map: Map<String, String>): String {
+    val obj = JSONObject()
+    map.forEach { (k, v) -> obj.put(k, v) }
+    return obj.toString()
+  }
+
+  private fun decodeStringMap(json: String): Map<String, String>? =
+    runCatching {
+        val obj = JSONObject(json)
+        buildMap {
+          obj.keys().forEach { key ->
+            val value = obj.optString(key)
+            if (value.isNotBlank()) put(key, value)
+          }
+        }
+      }
+      .getOrNull()
+
+  private fun encodeHdmiOverrides(map: Map<String, HdmiInputOverride>): String {
+    val obj = JSONObject()
+    map.forEach { (k, v) ->
+      val inner =
+        JSONObject().apply {
+          put("title", v.customTitle)
+          put("icon", v.iconType.name)
+        }
+      obj.put(k, inner)
+    }
+    return obj.toString()
+  }
+
+  private fun decodeHdmiOverrides(json: String): Map<String, HdmiInputOverride>? =
+    runCatching {
+        val obj = JSONObject(json)
+        buildMap {
+          obj.keys().forEach { key ->
+            val inner = obj.optJSONObject(key) ?: return@forEach
+            val title = inner.optString("title", "")
+            val iconName = inner.optString("icon", InputIconType.HDMI.name)
+            val iconType =
+              if (iconName == "XBOX") InputIconType.SOUNDBAR
+              else runCatching { InputIconType.valueOf(iconName) }.getOrDefault(InputIconType.HDMI)
+            put(key, HdmiInputOverride(customTitle = title, iconType = iconType))
+          }
+        }
+      }
+      .getOrNull()
+}

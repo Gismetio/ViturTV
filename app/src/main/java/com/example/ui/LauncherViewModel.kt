@@ -1,0 +1,1201 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.media.tv.TvInputInfo
+import android.media.tv.TvInputManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.LauncherDefaults
+import com.example.data.LauncherPreferencesRepository
+import com.example.data.LauncherSettings
+import com.example.data.TvAppRepository
+import com.example.model.AppItem
+import com.example.model.HdmiInputItem
+import com.example.model.InputIconType
+import com.example.model.LauncherTab
+import com.example.model.PreviewItem
+import com.example.model.PreviewSourceOption
+import com.example.model.QuickActionKind
+import com.example.model.StreamKind
+import com.example.model.StreamResolution
+import com.example.model.WeatherInfo
+import com.example.ui.components.WeatherEffectType
+import com.example.ui.components.preloadAppArtworks
+import com.example.ui.components.preloadCarouselImages
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@Immutable
+data class LauncherUiState(
+  val activeTab: LauncherTab = LauncherTab.HOME,
+  val allApps: List<AppItem> = emptyList(),
+  val favoriteApps: List<AppItem> = emptyList(),
+  val focusedApp: AppItem? = null,
+  val settledApp: AppItem? = null,
+  val activePreviewSources: List<PreviewSourceOption> = emptyList(),
+  val activePreviewSourceId: String = PreviewSourceOption.ID_ALL,
+  val activePreviews: List<PreviewItem> = emptyList(),
+  val isCarouselLoading: Boolean = false,
+  val focusedPreviewId: String? = null,
+  val hdmiInputs: List<HdmiInputItem> = emptyList(),
+  val weather: WeatherInfo = WeatherInfo(),
+  val isWifiConnected: Boolean = true,
+  val wifiNetworkName: String? = null,
+  val hasTvListingsPermission: Boolean = false,
+  val isDefaultHome: Boolean = false,
+  val requestTvPermissionTick: Int = 0,
+  val settings: LauncherSettings = LauncherSettings(),
+  val cameraResolution: StreamResolution =
+    StreamResolution(
+      url = LauncherDefaults.DEFAULT_CAMERA_URL,
+      kind = StreamKind.PROBING,
+    ),
+  val isCameraFullscreen: Boolean = false,
+  val fullscreenPreview: PreviewItem? = null,
+  val configuringTileApp: AppItem? = null,
+  val configuringAppSources: List<PreviewSourceOption> = emptyList(),
+  val configuringHdmiInput: HdmiInputItem? = null,
+  val contextMenuApp: AppItem? = null,
+  val isSettingsOpen: Boolean = false,
+  val isWeatherSettingsOpen: Boolean = false,
+  val isAboutOpen: Boolean = false,
+  val isAppearanceOpen: Boolean = false,
+  val isAddTileDialogOpen: Boolean = false,
+  val resumeFocusTick: Int = 0,
+  val homeResetTick: Int = 0,
+  val statusBanner: String? = null,
+  val systemVolumePercent: Int = 70,
+  val weatherDemoActive: Boolean = false,
+  val weatherDemoEffectIndex: Int = 0,
+)
+
+class LauncherViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val prefsRepo = LauncherPreferencesRepository(application)
+  private val appRepo = TvAppRepository(application)
+
+  private val activeTab = MutableStateFlow(LauncherTab.HOME)
+  private val allApps = MutableStateFlow<List<AppItem>>(emptyList())
+  private val focusedAppId = MutableStateFlow<String?>(null)
+  private val settledAppId = MutableStateFlow<String?>(null)
+  private val activePreviewSources = MutableStateFlow<List<PreviewSourceOption>>(emptyList())
+  private val activePreviewSourceId = MutableStateFlow(PreviewSourceOption.ID_ALL)
+  private val activePreviews = MutableStateFlow<List<PreviewItem>>(emptyList())
+  private val isCarouselLoading = MutableStateFlow(false)
+  private val focusedPreviewId = MutableStateFlow<String?>(null)
+  private val rawHdmiInputs = MutableStateFlow<List<HdmiInputItem>>(emptyList())
+  private val weather = MutableStateFlow(WeatherInfo())
+  private val isWifiConnected = MutableStateFlow(true)
+  private val wifiNetworkName = MutableStateFlow<String?>(null)
+  private val hasTvListingsPermission = MutableStateFlow(false)
+  private val isDefaultHome = MutableStateFlow(false)
+  private val requestTvPermissionTick = MutableStateFlow(0)
+  private val cameraResolution =
+    MutableStateFlow(
+      StreamResolution(url = LauncherDefaults.DEFAULT_CAMERA_URL, kind = StreamKind.PROBING)
+    )
+  private val isCameraFullscreen = MutableStateFlow(false)
+  private val fullscreenPreview = MutableStateFlow<PreviewItem?>(null)
+  private val configuringTileApp = MutableStateFlow<AppItem?>(null)
+  private val configuringAppSources = MutableStateFlow<List<PreviewSourceOption>>(emptyList())
+  private val configuringHdmiInput = MutableStateFlow<HdmiInputItem?>(null)
+  private val contextMenuApp = MutableStateFlow<AppItem?>(null)
+  private val isSettingsOpen = MutableStateFlow(false)
+  private val isWeatherSettingsOpen = MutableStateFlow(false)
+  private val isAboutOpen = MutableStateFlow(false)
+  private val isAppearanceOpen = MutableStateFlow(false)
+  private val isAddTileDialogOpen = MutableStateFlow(false)
+  private val resumeFocusTick = MutableStateFlow(0)
+  private val homeResetTick = MutableStateFlow(0)
+  private val statusBanner = MutableStateFlow<String?>(null)
+  private val weatherDemoActive = MutableStateFlow(false)
+  private val weatherDemoEffectIndex = MutableStateFlow(0)
+
+  private var probeJob: Job? = null
+  private var focusLoadJob: Job? = null
+  private var bannerJob: Job? = null
+  private var sourceDiscoverJob: Job? = null
+  private var weatherDemoJob: Job? = null
+  private var lastCameraSourceUrl: String = ""
+  private var lastCameraProbeTimeMs: Long = 0L
+
+  private val tvInputManager: TvInputManager? =
+    runCatching {
+      application.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager
+    }.getOrNull()
+
+  private val audioManager: AudioManager? =
+    runCatching {
+      application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }.getOrNull()
+
+  private val systemVolume = MutableStateFlow(70)
+  private var volumeReceiver: BroadcastReceiver? = null
+
+  private val connectivityManager: ConnectivityManager? =
+    runCatching {
+      application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }.getOrNull()
+
+  private val wifiNetworkCallback =
+    object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        updateWifiStatus()
+      }
+
+      override fun onLost(network: Network) {
+        updateWifiStatus()
+      }
+
+      override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+        updateWifiStatus()
+      }
+    }
+
+  private val tvInputCallback =
+    object : TvInputManager.TvInputCallback() {
+      override fun onInputStateChanged(inputId: String, state: Int) {
+        rawHdmiInputs.value = appRepo.loadHdmiInputs()
+      }
+
+      override fun onInputAdded(inputId: String) {
+        rawHdmiInputs.value = appRepo.loadHdmiInputs()
+      }
+
+      override fun onInputRemoved(inputId: String) {
+        rawHdmiInputs.value = appRepo.loadHdmiInputs()
+      }
+
+      override fun onTvInputInfoUpdated(inputInfo: TvInputInfo) {
+        rawHdmiInputs.value = appRepo.loadHdmiInputs()
+      }
+    }
+
+  private val settingsFlow =
+    prefsRepo.settingsFlow.stateIn(
+      viewModelScope,
+      SharingStarted.Eagerly,
+      LauncherSettings(),
+    )
+
+  private val coreDataFlow =
+    combine(activeTab, allApps, focusedAppId, settledAppId, activePreviews) {
+      tab,
+      apps,
+      focusId,
+      settledId,
+      previews ->
+      CoreSnapshot(tab, apps, focusId, settledId, previews)
+    }
+
+  private val previewSourceFlow =
+    combine(
+      activePreviewSources,
+      activePreviewSourceId,
+      configuringAppSources,
+      focusedPreviewId,
+      isCarouselLoading,
+    ) { sources, selectedId, cfgSources, previewFocusId, carouselLoading ->
+      PreviewSourceSnapshot(sources, selectedId, cfgSources, previewFocusId, carouselLoading)
+    }
+
+  private val overlayDataFlow =
+    combine(
+      rawHdmiInputs,
+      weather,
+      isWifiConnected,
+      cameraResolution,
+      isCameraFullscreen,
+    ) { hdmi, w, wifiOk, camRes, camFull ->
+      OverlaySnapshot(hdmi, w, wifiOk, camRes, camFull)
+    }
+
+  private val tvAccessFlow =
+    combine(hasTvListingsPermission, isDefaultHome, requestTvPermissionTick) {
+      hasPerm,
+      defaultHome,
+      tick ->
+      TvAccessSnapshot(hasPerm, defaultHome, tick)
+    }
+
+  private val modalDataFlow =
+    combine(
+      fullscreenPreview,
+      configuringTileApp,
+      contextMenuApp,
+      isSettingsOpen,
+      isAddTileDialogOpen,
+    ) { fullPreview, configTile, ctxApp, settingsOpen, addDialogOpen ->
+      ModalSnapshot(fullPreview, configTile, ctxApp, settingsOpen, addDialogOpen)
+    }
+
+  private val extraModalFlow =
+    combine(
+      isAboutOpen,
+      isAppearanceOpen,
+      isWeatherSettingsOpen,
+      configuringHdmiInput,
+    ) { aboutOpen, appearanceOpen, weatherSettingsOpen, hdmiInput ->
+      ExtraModalSnapshot(aboutOpen, appearanceOpen, weatherSettingsOpen, hdmiInput)
+    }
+
+  private val weatherDemoFlow =
+    combine(weatherDemoActive, weatherDemoEffectIndex, homeResetTick) { active, idx, resetTick ->
+      WeatherDemoSnapshot(active, idx, resetTick)
+    }
+
+  val uiState: StateFlow<LauncherUiState> =
+    combine(coreDataFlow, previewSourceFlow, settingsFlow, overlayDataFlow, modalDataFlow) {
+        core,
+        srcSnap,
+        settings,
+        overlay,
+        modal ->
+        val appMap = core.apps.associateBy { it.id }
+        val favorites = settings.favoriteIds.mapNotNull { appMap[it] }
+        val resolvedFocusedApp =
+          core.focusId?.let { appMap[it] } ?: favorites.firstOrNull() ?: core.apps.firstOrNull()
+        val resolvedSettledApp =
+          core.settledId?.let { appMap[it] } ?: favorites.firstOrNull() ?: core.apps.firstOrNull()
+        val resolvedHdmi =
+          overlay.hdmi.map { item ->
+            val ov = settings.hdmiOverrides[item.id]
+            if (ov != null) {
+              item.copy(
+                title = ov.customTitle.ifBlank { item.title },
+                iconType = ov.iconType,
+              )
+            } else {
+              item
+            }
+          }
+
+        LauncherUiState(
+          activeTab = core.tab,
+          allApps = core.apps,
+          favoriteApps = favorites,
+          focusedApp = resolvedFocusedApp,
+          settledApp = resolvedSettledApp,
+          activePreviewSources = srcSnap.sources,
+          activePreviewSourceId = srcSnap.selectedId,
+          activePreviews = core.previews,
+          isCarouselLoading = srcSnap.isCarouselLoading,
+          focusedPreviewId = srcSnap.previewFocusId,
+          hdmiInputs = resolvedHdmi,
+          weather = overlay.weather,
+          isWifiConnected = overlay.isWifiConnected,
+          settings = settings,
+          cameraResolution = overlay.cameraRes,
+          isCameraFullscreen = overlay.isCameraFullscreen,
+          fullscreenPreview = modal.fullscreenPreview,
+          configuringTileApp = modal.configuringTile,
+          configuringAppSources = srcSnap.configuringSources,
+          contextMenuApp = modal.contextMenuApp,
+          isSettingsOpen = modal.isSettingsOpen,
+          isAddTileDialogOpen = modal.isAddDialogOpen,
+          statusBanner = statusBanner.value,
+        )
+      }
+      .combine(wifiNetworkName) { state, wifiName -> state.copy(wifiNetworkName = wifiName) }
+      .combine(extraModalFlow) { state, extra ->
+        state.copy(
+          isAboutOpen = extra.isAboutOpen,
+          isAppearanceOpen = extra.isAppearanceOpen,
+          isWeatherSettingsOpen = extra.isWeatherSettingsOpen,
+          configuringHdmiInput = extra.configuringHdmiInput,
+        )
+      }
+      .combine(resumeFocusTick) { state, focusTick -> state.copy(resumeFocusTick = focusTick) }
+      .combine(tvAccessFlow) { state, access ->
+        state.copy(
+          hasTvListingsPermission = access.hasTvPerm,
+          isDefaultHome = access.isDefaultHome,
+          requestTvPermissionTick = access.requestTick,
+        )
+      }
+      .combine(statusBanner) { state, banner -> state.copy(statusBanner = banner) }
+      .combine(systemVolume) { state, vol -> state.copy(systemVolumePercent = vol) }
+      .combine(weatherDemoFlow) { state, demo ->
+        state.copy(
+          weatherDemoActive = demo.active,
+          weatherDemoEffectIndex = demo.index,
+          homeResetTick = demo.homeResetTick,
+        )
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
+
+  init {
+    viewModelScope.launch(Dispatchers.IO) {
+      appRepo.purgeExpiredCarouselCache()
+    }
+    registerTvInputCallback()
+    registerWifiMonitor()
+    registerVolumeMonitor()
+    refreshAppsAndInputs()
+    observeWeatherCity()
+  }
+
+  private fun registerTvInputCallback() {
+    runCatching {
+      tvInputManager?.registerCallback(tvInputCallback, Handler(Looper.getMainLooper()))
+    }
+  }
+
+  private fun registerWifiMonitor() {
+    updateWifiStatus()
+    runCatching {
+      val req =
+        NetworkRequest.Builder()
+          .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+          .build()
+      connectivityManager?.registerNetworkCallback(req, wifiNetworkCallback)
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun updateWifiStatus() {
+    val cm = connectivityManager ?: return
+    val (connected, ssid) =
+      runCatching {
+          val active = cm.activeNetwork
+          val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+          val wifiCaps =
+            if (activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+              activeCaps
+            } else {
+              cm.allNetworks
+                .mapNotNull { net -> cm.getNetworkCapabilities(net) }
+                .firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }
+            }
+          val isWifi = wifiCaps != null
+          val resolvedName =
+            if (isWifi) {
+              resolveWifiSsid(wifiCaps)
+            } else if (activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+              "Кабель Ethernet"
+            } else {
+              null
+            }
+          isWifi to resolvedName
+        }
+        .getOrDefault(true to null)
+
+    val wasConnected = isWifiConnected.value
+    isWifiConnected.value = connected
+    wifiNetworkName.value = ssid
+    if (!wasConnected && connected) {
+      viewModelScope.launch {
+        weather.value = appRepo.fetchWeather(settingsFlow.value.weatherCity)
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun resolveWifiSsid(caps: NetworkCapabilities?): String? {
+    fun cleanSsid(raw: String?): String? {
+      val trimmed = raw?.trim()?.removeSurrounding("\"") ?: return null
+      if (trimmed.isBlank() ||
+        trimmed.equals("<unknown ssid>", ignoreCase = true) ||
+        trimmed.equals("unknown ssid", ignoreCase = true) ||
+        trimmed == "0x"
+      ) {
+        return null
+      }
+      return trimmed
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val info = runCatching { caps?.transportInfo as? WifiInfo }.getOrNull()
+      cleanSsid(info?.ssid)?.let { return it }
+    }
+    val wm =
+      runCatching {
+          getApplication<Application>().applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        }
+        .getOrNull()
+    return cleanSsid(runCatching { wm?.connectionInfo?.ssid }.getOrNull())
+  }
+
+  fun refreshWeather() {
+    viewModelScope.launch {
+      weather.value = appRepo.fetchWeather(settingsFlow.value.weatherCity)
+      showBanner("Погода обновлена")
+    }
+  }
+
+  fun startOrAdvanceWeatherDemo() {
+    val count = WeatherEffectType.entries.size
+    if (!weatherDemoActive.value) {
+      weatherDemoActive.value = true
+      weatherDemoEffectIndex.value = 0
+    } else {
+      weatherDemoEffectIndex.value = (weatherDemoEffectIndex.value + 1) % count
+    }
+    restartWeatherDemoTimer()
+  }
+
+  fun nextWeatherDemoEffect() {
+    val count = WeatherEffectType.entries.size
+    weatherDemoEffectIndex.value = (weatherDemoEffectIndex.value + 1) % count
+    restartWeatherDemoTimer()
+  }
+
+  fun stopWeatherDemo() {
+    weatherDemoActive.value = false
+    weatherDemoJob?.cancel()
+  }
+
+  private fun restartWeatherDemoTimer() {
+    weatherDemoJob?.cancel()
+    weatherDemoJob =
+      viewModelScope.launch {
+        val count = WeatherEffectType.entries.size
+        while (weatherDemoActive.value) {
+          delay(6500L)
+          if (weatherDemoActive.value) {
+            weatherDemoEffectIndex.value = (weatherDemoEffectIndex.value + 1) % count
+          }
+        }
+      }
+  }
+
+  private fun updateSystemVolume() {
+    val am = audioManager ?: return
+    val max = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15)
+    val cur = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(10)
+    val percent = if (max > 0) ((cur.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 50
+    systemVolume.value = percent
+  }
+
+  private fun registerVolumeMonitor() {
+    updateSystemVolume()
+    val receiver =
+      object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+          updateSystemVolume()
+        }
+      }
+    volumeReceiver = receiver
+    runCatching {
+      val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+      getApplication<Application>().registerReceiver(receiver, filter)
+    }
+  }
+
+  fun adjustVolume(deltaPercent: Int) {
+    val am = audioManager ?: return
+    val direction = if (deltaPercent > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+    runCatching {
+      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+    }
+    updateSystemVolume()
+  }
+
+  fun showSystemVolumeUi() {
+    val am = audioManager ?: return
+    runCatching {
+      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+    }
+    updateSystemVolume()
+  }
+
+  override fun onCleared() {
+    runCatching { tvInputManager?.unregisterCallback(tvInputCallback) }
+    runCatching { connectivityManager?.unregisterNetworkCallback(wifiNetworkCallback) }
+    runCatching {
+      volumeReceiver?.let { getApplication<Application>().unregisterReceiver(it) }
+      volumeReceiver = null
+    }
+    super.onCleared()
+  }
+
+  fun refreshAppsAndInputs() {
+    viewModelScope.launch {
+      val apps = appRepo.loadAllApps()
+      allApps.value = apps
+      launch { preloadAppArtworks(getApplication(), apps) }
+
+      val currentSettings = settingsFlow.value
+      val appIds = apps.map { it.id }.toSet()
+      val validStoredFavorites = currentSettings.favoriteIds.filter { appIds.contains(it) }
+
+      val effectiveFavorites =
+        if (!currentSettings.hasCustomFavorites || validStoredFavorites.isEmpty()) {
+          val seeded = LauncherDefaults.buildDefaultFavoritesFromInstalled(apps)
+          prefsRepo.seedDefaultFavorites(seeded)
+          seeded
+        } else {
+          validStoredFavorites
+        }
+
+      val initialFocusId =
+        focusedAppId.value?.takeIf { appIds.contains(it) }
+          ?: effectiveFavorites.firstOrNull()
+          ?: apps.firstOrNull()?.id
+      focusedAppId.value = initialFocusId
+      if (settledAppId.value == null || !appIds.contains(settledAppId.value)) {
+        settledAppId.value = initialFocusId
+      }
+      rawHdmiInputs.value = appRepo.loadHdmiInputs()
+      hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
+      isDefaultHome.value = appRepo.isDefaultHomeLauncher()
+      apps.find { it.id == initialFocusId }?.let { loadFocusedAppContent(it, immediate = true) }
+    }
+  }
+
+  fun onLauncherResumed() {
+    hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
+    isDefaultHome.value = appRepo.isDefaultHomeLauncher()
+    val currentApp = allApps.value.find { it.id == settledAppId.value }
+    if (currentApp != null && !currentApp.isCamera && activePreviews.value.isEmpty()) {
+      loadFocusedAppContent(currentApp, immediate = true)
+    }
+    resumeFocusTick.value = resumeFocusTick.value + 1
+  }
+
+  fun requestTvListingsAccess() {
+    requestTvPermissionTick.value = requestTvPermissionTick.value + 1
+  }
+
+  fun onTvPermissionResult(granted: Boolean) {
+    hasTvListingsPermission.value = granted || appRepo.hasTvListingsPermission()
+    appRepo.clearPreviewCache()
+    val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+    if (currentApp != null && !currentApp.isCamera) {
+      loadFocusedAppContent(currentApp, immediate = true)
+    }
+    if (granted) {
+      showBanner("Доступ к каналам ТВ получен")
+    } else {
+      showBanner("Назначьте Vitur TV главным экраном для чтения каналов")
+    }
+  }
+
+  fun openHomeSettings() {
+    if (!appRepo.openHomeLauncherSettings()) {
+      showBanner("Откройте настройки Android TV → Приложения → Главный экран")
+    }
+  }
+
+  private fun observeWeatherCity() {
+    viewModelScope.launch {
+      settingsFlow
+        .map { it.weatherCity }
+        .distinctUntilChanged()
+        .collect { city -> weather.value = appRepo.fetchWeather(city) }
+    }
+  }
+
+  fun selectTab(tab: LauncherTab) {
+    activeTab.value = tab
+    if (tab != LauncherTab.WEATHER && weatherDemoActive.value) {
+      stopWeatherDemo()
+    }
+  }
+
+  fun resetHomeToFirstFavorite() {
+    val state = uiState.value
+    val firstFav = state.favoriteApps.firstOrNull() ?: state.allApps.firstOrNull()
+    focusedPreviewId.value = null
+    if (firstFav != null) {
+      val changedApp = settledAppId.value != firstFav.id || focusedAppId.value != firstFav.id
+      focusedAppId.value = firstFav.id
+      if (changedApp) {
+        loadFocusedAppContent(firstFav, immediate = true)
+      }
+    }
+    homeResetTick.value = homeResetTick.value + 1
+  }
+
+  fun onAppFocused(app: AppItem) {
+    if (focusedAppId.value == app.id) return
+    focusedAppId.value = app.id
+    loadFocusedAppContent(app, immediate = false)
+  }
+
+  private fun loadFocusedAppContent(app: AppItem, immediate: Boolean) {
+    focusLoadJob?.cancel()
+    focusLoadJob =
+      viewModelScope.launch {
+        // Wait 800ms before switching preview carousel / instantiating Camera ExoPlayer while browsing dock
+        if (!immediate) delay(800L)
+        if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
+        settledAppId.value = app.id
+        focusedPreviewId.value = null
+        if (app.isCamera) {
+          isCarouselLoading.value = false
+          activePreviewSources.value = emptyList()
+          activePreviewSourceId.value = PreviewSourceOption.ID_ALL
+          activePreviews.value = emptyList()
+          probeCameraStream(force = false)
+        } else {
+          // Show empty skeleton cards only if load takes >35ms (avoids 1-frame flash on RAM/disk cache hits)
+          val skeletonJob =
+            launch {
+              delay(35L)
+              if (settledAppId.value == app.id) {
+                isCarouselLoading.value = true
+                activePreviews.value = emptyList()
+              }
+            }
+          val currentSettings = settingsFlow.value
+          val requested = currentSettings.appPreviewSources[app.id]
+          val loaded =
+            try {
+              appRepo.loadPreviewsForApp(
+                app = app,
+                requestedSourceId = requested,
+                maxCount = currentSettings.maxPreviews,
+                showTrailers = currentSettings.showTrailers,
+                randomVideos = currentSettings.randomCarouselVideos,
+              )
+            } catch (ce: CancellationException) {
+              skeletonJob.cancel()
+              throw ce
+            } catch (_: Throwable) {
+              null
+            }
+          skeletonJob.cancel()
+          if (settledAppId.value == app.id) {
+            if (loaded != null) {
+              activePreviewSources.value = loaded.first
+              activePreviewSourceId.value = loaded.second
+              activePreviews.value = loaded.third
+              isCarouselLoading.value = false
+              launch { preloadCarouselImages(getApplication(), loaded.third) }
+              if (currentSettings.randomCarouselVideos) {
+                launch {
+                  appRepo.refreshStaleRandomPoolIfNeeded(
+                    app = app,
+                    requestedSourceId = loaded.second,
+                    maxCount = currentSettings.maxPreviews,
+                    showTrailers = currentSettings.showTrailers,
+                  )
+                }
+              }
+            } else {
+              isCarouselLoading.value = false
+            }
+          }
+        }
+      }
+  }
+
+  fun setAppPreviewSource(app: AppItem, source: PreviewSourceOption) {
+    viewModelScope.launch {
+      prefsRepo.setAppPreviewSource(app.id, source.id)
+      if ((settledAppId.value == app.id || focusedAppId.value == app.id) && !app.isCamera) {
+        settledAppId.value = app.id
+        isCarouselLoading.value = true
+        activePreviews.value = emptyList()
+        val currentSettings = settingsFlow.value
+        val loaded =
+          try {
+            appRepo.loadPreviewsForApp(
+              app = app,
+              requestedSourceId = source.id,
+              maxCount = currentSettings.maxPreviews,
+              forceRefresh = true,
+              showTrailers = currentSettings.showTrailers,
+              randomVideos = currentSettings.randomCarouselVideos,
+            )
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (_: Throwable) {
+            null
+          }
+        isCarouselLoading.value = false
+        if (loaded != null) {
+          activePreviewSources.value = loaded.first
+          activePreviewSourceId.value = loaded.second
+          activePreviews.value = loaded.third
+          launch { preloadCarouselImages(getApplication(), loaded.third) }
+        }
+      }
+      showBanner("${app.title}: ${source.label}")
+    }
+  }
+
+  fun onPreviewFocused(previewId: String?) {
+    focusedPreviewId.value = previewId
+  }
+
+  fun onAppActivated(app: AppItem) {
+    if (app.isCamera) {
+      openCameraFullscreen()
+      return
+    }
+    val launched = appRepo.launchApp(app)
+    if (!launched) {
+      showBanner("Не удалось открыть «${app.title}»")
+    }
+  }
+
+  fun onPreviewActivated(preview: PreviewItem) {
+    when (preview.intentUri) {
+      "vitur://request_tv_access" -> {
+        requestTvListingsAccess()
+        return
+      }
+      "vitur://home_settings" -> {
+        openHomeSettings()
+        return
+      }
+      "vitur://open_settings" -> {
+        openSettings()
+        return
+      }
+    }
+
+    val parentApp = allApps.value.find { it.id == preview.appId }
+    val isSmartTubePreview =
+      parentApp?.presetKey == "smarttube" ||
+        preview.appId.contains("smarttube", ignoreCase = true) ||
+        preview.targetPackage?.contains("smarttube", ignoreCase = true) == true ||
+        preview.targetPackage?.contains("liskovsoft", ignoreCase = true) == true ||
+        preview.targetPackage?.contains("teamsmart", ignoreCase = true) == true
+
+    if (isSmartTubePreview) {
+      if (!appRepo.launchSmartTubeVideo(preview, parentApp)) {
+        showBanner("Не удалось открыть видео в SmartTube")
+      }
+      return
+    }
+
+    if (!preview.videoUrl.isNullOrBlank() || !preview.youtubeVideoId.isNullOrBlank()) {
+      fullscreenPreview.value = preview
+      return
+    }
+
+    if (appRepo.openPreviewInTargetApp(preview, parentApp)) return
+    if (parentApp != null) {
+      onAppActivated(parentApp)
+    }
+  }
+
+  fun openPreviewInApp(preview: PreviewItem, app: AppItem?) {
+    fullscreenPreview.value = null
+    val targetApp = app ?: allApps.value.find { it.id == preview.appId }
+    if (!appRepo.openPreviewInTargetApp(preview, targetApp)) {
+      if (targetApp != null) {
+        onAppActivated(targetApp)
+      } else {
+        showBanner("Не удалось открыть «${preview.title}»")
+      }
+    }
+  }
+
+  fun closeFullscreenPreview() {
+    fullscreenPreview.value = null
+  }
+
+  fun openCameraFullscreen() {
+    isCameraFullscreen.value = true
+    probeCameraStream(force = false)
+  }
+
+  fun closeCameraFullscreen() {
+    isCameraFullscreen.value = false
+  }
+
+  fun probeCameraStream(force: Boolean) {
+    val url = settingsFlow.value.cameraUrl
+    val current = cameraResolution.value
+    val now = System.currentTimeMillis()
+    val tokenAgeMs = now - lastCameraProbeTimeMs
+    val isFreshToken =
+      lastCameraSourceUrl == url &&
+        tokenAgeMs < 90_000L &&
+        current.kind != StreamKind.PROBING &&
+        current.kind != StreamKind.ERROR
+
+    if (!force && isFreshToken) {
+      return
+    }
+    probeJob?.cancel()
+    probeJob =
+      viewModelScope.launch {
+        cameraResolution.value = StreamResolution(url = url, kind = StreamKind.PROBING)
+        val resolved = appRepo.probeCameraStream(url)
+        lastCameraSourceUrl = url
+        lastCameraProbeTimeMs = System.currentTimeMillis()
+        cameraResolution.value = resolved
+      }
+  }
+
+  fun refreshCameraTokenOnError() {
+    val now = System.currentTimeMillis()
+    if (now - lastCameraProbeTimeMs < 2_500L) return
+    probeCameraStream(force = true)
+  }
+
+  fun onHdmiInputClicked(input: HdmiInputItem) {
+    if (input.actionKind == QuickActionKind.OPEN_CAMERA) {
+      openCameraFullscreen()
+      return
+    }
+    val launched = appRepo.launchQuickAction(input)
+    if (!launched) {
+      showBanner("Вход ${input.title}: не удалось переключить источник сигнала")
+    }
+  }
+
+  fun openHdmiConfig(input: HdmiInputItem) {
+    if (input.actionKind == QuickActionKind.TV_INPUT) {
+      configuringHdmiInput.value = input
+    }
+  }
+
+  fun closeHdmiConfig() {
+    configuringHdmiInput.value = null
+  }
+
+  fun saveHdmiCustomization(input: HdmiInputItem, customTitle: String, iconType: InputIconType) {
+    viewModelScope.launch {
+      prefsRepo.saveHdmiOverride(input.id, customTitle, iconType)
+      configuringHdmiInput.value = null
+      showBanner("Вход «${customTitle.ifBlank { input.title }}» сохранён")
+    }
+  }
+
+  fun resetHdmiCustomization(input: HdmiInputItem) {
+    viewModelScope.launch {
+      prefsRepo.removeHdmiOverride(input.id)
+      configuringHdmiInput.value = null
+      showBanner("Название входа сброшено")
+    }
+  }
+
+  fun openTileConfig(app: AppItem) {
+    configuringTileApp.value = app
+    loadConfigSourcesFor(app)
+  }
+
+  fun closeTileConfig() {
+    configuringTileApp.value = null
+  }
+
+  fun openAppContextMenu(app: AppItem) {
+    contextMenuApp.value = app
+    loadConfigSourcesFor(app)
+  }
+
+  fun closeAppContextMenu() {
+    contextMenuApp.value = null
+  }
+
+  fun openAppSystemInfo(app: AppItem) {
+    closeAppContextMenu()
+    if (!appRepo.openAppSystemInfo(app)) {
+      showBanner("Сведения недоступны для «${app.title}»")
+    }
+  }
+
+  fun uninstallApp(app: AppItem) {
+    closeAppContextMenu()
+    if (!appRepo.uninstallApp(app)) {
+      showBanner("Системное приложение «${app.title}» нельзя удалить")
+    }
+  }
+
+  private fun loadConfigSourcesFor(app: AppItem) {
+    sourceDiscoverJob?.cancel()
+    if (app.isCamera) {
+      configuringAppSources.value = emptyList()
+      return
+    }
+    sourceDiscoverJob =
+      viewModelScope.launch {
+        configuringAppSources.value =
+          try {
+            appRepo.discoverSourcesForApp(app)
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (_: Throwable) {
+            emptyList()
+          }
+      }
+  }
+
+  fun openAddTileDialog() {
+    isAddTileDialogOpen.value = true
+  }
+
+  fun closeAddTileDialog() {
+    isAddTileDialogOpen.value = false
+  }
+
+  fun addToFavorites(app: AppItem) {
+    viewModelScope.launch {
+      prefsRepo.addFavorite(app.id)
+      showBanner("«${app.title}» добавлено в избранное")
+    }
+  }
+
+  fun removeFromFavorites(app: AppItem) {
+    viewModelScope.launch {
+      prefsRepo.removeFavorite(app.id)
+      if (focusedAppId.value == app.id) {
+        val nextId = settingsFlow.value.favoriteIds.firstOrNull { it != app.id }
+        focusedAppId.value = nextId
+        allApps.value.find { it.id == nextId }?.let { loadFocusedAppContent(it, immediate = true) }
+      }
+      configuringTileApp.value = null
+      showBanner("«${app.title}» удалено из избранного")
+    }
+  }
+
+  fun toggleFavorite(app: AppItem) {
+    val isFav = settingsFlow.value.favoriteIds.contains(app.id)
+    if (isFav) removeFromFavorites(app) else addToFavorites(app)
+  }
+
+  fun replaceTile(oldApp: AppItem, newApp: AppItem) {
+    viewModelScope.launch {
+      prefsRepo.replaceFavorite(oldApp.id, newApp.id)
+      focusedAppId.value = newApp.id
+      loadFocusedAppContent(newApp, immediate = true)
+      configuringTileApp.value = null
+      showBanner("Плитка заменена на «${newApp.title}»")
+    }
+  }
+
+  fun moveTile(app: AppItem, delta: Int) {
+    viewModelScope.launch { prefsRepo.moveFavorite(app.id, delta) }
+  }
+
+  fun openSettings() {
+    isSettingsOpen.value = true
+  }
+
+  fun openSystemSettings() {
+    appRepo.openSystemSettings()
+  }
+
+  fun openAbout() {
+    isAboutOpen.value = true
+  }
+
+  fun closeAbout() {
+    isAboutOpen.value = false
+  }
+
+  fun openWifiSettings() {
+    appRepo.openWifiSettings()
+  }
+
+  fun openBluetoothSettings() {
+    appRepo.openBluetoothSettings()
+  }
+
+  fun closeSettings() {
+    isSettingsOpen.value = false
+  }
+
+  fun openWeatherSettings() {
+    isSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isWeatherSettingsOpen.value = true
+  }
+
+  fun closeWeatherSettings() {
+    isWeatherSettingsOpen.value = false
+  }
+
+  fun saveWeatherSettings(
+    weatherCity: String,
+    showWeatherTab: Boolean,
+    animatedWeather: Boolean,
+    newYearMode: Boolean,
+  ) {
+    viewModelScope.launch {
+      prefsRepo.updateWeatherCity(weatherCity)
+      prefsRepo.updateShowWeatherTab(showWeatherTab)
+      prefsRepo.updateAnimatedWeather(animatedWeather)
+      prefsRepo.updateNewYearMode(newYearMode)
+      if (!showWeatherTab && activeTab.value == LauncherTab.WEATHER) {
+        activeTab.value = LauncherTab.HOME
+      }
+      isWeatherSettingsOpen.value = false
+      showBanner("Настройки погоды сохранены")
+    }
+  }
+
+  fun openAppearance() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isAppearanceOpen.value = true
+  }
+
+  fun closeAppearance() {
+    isAppearanceOpen.value = false
+  }
+
+  fun setThemeId(themeId: String) {
+    viewModelScope.launch {
+      prefsRepo.updateThemeId(themeId)
+      showBanner("Тема оформления обновлена")
+    }
+  }
+
+  fun saveSettings(
+    cameraUrl: String,
+    autoplayPreviews: Boolean,
+    showTrailers: Boolean,
+    randomCarouselVideos: Boolean,
+    showFpsCounter: Boolean,
+    muteNavSound: Boolean,
+    maxPreviews: Int,
+  ) {
+    viewModelScope.launch {
+      val prevSettings = settingsFlow.value
+      val trailersChanged = prevSettings.showTrailers != showTrailers
+      val countChanged = prevSettings.maxPreviews != maxPreviews
+      val randomChanged = prevSettings.randomCarouselVideos != randomCarouselVideos
+      prefsRepo.updateCameraUrl(cameraUrl)
+      prefsRepo.updateAutoplayPreviews(autoplayPreviews)
+      prefsRepo.updateShowTrailers(showTrailers)
+      prefsRepo.updateRandomCarouselVideos(randomCarouselVideos)
+      prefsRepo.updateShowFpsCounter(showFpsCounter)
+      prefsRepo.updateMuteNavSound(muteNavSound)
+      prefsRepo.updateMaxPreviews(maxPreviews)
+      if (trailersChanged) {
+        appRepo.clearPreviewCache()
+      }
+      isSettingsOpen.value = false
+      if (focusedAppId.value == LauncherDefaults.CAMERA_APP_ID || isCameraFullscreen.value) {
+        if (prevSettings.cameraUrl != cameraUrl.trim()) {
+          probeCameraStream(force = true)
+        }
+      } else if (trailersChanged || countChanged || randomChanged) {
+        val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+        if (currentApp != null && !currentApp.isCamera) {
+          isCarouselLoading.value = true
+          activePreviews.value = emptyList()
+          val requested = settingsFlow.value.appPreviewSources[currentApp.id]
+          val loaded =
+            try {
+              appRepo.loadPreviewsForApp(
+                app = currentApp,
+                requestedSourceId = requested,
+                maxCount = maxPreviews,
+                forceRefresh = trailersChanged,
+                showTrailers = showTrailers,
+                randomVideos = randomCarouselVideos,
+              )
+            } catch (ce: CancellationException) {
+              throw ce
+            } catch (_: Throwable) {
+              null
+            }
+          isCarouselLoading.value = false
+          if (loaded != null && (settledAppId.value == currentApp.id || focusedAppId.value == currentApp.id)) {
+            activePreviewSources.value = loaded.first
+            activePreviewSourceId.value = loaded.second
+            activePreviews.value = loaded.third
+            launch { preloadCarouselImages(getApplication(), loaded.third) }
+          }
+        }
+      }
+      showBanner("Настройки сохранены")
+    }
+  }
+
+  fun resetFavoritesToDefault() {
+    viewModelScope.launch {
+      prefsRepo.resetDefaults(allApps.value)
+      showBanner("Настройки и плитки сброшены по умолчанию")
+    }
+  }
+
+  fun dismissBanner() {
+    statusBanner.value = null
+  }
+
+  fun showBanner(message: String) {
+    statusBanner.value = message
+    bannerJob?.cancel()
+    bannerJob =
+      viewModelScope.launch {
+        delay(3000)
+        statusBanner.value = null
+      }
+  }
+
+  private data class CoreSnapshot(
+    val tab: LauncherTab,
+    val apps: List<AppItem>,
+    val focusId: String?,
+    val settledId: String?,
+    val previews: List<PreviewItem>,
+  )
+
+  private data class PreviewSourceSnapshot(
+    val sources: List<PreviewSourceOption>,
+    val selectedId: String,
+    val configuringSources: List<PreviewSourceOption>,
+    val previewFocusId: String?,
+    val isCarouselLoading: Boolean,
+  )
+
+  private data class TvAccessSnapshot(
+    val hasTvPerm: Boolean,
+    val isDefaultHome: Boolean,
+    val requestTick: Int,
+  )
+
+  private data class OverlaySnapshot(
+    val hdmi: List<HdmiInputItem>,
+    val weather: WeatherInfo,
+    val isWifiConnected: Boolean,
+    val cameraRes: StreamResolution,
+    val isCameraFullscreen: Boolean,
+  )
+
+  private data class ModalSnapshot(
+    val fullscreenPreview: PreviewItem?,
+    val configuringTile: AppItem?,
+    val contextMenuApp: AppItem?,
+    val isSettingsOpen: Boolean,
+    val isAddDialogOpen: Boolean,
+  )
+
+  private data class ExtraModalSnapshot(
+    val isAboutOpen: Boolean,
+    val isAppearanceOpen: Boolean,
+    val isWeatherSettingsOpen: Boolean,
+    val configuringHdmiInput: HdmiInputItem?,
+  )
+
+  private data class WeatherDemoSnapshot(
+    val active: Boolean,
+    val index: Int,
+    val homeResetTick: Int,
+  )
+}

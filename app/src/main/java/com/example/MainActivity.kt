@@ -1,0 +1,586 @@
+package com.example
+
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.isActive
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.model.LauncherTab
+import com.example.model.PreviewSourceOption
+import com.example.ui.LauncherViewModel
+import com.example.ui.components.AboutAppDialog
+import com.example.ui.components.AddFavoriteDialog
+import com.example.ui.components.AeroTopBar
+import com.example.ui.components.AppContextMenuDialog
+import com.example.ui.components.AppearanceDialog
+import com.example.ui.components.AppsLibraryScreen
+import com.example.ui.components.FullscreenCameraOverlay
+import com.example.ui.components.FullscreenPreviewOverlay
+import com.example.ui.components.HdmiInputConfigDialog
+import com.example.ui.components.HomeDashboardContent
+import com.example.ui.components.LocalNewYearMode
+import com.example.ui.components.SettingsDialog
+import com.example.ui.components.TileConfigDialog
+import com.example.ui.components.WeatherAnimatedOverlay
+import com.example.ui.components.WeatherEffectType
+import com.example.ui.components.WeatherScreen
+import com.example.ui.components.WeatherSettingsDialog
+import com.example.ui.components.resolveWeatherEffect
+import com.example.ui.theme.AeroTvTheme
+import com.example.ui.theme.ViturTheme
+
+class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    requestHighRefreshRate()
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+    )
+    setContent {
+      val launcherViewModel: LauncherViewModel = viewModel()
+      val state by launcherViewModel.uiState.collectAsStateWithLifecycle()
+      AeroTvTheme(themeId = state.settings.themeId) {
+        AeroTvLauncherScreen(viewModel = launcherViewModel)
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun requestHighRefreshRate() {
+    runCatching {
+      val activeDisplay =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display
+        else windowManager?.defaultDisplay
+      val currentMode = activeDisplay?.mode ?: return
+      val bestMode =
+        activeDisplay.supportedModes
+          .filter {
+            it.physicalWidth == currentMode.physicalWidth &&
+              it.physicalHeight == currentMode.physicalHeight
+          }
+          .maxByOrNull { it.refreshRate }
+          ?: return
+      if (bestMode.modeId != currentMode.modeId && bestMode.refreshRate > currentMode.refreshRate) {
+        val attrs = window.attributes
+        attrs.preferredDisplayModeId = bestMode.modeId
+        window.attributes = attrs
+      }
+    }
+  }
+}
+
+@Composable
+fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
+  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val colors = ViturTheme.colors
+  val homeTabFocusRequester = remember { FocusRequester() }
+  val appsTabFocusRequester = remember { FocusRequester() }
+  var returnFromTopBarTick by remember { mutableIntStateOf(0) }
+
+  val tvPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      viewModel.onTvPermissionResult(granted)
+    }
+
+  LaunchedEffect(state.requestTvPermissionTick) {
+    if (state.requestTvPermissionTick > 0) {
+      val alreadyGranted =
+        ContextCompat.checkSelfPermission(context, "android.permission.READ_TV_LISTINGS") ==
+          PackageManager.PERMISSION_GRANTED
+      if (alreadyGranted) {
+        viewModel.onTvPermissionResult(true)
+      } else {
+        runCatching { tvPermissionLauncher.launch("android.permission.READ_TV_LISTINGS") }
+      }
+    }
+  }
+
+  DisposableEffect(lifecycleOwner) {
+    var firstResumeSkipped = false
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        if (firstResumeSkipped) {
+          viewModel.onLauncherResumed()
+        } else {
+          firstResumeSkipped = true
+        }
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  val rootBgBrush =
+    remember(colors) {
+      Brush.verticalGradient(
+        listOf(colors.backgroundDeep, colors.backgroundMid, colors.backgroundDeep)
+      )
+    }
+
+  val glowModifier =
+    remember(colors) {
+      Modifier.drawWithCache {
+        val topGlow =
+          Brush.radialGradient(
+            colors =
+              listOf(
+                colors.backgroundGlow.copy(alpha = 0.72f),
+                colors.glowAccent.copy(alpha = 0.12f),
+                Color.Transparent,
+              ),
+            center = Offset(size.width * 0.25f, size.height * 0.14f),
+            radius = size.maxDimension * 0.65f,
+          )
+        val bottomGlow =
+          Brush.radialGradient(
+            colors = listOf(colors.bottomGlow, Color.Transparent),
+            center = Offset(size.width * 0.52f, size.height * 0.92f),
+            radius = size.maxDimension * 0.50f,
+          )
+        onDrawBehind {
+          drawCircle(
+            brush = topGlow,
+            center = Offset(size.width * 0.25f, size.height * 0.14f),
+            radius = size.maxDimension * 0.65f,
+          )
+          drawCircle(
+            brush = bottomGlow,
+            center = Offset(size.width * 0.52f, size.height * 0.92f),
+            radius = size.maxDimension * 0.50f,
+          )
+        }
+      }
+    }
+
+  CompositionLocalProvider(LocalNewYearMode provides state.settings.newYearMode) {
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(rootBgBrush)
+          .then(glowModifier)
+    ) {
+      val activeWeatherOverlayEffect: WeatherEffectType? =
+        when {
+          state.activeTab == LauncherTab.WEATHER && state.weatherDemoActive ->
+            WeatherEffectType.entries.getOrElse(state.weatherDemoEffectIndex) {
+              WeatherEffectType.SNOW
+            }
+          state.settings.newYearMode -> WeatherEffectType.SNOW
+          state.activeTab == LauncherTab.WEATHER && state.settings.animatedWeather ->
+            resolveWeatherEffect(state.weather.conditionText)
+          else -> null
+        }
+
+      if (activeWeatherOverlayEffect != null) {
+        WeatherAnimatedOverlay(
+          effect = activeWeatherOverlayEffect,
+          modifier = Modifier.fillMaxSize().graphicsLayer { },
+        )
+      }
+
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 28.dp, vertical = 14.dp)
+      ) {
+        val backToHomeCallback = remember(viewModel) { { viewModel.selectTab(LauncherTab.HOME) } }
+        val retryCameraCallback = remember(viewModel) { { viewModel.probeCameraStream(force = true) } }
+        val moveDownToCarouselCallback: () -> Unit = remember {
+          {
+            returnFromTopBarTick++
+            Unit
+          }
+        }
+
+        AeroTopBar(
+          activeTab = state.activeTab,
+          showWeatherTab = state.settings.showWeatherTab,
+          homeTabFocusRequester = homeTabFocusRequester,
+          appsTabFocusRequester = appsTabFocusRequester,
+          onSelectTab = viewModel::selectTab,
+          onMoveDownToCarousel = moveDownToCarouselCallback,
+          onOpenSettings = viewModel::openSettings,
+          onOpenWeatherSettings = viewModel::openWeatherSettings,
+          onOpenSystemSettings = viewModel::openSystemSettings,
+          onOpenAppearance = viewModel::openAppearance,
+          onOpenAbout = viewModel::openAbout,
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp)) {
+          AnimatedContent(
+            targetState = state.activeTab,
+            transitionSpec = {
+              fadeIn(tween(80)).togetherWith(fadeOut(tween(55)))
+            },
+            label = "launcher_tab_switch",
+          ) { tab ->
+            when (tab) {
+              LauncherTab.HOME -> {
+                HomeDashboardContent(
+                  state = state,
+                  appsTabFocusRequester = appsTabFocusRequester,
+                  returnFromTopBarTick = returnFromTopBarTick,
+                  onAppFocused = viewModel::onAppFocused,
+                  onAppActivated = viewModel::onAppActivated,
+                  onOpenTileConfig = viewModel::openTileConfig,
+                  onOpenAddTile = viewModel::openAddTileDialog,
+                  onPreviewFocused = viewModel::onPreviewFocused,
+                  onPreviewActivated = viewModel::onPreviewActivated,
+                  onOpenCameraFullscreen = viewModel::openCameraFullscreen,
+                  onRetryCamera = retryCameraCallback,
+                  onHdmiClick = viewModel::onHdmiInputClicked,
+                  onOpenHdmiConfig = viewModel::openHdmiConfig,
+                  onOpenWifiSettings = viewModel::openWifiSettings,
+                  onAdjustVolume = viewModel::adjustVolume,
+                  onHomeBack = viewModel::resetHomeToFirstFavorite,
+                )
+              }
+              LauncherTab.APPS -> {
+                AppsLibraryScreen(
+                  apps = state.allApps,
+                  homeTabFocusRequester = homeTabFocusRequester,
+                  onAppClick = viewModel::onAppActivated,
+                  onOpenAppMenu = viewModel::openAppContextMenu,
+                  onBackToHome = backToHomeCallback,
+                )
+              }
+              LauncherTab.WEATHER -> {
+                WeatherScreen(
+                  weather = state.weather,
+                  weatherDemoActive = state.weatherDemoActive,
+                  weatherDemoEffectIndex = state.weatherDemoEffectIndex,
+                  onThreeDaysDemoClick = viewModel::startOrAdvanceWeatherDemo,
+                  onNextDemoEffect = viewModel::nextWeatherDemoEffect,
+                  onStopDemo = viewModel::stopWeatherDemo,
+                  onBackToHome = backToHomeCallback,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = state.statusBanner != null,
+        enter = slideInVertically { -it } + fadeIn(),
+        exit = slideOutVertically { -it } + fadeOut(),
+        modifier =
+          Modifier.align(Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(top = 58.dp),
+      ) {
+        state.statusBanner?.let { message ->
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceElevated.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.55f)),
+            modifier = Modifier.clickable { viewModel.dismissBanner() }.testTag("status_banner"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = colors.glowAccent,
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = message,
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          }
+        }
+      }
+
+      if (state.isCameraFullscreen) {
+        FullscreenCameraOverlay(
+          resolution = state.cameraResolution,
+          onRetry = { viewModel.probeCameraStream(force = true) },
+          onClose = viewModel::closeCameraFullscreen,
+        )
+      }
+
+      state.fullscreenPreview?.let { preview ->
+        val parentApp = state.allApps.find { it.id == preview.appId }
+        FullscreenPreviewOverlay(
+          preview = preview,
+          app = parentApp,
+          onLaunchPreviewInApp = viewModel::openPreviewInApp,
+          onClose = viewModel::closeFullscreenPreview,
+        )
+      }
+
+      state.configuringTileApp?.let { tileApp ->
+        val currentSourceId =
+          resolveDialogSourceId(
+            app = tileApp,
+            savedSourceId = state.settings.appPreviewSources[tileApp.id],
+            sources = state.configuringAppSources,
+          )
+
+        TileConfigDialog(
+          tileApp = tileApp,
+          favoriteIds = state.settings.favoriteIds,
+          availableSources = state.configuringAppSources,
+          currentSourceId = currentSourceId,
+          onSelectSource = { source -> viewModel.setAppPreviewSource(tileApp, source) },
+          onMoveLeft = { viewModel.moveTile(tileApp, -1) },
+          onMoveRight = { viewModel.moveTile(tileApp, 1) },
+          onRemove = { viewModel.removeFromFavorites(tileApp) },
+          onDismiss = viewModel::closeTileConfig,
+        )
+      }
+
+      state.configuringHdmiInput?.let { hdmiInput ->
+        HdmiInputConfigDialog(
+          input = hdmiInput,
+          onSave = { customTitle, iconType ->
+            viewModel.saveHdmiCustomization(hdmiInput, customTitle, iconType)
+          },
+          onReset = { viewModel.resetHdmiCustomization(hdmiInput) },
+          onDismiss = viewModel::closeHdmiConfig,
+        )
+      }
+
+      state.contextMenuApp?.let { menuApp ->
+        val currentSourceId =
+          resolveDialogSourceId(
+            app = menuApp,
+            savedSourceId = state.settings.appPreviewSources[menuApp.id],
+            sources = state.configuringAppSources,
+          )
+
+        AppContextMenuDialog(
+          app = menuApp,
+          isFavorite = state.settings.favoriteIds.contains(menuApp.id),
+          availableSources = state.configuringAppSources,
+          currentSourceId = currentSourceId,
+          onLaunch = {
+            viewModel.closeAppContextMenu()
+            viewModel.onAppActivated(menuApp)
+          },
+          onToggleFavorite = { viewModel.toggleFavorite(menuApp) },
+          onSelectSource = { source -> viewModel.setAppPreviewSource(menuApp, source) },
+          onOpenSystemInfo = { viewModel.openAppSystemInfo(menuApp) },
+          onUninstall = { viewModel.uninstallApp(menuApp) },
+          onDismiss = viewModel::closeAppContextMenu,
+        )
+      }
+
+      if (state.isAddTileDialogOpen) {
+        AddFavoriteDialog(
+          allApps = state.allApps,
+          favoriteIds = state.settings.favoriteIds,
+          onAddApp = viewModel::addToFavorites,
+          onDismiss = viewModel::closeAddTileDialog,
+        )
+      }
+
+      if (state.isSettingsOpen) {
+        SettingsDialog(
+          settings = state.settings,
+          hasTvListingsPermission = state.hasTvListingsPermission,
+          isDefaultHome = state.isDefaultHome,
+          onRequestTvPermission = viewModel::requestTvListingsAccess,
+          onOpenHomeSettings = viewModel::openHomeSettings,
+          onSave = viewModel::saveSettings,
+          onDismiss = viewModel::closeSettings,
+        )
+      }
+
+      if (state.isWeatherSettingsOpen) {
+        WeatherSettingsDialog(
+          weatherCity = state.settings.weatherCity,
+          showWeatherTab = state.settings.showWeatherTab,
+          animatedWeather = state.settings.animatedWeather,
+          newYearMode = state.settings.newYearMode,
+          onSave = viewModel::saveWeatherSettings,
+          onDismiss = viewModel::closeWeatherSettings,
+        )
+      }
+
+      if (state.isAboutOpen) {
+        AboutAppDialog(onDismiss = viewModel::closeAbout)
+      }
+
+      if (state.isAppearanceOpen) {
+        AppearanceDialog(
+          currentThemeId = state.settings.themeId,
+          onSelectTheme = viewModel::setThemeId,
+          onDismiss = viewModel::closeAppearance,
+        )
+      }
+
+      if (state.settings.showFpsCounter) {
+        FpsCounterOverlay(
+          modifier =
+            Modifier.align(Alignment.TopStart)
+              .windowInsetsPadding(WindowInsets.safeDrawing)
+              .padding(start = 12.dp, top = 6.dp)
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun FpsCounterOverlay(modifier: Modifier = Modifier) {
+  val colors = ViturTheme.colors
+  var currentFps by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(Unit) {
+    var windowStartNanos = 0L
+    var framesInWindow = 0
+    while (isActive) {
+      withFrameNanos { frameTimeNanos ->
+        if (windowStartNanos == 0L) {
+          windowStartNanos = frameTimeNanos
+        } else {
+          framesInWindow++
+          val elapsedNanos = frameTimeNanos - windowStartNanos
+          if (elapsedNanos >= 450_000_000L) {
+            val fps = ((framesInWindow * 1_000_000_000.0) / elapsedNanos).toInt().coerceAtLeast(1)
+            currentFps = fps
+            windowStartNanos = frameTimeNanos
+            framesInWindow = 0
+          }
+        }
+      }
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = colors.backgroundDeep.copy(alpha = 0.82f),
+    border =
+      BorderStroke(
+        width = 1.dp,
+        color =
+          when {
+            currentFps >= 90 -> Color(0xFF4ADE80)
+            currentFps >= 50 -> colors.glowAccent
+            else -> Color(0xFFFBBF24)
+          }.copy(alpha = 0.65f),
+      ),
+    modifier = modifier.focusProperties { canFocus = false }.testTag("fps_counter_hud"),
+  ) {
+    Text(
+      text = if (currentFps > 0) "$currentFps FPS" else "-- FPS",
+      color =
+        when {
+          currentFps >= 90 -> Color(0xFF4ADE80)
+          currentFps >= 50 -> colors.textPrimary
+          else -> Color(0xFFFBBF24)
+        },
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.Bold,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+  }
+}
+
+private fun resolveDialogSourceId(
+  app: com.example.model.AppItem,
+  savedSourceId: String?,
+  sources: List<PreviewSourceOption>,
+): String {
+  if (!savedSourceId.isNullOrBlank() && sources.any { it.id == savedSourceId }) {
+    return savedSourceId
+  }
+  when (app.presetKey) {
+    "smarttube" ->
+      sources.firstOrNull {
+        it.id != PreviewSourceOption.ID_ALL &&
+          (it.label.contains("рекоменд", ignoreCase = true) ||
+            it.label.contains("recommend", ignoreCase = true))
+      }?.let { return it.id }
+    "lampa" ->
+      sources.firstOrNull {
+        it.id == PreviewSourceOption.ID_CUB_FAVORITES ||
+          (it.id != PreviewSourceOption.ID_ALL &&
+            (it.label.contains("избран", ignoreCase = true) ||
+              it.label.contains("заклад", ignoreCase = true) ||
+              it.label.contains("favorite", ignoreCase = true) ||
+              it.label.contains("bookmark", ignoreCase = true)))
+      }?.let { return it.id }
+    "lazymedia" ->
+      sources.firstOrNull {
+        it.id == PreviewSourceOption.ID_WATCH_NEXT ||
+          (it.id != PreviewSourceOption.ID_ALL &&
+            (it.label.contains("истор", ignoreCase = true) ||
+              it.label.contains("history", ignoreCase = true) ||
+              it.label.contains("избран", ignoreCase = true) ||
+              it.label.contains("favorite", ignoreCase = true)))
+      }?.let { return it.id }
+  }
+  return sources.firstOrNull()?.id ?: PreviewSourceOption.ID_ALL
+}

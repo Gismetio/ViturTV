@@ -1,0 +1,3236 @@
+package com.example.ui.components
+
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.os.SystemClock
+import android.view.KeyEvent as AndroidKeyEvent
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import com.example.BuildConfig
+import com.example.data.LauncherSettings
+import com.example.model.AppItem
+import com.example.model.HdmiInputItem
+import com.example.model.InputIconType
+import com.example.model.PreviewItem
+import com.example.model.PreviewSourceOption
+import com.example.model.StreamKind
+import com.example.model.StreamResolution
+import com.example.model.VideoStreamTelemetry
+import com.example.ui.theme.ViturTheme
+import com.example.ui.theme.ViturThemes
+import kotlinx.coroutines.delay
+
+@Composable
+private fun Modifier.longPressKeyReleaseShield(): Modifier {
+  val openedAtMs = remember { SystemClock.uptimeMillis() }
+  var sawFreshKeyDown by remember { mutableStateOf(false) }
+
+  return this.onPreviewKeyEvent { keyEvent ->
+    val key = keyEvent.key
+    val isSelectKey =
+      key == Key.DirectionCenter ||
+        key == Key.Enter ||
+        key == Key.NumPadEnter ||
+        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+    if (!isSelectKey) return@onPreviewKeyEvent false
+
+    when (keyEvent.type) {
+      KeyEventType.KeyDown -> {
+        val elapsed = SystemClock.uptimeMillis() - openedAtMs
+        if (elapsed < 350L || keyEvent.nativeKeyEvent.repeatCount > 0) {
+          true
+        } else {
+          sawFreshKeyDown = true
+          false
+        }
+      }
+      KeyEventType.KeyUp -> {
+        if (!sawFreshKeyDown) {
+          true
+        } else {
+          sawFreshKeyDown = false
+          false
+        }
+      }
+      else -> false
+    }
+  }
+}
+
+@Composable
+fun TileConfigDialog(
+  tileApp: AppItem,
+  favoriteIds: List<String>,
+  availableSources: List<PreviewSourceOption>,
+  currentSourceId: String,
+  onSelectSource: (PreviewSourceOption) -> Unit,
+  onMoveLeft: () -> Unit,
+  onMoveRight: () -> Unit,
+  onRemove: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val idx = favoriteIds.indexOf(tileApp.id)
+  val canMoveLeft = idx > 0
+  val canMoveRight = idx in 0 until (favoriteIds.size - 1)
+  val canRemove = favoriteIds.size > 1
+  val initialFocus = remember { FocusRequester() }
+
+  LaunchedEffect(tileApp.id) {
+    delay(260L)
+    runCatching { initialFocus.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 560.dp)
+          .fillMaxWidth(0.88f)
+          .longPressKeyReleaseShield()
+          .testTag("tile_config_dialog"),
+      shape = RoundedCornerShape(26.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, colors.borderSubtle),
+    ) {
+      Column(modifier = Modifier.padding(24.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier.size(width = 88.dp, height = 50.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .border(1.dp, colors.glowAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            ) {
+              AppTileArtwork(app = tileApp, showLabelInside = false, modifier = Modifier.fillMaxSize())
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column {
+              Text(
+                text = "Настроить плитку",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+              )
+              Text(
+                text = tileApp.title,
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (idx >= 0) {
+                Text(
+                  text = "Позиция ${idx + 1} из ${favoriteIds.size}  •  ${tileApp.categoryLabel}",
+                  color = colors.glowAccent,
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+          Spacer(modifier = Modifier.width(12.dp))
+          IconPillButton(
+            icon = Icons.Rounded.Close,
+            label = "Закрыть",
+            onClick = onDismiss,
+          )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+        HorizontalDivider(color = colors.borderSubtle)
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Text(
+          text = "Расположение на панели",
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.titleMedium,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          TileActionChip(
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            label = "Влево",
+            enabled = canMoveLeft,
+            onClick = onMoveLeft,
+            modifier =
+              Modifier.weight(1f)
+                .then(if (canMoveLeft) Modifier.focusRequester(initialFocus) else Modifier)
+                .testTag("tile_move_left"),
+          )
+          TileActionChip(
+            icon = Icons.AutoMirrored.Rounded.ArrowForward,
+            label = "Вправо",
+            enabled = canMoveRight,
+            onClick = onMoveRight,
+            modifier =
+              Modifier.weight(1f)
+                .then(if (!canMoveLeft && canMoveRight) Modifier.focusRequester(initialFocus) else Modifier)
+                .testTag("tile_move_right"),
+          )
+          TileActionChip(
+            icon = Icons.Rounded.DeleteOutline,
+            label = "Убрать",
+            enabled = canRemove,
+            destructive = true,
+            onClick = onRemove,
+            modifier =
+              Modifier.weight(1f)
+                .then(
+                  if (!canMoveLeft && !canMoveRight && canRemove) Modifier.focusRequester(initialFocus)
+                  else Modifier
+                )
+                .testTag("tile_remove_button"),
+          )
+        }
+
+        if (!tileApp.isCamera && availableSources.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(20.dp))
+          HorizontalDivider(color = colors.borderSubtle)
+          Spacer(modifier = Modifier.height(16.dp))
+          Text(
+            text = "Источник ленты предпросмотра",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.titleMedium,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("tile_feed_modes_row"),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            items(availableSources, key = { it.id }) { source ->
+              FeedModeChip(
+                label = source.label,
+                selected = source.id == currentSourceId,
+                onClick = { onSelectSource(source) },
+                modifier = Modifier.testTag("feed_source_${source.id}"),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FeedModeChip(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.04f else 1f,
+      animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+      label = "feed_chip_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          selected -> colors.glowAccent
+          else -> colors.borderSubtle
+        },
+      label = "feed_chip_border",
+    )
+  val bgBrush =
+    remember(
+      selected,
+      active,
+      colors.glowAccent,
+      colors.pillGradientStart,
+      colors.pillGradientEnd,
+      colors.cardGradientStart,
+      colors.cardGradientEnd,
+      colors.surfaceGlass,
+    ) {
+      when {
+        selected && active ->
+          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
+        active ->
+          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        selected ->
+          Brush.horizontalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
+        else ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 2.5.dp else if (selected) 1.6.dp else 1.dp,
+        color = borderColor,
+      ),
+  ) {
+    Row(
+      modifier =
+        Modifier.background(bgBrush)
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (active || selected) {
+        Box(
+          modifier =
+            Modifier.width(3.dp)
+              .height(18.dp)
+              .clip(RoundedCornerShape(3.dp))
+              .background(if (active) Color.White else colors.glowAccent)
+        )
+      }
+      if (selected) {
+        Box(
+          modifier =
+            Modifier.size(18.dp)
+              .clip(CircleShape)
+              .background(if (active) Color.White.copy(alpha = 0.28f) else colors.glowAccent.copy(alpha = 0.24f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(12.dp),
+          )
+        }
+      }
+      Text(
+        text = label,
+        color = if (selected || active) Color.White else colors.textSecondary,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+      )
+    }
+  }
+}
+
+@Composable
+fun AppContextMenuDialog(
+  app: AppItem,
+  isFavorite: Boolean,
+  availableSources: List<PreviewSourceOption>,
+  currentSourceId: String,
+  onLaunch: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  onSelectSource: (PreviewSourceOption) -> Unit,
+  onOpenSystemInfo: () -> Unit,
+  onUninstall: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val primaryFocus = remember { FocusRequester() }
+  LaunchedEffect(app.id) {
+    delay(260L)
+    runCatching { primaryFocus.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 520.dp)
+          .fillMaxWidth(0.86f)
+          .longPressKeyReleaseShield()
+          .testTag("app_context_menu_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, colors.borderSubtle),
+    ) {
+      Column(
+        modifier = Modifier.padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier = Modifier.size(width = 76.dp, height = 44.dp).clip(RoundedCornerShape(10.dp))
+            ) {
+              AppTileArtwork(app = app, showLabelInside = false, modifier = Modifier.fillMaxSize())
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+              Text(
+                text = app.title,
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = app.categoryLabel,
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        ContextMenuActionRow(
+          icon = Icons.Rounded.PlayArrow,
+          label = if (app.isCamera) "Открыть во весь экран" else "Открыть приложение",
+          highlighted = true,
+          onClick = onLaunch,
+          modifier = Modifier.focusRequester(primaryFocus).testTag("ctx_menu_launch"),
+        )
+
+        ContextMenuActionRow(
+          icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+          label = if (isFavorite) "Убрать из избранного" else "Добавить в избранное",
+          onClick = {
+            onToggleFavorite()
+            onDismiss()
+          },
+          modifier = Modifier.testTag("ctx_menu_favorite"),
+        )
+
+        if (!app.isCamera && availableSources.isNotEmpty()) {
+          Spacer(modifier = Modifier.height(2.dp))
+          Text(
+            text = "Источник ленты предпросмотра:",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.titleMedium,
+          )
+          LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("ctx_menu_sources_row"),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            items(availableSources, key = { it.id }) { source ->
+              FeedModeChip(
+                label = source.label,
+                selected = source.id == currentSourceId,
+                onClick = { onSelectSource(source) },
+                modifier = Modifier.testTag("ctx_source_${source.id}"),
+              )
+            }
+          }
+        }
+
+        if (!app.isCamera) {
+          ContextMenuActionRow(
+            icon = Icons.Rounded.Info,
+            label = "Сведения о приложении",
+            onClick = onOpenSystemInfo,
+            modifier = Modifier.testTag("ctx_menu_info"),
+          )
+        }
+
+        if (!app.isCamera && !app.isSystemApp) {
+          ContextMenuActionRow(
+            icon = Icons.Rounded.DeleteOutline,
+            label = "Удалить приложение",
+            destructive = true,
+            onClick = onUninstall,
+            modifier = Modifier.testTag("ctx_menu_uninstall"),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ContextMenuActionRow(
+  icon: ImageVector,
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  highlighted: Boolean = false,
+  destructive: Boolean = false,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.028f else 1f,
+      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      label = "ctx_action_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active && destructive -> Color(0xFFFCA5A5)
+          active -> colors.borderFocus
+          highlighted -> colors.glowAccent.copy(alpha = 0.65f)
+          else -> colors.borderSubtle
+        },
+      label = "ctx_action_border",
+    )
+  val accentColor =
+    when {
+      destructive -> colors.liveRed
+      active || highlighted -> colors.glowAccent
+      else -> colors.textSecondary
+    }
+  val bgBrush =
+    when {
+      active && destructive ->
+        Brush.horizontalGradient(listOf(Color(0xFF991B1B), Color(0xFFDC2626)))
+      active ->
+        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+      highlighted ->
+        Brush.horizontalGradient(
+          listOf(colors.pillGradientStart.copy(alpha = 0.22f), colors.pillGradientEnd.copy(alpha = 0.16f))
+        )
+      else ->
+        Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 52.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border = BorderStroke(width = if (active) 2.5.dp else 1.dp, color = borderColor),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().background(bgBrush).padding(horizontal = 14.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (active || highlighted) {
+        Box(
+          modifier =
+            Modifier.width(4.dp)
+              .height(24.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(if (active) Color.White else accentColor)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+      }
+      Box(
+        modifier =
+          Modifier.size(34.dp)
+            .clip(CircleShape)
+            .background(
+              if (active) Color.White.copy(alpha = 0.20f)
+              else accentColor.copy(alpha = 0.14f)
+            ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = if (active) Color.White else accentColor,
+          modifier = Modifier.size(19.dp),
+        )
+      }
+      Spacer(modifier = Modifier.width(12.dp))
+      Text(
+        text = label,
+        color =
+          when {
+            active -> Color.White
+            destructive -> colors.liveRed
+            else -> colors.textPrimary
+          },
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = if (active || highlighted) FontWeight.Bold else FontWeight.Medium,
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
+}
+
+@Composable
+fun AddFavoriteDialog(
+  allApps: List<AppItem>,
+  favoriteIds: List<String>,
+  onAddApp: (AppItem) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val candidates = remember(allApps, favoriteIds) { allApps.filter { !favoriteIds.contains(it.id) } }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).testTag("add_favorite_dialog"),
+      shape = RoundedCornerShape(22.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, colors.borderSubtle),
+    ) {
+      Column(modifier = Modifier.padding(22.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Добавить в избранное",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.headlineMedium,
+          )
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (candidates.isEmpty()) {
+          Text(
+            text = "Все доступные приложения и Camera уже добавлены в избранное.",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodyLarge,
+          )
+        } else {
+          LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(candidates, key = { it.id }) { candidate ->
+              AppPickerRow(
+                app = candidate,
+                isAlreadyFavorite = false,
+                onClick = {
+                  onAddApp(candidate)
+                  onDismiss()
+                },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AppPickerRow(
+  app: AppItem,
+  isAlreadyFavorite: Boolean,
+  onClick: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.024f else 1f,
+      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      label = "picker_row_scale",
+    )
+  val bgBrush =
+    if (active) {
+      Brush.horizontalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
+    } else {
+      Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+    }
+
+  Surface(
+    modifier =
+      Modifier.fillMaxWidth()
+        .defaultMinSize(minHeight = 56.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(app.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .testTag("picker_app_${app.id}"),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 2.5.dp else 1.dp,
+        color = if (active) colors.borderFocus else colors.borderSubtle,
+      ),
+  ) {
+    Row(
+      modifier = Modifier.background(bgBrush).padding(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier = Modifier.size(width = 74.dp, height = 42.dp).clip(RoundedCornerShape(8.dp))
+      ) {
+        AppTileArtwork(app = app, modifier = Modifier.fillMaxSize())
+      }
+      Spacer(modifier = Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = app.title,
+          color = if (active) Color.White else colors.textPrimary,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = if (isAlreadyFavorite) "Уже в избранном (поменять местами)" else app.categoryLabel,
+          color = if (active) colors.glowAccent else colors.textMuted,
+          style = MaterialTheme.typography.labelSmall,
+          maxLines = 1,
+        )
+      }
+      Box(
+        modifier =
+          Modifier.size(32.dp)
+            .clip(CircleShape)
+            .background(if (active) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Add,
+          contentDescription = "Выбрать",
+          tint = if (active) Color.White else colors.glowAccent,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun TileActionChip(
+  icon: ImageVector,
+  label: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  destructive: Boolean = false,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = (isFocused || isHovered) && enabled
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.04f else 1f,
+      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      label = "tile_action_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          !enabled -> colors.borderSubtle.copy(alpha = 0.24f)
+          active && destructive -> Color(0xFFFCA5A5)
+          active -> colors.borderFocus
+          destructive -> colors.liveRed.copy(alpha = 0.42f)
+          else -> colors.borderSubtle
+        },
+      label = "tile_action_border",
+    )
+  val bgBrush =
+    when {
+      !enabled ->
+        Brush.verticalGradient(
+          listOf(colors.surfaceGlass.copy(alpha = 0.22f), colors.surfaceGlass.copy(alpha = 0.16f))
+        )
+      active && destructive ->
+        Brush.verticalGradient(listOf(Color(0xFFEF4444), Color(0xFF991B1B)))
+      active ->
+        Brush.verticalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+      destructive ->
+        Brush.verticalGradient(listOf(Color(0x33EF4444), Color(0x1FEF4444)))
+      else ->
+        Brush.verticalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 82.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          enabled = enabled,
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(16.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 2.5.dp else 1.dp,
+        color = borderColor,
+      ),
+  ) {
+    Column(
+      modifier =
+        Modifier.background(bgBrush)
+          .padding(horizontal = 12.dp, vertical = 12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(38.dp)
+            .clip(CircleShape)
+            .background(
+              when {
+                !enabled -> Color.White.copy(alpha = 0.04f)
+                active -> Color.White.copy(alpha = 0.26f)
+                destructive -> colors.liveRed.copy(alpha = 0.18f)
+                else -> colors.glowAccent.copy(alpha = 0.16f)
+              }
+            ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint =
+            when {
+              !enabled -> colors.textMuted.copy(alpha = 0.5f)
+              active -> Color.White
+              destructive -> colors.liveRed
+              else -> colors.glowAccent
+            },
+          modifier = Modifier.size(21.dp),
+        )
+      }
+      Spacer(modifier = Modifier.height(7.dp))
+      Text(
+        text = label,
+        color =
+          when {
+            !enabled -> colors.textMuted.copy(alpha = 0.5f)
+            active -> Color.White
+            destructive -> colors.liveRed
+            else -> colors.textPrimary
+          },
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+      )
+      Spacer(modifier = Modifier.height(5.dp))
+      Box(
+        modifier =
+          Modifier.width(if (active) 28.dp else 14.dp)
+            .height(3.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(
+              when {
+                !enabled -> Color.Transparent
+                active -> Color.White
+                destructive -> colors.liveRed.copy(alpha = 0.45f)
+                else -> colors.glowAccent.copy(alpha = 0.35f)
+              }
+            )
+      )
+    }
+  }
+}
+
+@Composable
+fun SettingsDialog(
+  settings: LauncherSettings,
+  hasTvListingsPermission: Boolean,
+  isDefaultHome: Boolean,
+  onRequestTvPermission: () -> Unit,
+  onOpenHomeSettings: () -> Unit,
+  onSave: (
+    cameraUrl: String,
+    autoplayPreviews: Boolean,
+    showTrailers: Boolean,
+    randomCarouselVideos: Boolean,
+    showFpsCounter: Boolean,
+    muteNavSound: Boolean,
+    maxPreviews: Int,
+  ) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var cameraUrl by remember(settings.cameraUrl) { mutableStateOf(settings.cameraUrl) }
+  var autoplay by remember(settings.autoplayVideoPreviews) { mutableStateOf(settings.autoplayVideoPreviews) }
+  var showTrailers by remember(settings.showTrailers) { mutableStateOf(settings.showTrailers) }
+  var randomVideos by remember(settings.randomCarouselVideos) { mutableStateOf(settings.randomCarouselVideos) }
+  var showFpsCounter by remember(settings.showFpsCounter) { mutableStateOf(settings.showFpsCounter) }
+  var muteNavSound by remember(settings.muteNavSound) { mutableStateOf(settings.muteNavSound) }
+  var maxPreviews by remember(settings.maxPreviews) { mutableIntStateOf(settings.maxPreviews) }
+
+  var editingCameraUrl by remember { mutableStateOf(false) }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 580.dp)
+          .fillMaxWidth(0.88f)
+          .heightIn(max = 560.dp)
+          .testTag("settings_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Настройки Vitur TV",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.headlineMedium,
+          )
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        SettingClickableItem(
+          title = "URL потока камеры",
+          value = cameraUrl,
+          hint = "Нажмите OK для ввода URL потока",
+          icon = Icons.Rounded.Videocam,
+          onClick = { editingCameraUrl = true },
+          modifier = Modifier.testTag("settings_camera_url_row"),
+        )
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = colors.surfaceGlass,
+          border = BorderStroke(1.dp, colors.borderSubtle),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Количество превью в карусели",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "Число карточек для листания (от 10 до 25 с шагом 5)",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.labelSmall,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              listOf(10, 15, 20, 25).forEach { count ->
+                PreviewCountChip(
+                  count = count,
+                  selected = maxPreviews == count,
+                  onClick = { maxPreviews = count },
+                  modifier = Modifier.weight(1f).testTag("preview_count_$count"),
+                )
+              }
+            }
+          }
+        }
+
+        SettingToggleRow(
+          title = "Автовоспроизведение видео-предпросмотра",
+          subtitle = "Проигрывать видео в окне «Для тебя» при наведении",
+          checked = autoplay,
+          onCheckedChange = { autoplay = it },
+          modifier = Modifier.testTag("settings_autoplay_switch"),
+        )
+
+        SettingToggleRow(
+          title = "Показ трейлеров",
+          subtitle = "Искать трейлеры для Lampa и КиноПоиск в карусели",
+          checked = showTrailers,
+          onCheckedChange = { showTrailers = it },
+          modifier = Modifier.testTag("settings_show_trailers_switch"),
+        )
+
+        SettingToggleRow(
+          title = "Случайные видео в карусели",
+          subtitle = "Перемешивать и подгружать случайные видео при открытии, беря готовые из кэша",
+          checked = randomVideos,
+          onCheckedChange = { randomVideos = it },
+          modifier = Modifier.testTag("settings_random_videos_switch"),
+        )
+
+        SettingToggleRow(
+          title = "Счётчик кадров",
+          subtitle = "Показывать счётчик FPS в верхнем левом углу экрана",
+          checked = showFpsCounter,
+          onCheckedChange = { showFpsCounter = it },
+          icon = Icons.Rounded.Speed,
+          modifier = Modifier.testTag("settings_fps_counter_switch"),
+        )
+
+        SettingToggleRow(
+          title = "Отключать звук при нажатии",
+          subtitle = "Отключить звуковые эффекты («пуньк / тунк») при кликах и навигации",
+          checked = muteNavSound,
+          onCheckedChange = { muteNavSound = it },
+          icon = Icons.AutoMirrored.Rounded.VolumeOff,
+          modifier = Modifier.testTag("settings_mute_nav_sound_switch"),
+        )
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = colors.surfaceGlass,
+          border = BorderStroke(1.dp, colors.borderSubtle),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Каналы SmartTube / LazyMedia и главный экран Android TV",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text =
+                when {
+                  isDefaultHome && hasTvListingsPermission ->
+                    "Доступ к ТВ-каналам активен • Vitur TV выбран главным экраном"
+                  hasTvListingsPermission ->
+                    "Разрешение READ_TV_LISTINGS выдано • Назначьте Vitur TV главным экраном"
+                  else ->
+                    "Для чтения каналов SmartTube и LazyMedia выдайте доступ к ТВ-листам или выберите Vitur TV главным экраном"
+                },
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.labelSmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              if (!hasTvListingsPermission) {
+                DialogPillButton(
+                  label = "Доступ к ТВ-каналам",
+                  accentOutline = true,
+                  onClick = onRequestTvPermission,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              val allPermissionsGranted = isDefaultHome && hasTvListingsPermission
+              PermissionStatusPillButton(
+                label = "Главный экран Vitur TV",
+                allGranted = allPermissionsGranted,
+                onClick = {
+                  if (isDefaultHome && !hasTvListingsPermission) {
+                    onRequestTvPermission()
+                  } else {
+                    onOpenHomeSettings()
+                  }
+                },
+                modifier = Modifier.weight(1f).testTag("settings_home_status_button"),
+              )
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          DialogPillButton(
+            label = "Сохранить",
+            primary = true,
+            onClick = { onSave(cameraUrl, autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, maxPreviews) },
+            modifier = Modifier.testTag("settings_save_button"),
+          )
+        }
+      }
+    }
+  }
+
+  if (editingCameraUrl) {
+    TextInputDialog(
+      title = "URL потока камеры",
+      initialValue = cameraUrl,
+      onConfirm = {
+        cameraUrl = it
+        editingCameraUrl = false
+      },
+      onDismiss = { editingCameraUrl = false },
+    )
+  }
+}
+
+@Composable
+fun WeatherSettingsDialog(
+  weatherCity: String,
+  showWeatherTab: Boolean,
+  animatedWeather: Boolean,
+  newYearMode: Boolean,
+  onSave: (
+    weatherCity: String,
+    showWeatherTab: Boolean,
+    animatedWeather: Boolean,
+    newYearMode: Boolean,
+  ) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var city by remember(weatherCity) { mutableStateOf(weatherCity) }
+  var showWeather by remember(showWeatherTab) { mutableStateOf(showWeatherTab) }
+  var animated by remember(animatedWeather) { mutableStateOf(animatedWeather) }
+  var newYear by remember(newYearMode) { mutableStateOf(newYearMode) }
+  var editingCity by remember { mutableStateOf(false) }
+
+  val initialFocus = remember { FocusRequester() }
+  LaunchedEffect(Unit) {
+    delay(120L)
+    runCatching { initialFocus.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 560.dp)
+          .fillMaxWidth(0.88f)
+          .heightIn(max = 520.dp)
+          .testTag("weather_settings_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(38.dp)
+                  .clip(CircleShape)
+                  .background(colors.glowAccent.copy(alpha = 0.16f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.WbSunny,
+                contentDescription = null,
+                tint = colors.glowAccent,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Text(
+              text = "Прогноз погоды",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineMedium,
+            )
+          }
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        SettingToggleRow(
+          title = "Включить прогноз погоды (вкладку)",
+          subtitle = "Отображать вкладку «Погода» в верхнем меню (виджет на главном экране остаётся)",
+          checked = showWeather,
+          onCheckedChange = { showWeather = it },
+          icon = Icons.Rounded.Cloud,
+          modifier = Modifier.focusRequester(initialFocus).testTag("weather_settings_show_tab_switch"),
+        )
+
+        SettingClickableItem(
+          title = "Город для погоды",
+          value = city,
+          hint = "Нажмите OK для ввода города",
+          icon = Icons.Rounded.WbSunny,
+          onClick = { editingCity = true },
+          modifier = Modifier.testTag("weather_settings_city_row"),
+        )
+
+        SettingToggleRow(
+          title = "Анимированная погода",
+          subtitle = "Полноэкранные эффекты дождя, грозы, снега, тумана, облаков и солнца",
+          checked = animated,
+          onCheckedChange = { animated = it },
+          modifier = Modifier.testTag("weather_settings_animated_switch"),
+        )
+
+        SettingToggleRow(
+          title = "Новогодний режим",
+          subtitle = "Снегопад на всех экранах лаунчера, лёгкий снег на блоках и зимняя погода",
+          checked = newYear,
+          onCheckedChange = { newYear = it },
+          icon = Icons.Rounded.AcUnit,
+          modifier = Modifier.testTag("weather_settings_new_year_switch"),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          DialogPillButton(
+            label = "Сохранить",
+            primary = true,
+            onClick = { onSave(city, showWeather, animated, newYear) },
+            modifier = Modifier.testTag("weather_settings_save_button"),
+          )
+        }
+      }
+    }
+  }
+
+  if (editingCity) {
+    TextInputDialog(
+      title = "Город для погоды",
+      initialValue = city,
+      onConfirm = {
+        city = it
+        editingCity = false
+      },
+      onDismiss = { editingCity = false },
+    )
+  }
+}
+
+private data class HdmiPresetSpec(
+  val label: String,
+  val iconType: InputIconType,
+  val icon: ImageVector,
+)
+
+@Composable
+fun HdmiInputConfigDialog(
+  input: HdmiInputItem,
+  onSave: (customTitle: String, iconType: InputIconType) -> Unit,
+  onReset: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var customTitle by remember(input.id) { mutableStateOf(input.title) }
+  var selectedIconType by remember(input.id) { mutableStateOf(input.iconType) }
+  var editingName by remember { mutableStateOf(false) }
+
+  val presets = remember {
+    listOf(
+      HdmiPresetSpec("PlayStation", InputIconType.PLAYSTATION, Icons.Rounded.SportsEsports),
+      HdmiPresetSpec("PC", InputIconType.PC, Icons.Rounded.Computer),
+      HdmiPresetSpec("SoundBar", InputIconType.SOUNDBAR, Icons.Rounded.Speaker),
+      HdmiPresetSpec("HDMI", InputIconType.HDMI, Icons.Rounded.Input),
+    )
+  }
+
+  val initialFocus = remember { FocusRequester() }
+  LaunchedEffect(Unit) {
+    delay(120L)
+    runCatching { initialFocus.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 560.dp)
+          .fillMaxWidth(0.88f)
+          .longPressKeyReleaseShield()
+          .testTag("hdmi_config_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Настройка входа",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineMedium,
+            )
+            Text(
+              text = "Переименуйте порт или выберите устройство с иконкой",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        SettingClickableItem(
+          title = "Название входа",
+          value = customTitle,
+          hint = "Нажмите OK для ввода названия",
+          icon =
+            when (selectedIconType) {
+              InputIconType.PLAYSTATION -> Icons.Rounded.SportsEsports
+              InputIconType.PC -> Icons.Rounded.Computer
+              InputIconType.SOUNDBAR -> Icons.Rounded.Speaker
+              else -> Icons.Rounded.Input
+            },
+          onClick = { editingName = true },
+          modifier = Modifier.focusRequester(initialFocus).testTag("hdmi_custom_name_row"),
+        )
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = colors.surfaceGlass,
+          border = BorderStroke(1.dp, colors.borderSubtle),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text = "Быстрый выбор устройства",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              presets.forEach { preset ->
+                HdmiPresetChip(
+                  preset = preset,
+                  selected = selectedIconType == preset.iconType,
+                  onClick = {
+                    selectedIconType = preset.iconType
+                    customTitle = preset.label
+                  },
+                  modifier = Modifier.weight(1f).testTag("hdmi_preset_${preset.iconType.name.lowercase()}"),
+                )
+              }
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          DialogPillButton(
+            label = "Сбросить",
+            icon = Icons.Rounded.RestartAlt,
+            onClick = onReset,
+            modifier = Modifier.weight(1f).testTag("hdmi_reset_button"),
+          )
+          DialogPillButton(
+            label = "Сохранить",
+            primary = true,
+            onClick = { onSave(customTitle.trim().ifBlank { input.title }, selectedIconType) },
+            modifier = Modifier.weight(1f).testTag("hdmi_save_button"),
+          )
+        }
+      }
+    }
+  }
+
+  if (editingName) {
+    TextInputDialog(
+      title = "Название входа",
+      initialValue = customTitle,
+      onConfirm = {
+        customTitle = it
+        editingName = false
+      },
+      onDismiss = { editingName = false },
+    )
+  }
+}
+
+@Composable
+private fun HdmiPresetChip(
+  preset: HdmiPresetSpec,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.05f else if (selected) 1.02f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "hdmi_preset_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          selected -> colors.glowAccent
+          else -> colors.borderSubtle
+        },
+      label = "hdmi_preset_border",
+    )
+  val bgBrush =
+    remember(selected, active, colors) {
+      when {
+        selected && active ->
+          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
+        selected ->
+          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        active ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.cardGradientStart))
+        else ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 58.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(preset.label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(12.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 2.5.dp else if (selected) 1.6.dp else 1.dp,
+        color = borderColor,
+      ),
+  ) {
+    Column(
+      modifier = Modifier.background(bgBrush).padding(horizontal = 8.dp, vertical = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Icon(
+        imageVector = preset.icon,
+        contentDescription = preset.label,
+        tint = if (selected || active) Color.White else colors.glowAccent,
+        modifier = Modifier.size(20.dp),
+      )
+      Text(
+        text = preset.label,
+        color = if (selected || active) Color.White else colors.textSecondary,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+fun AboutAppDialog(
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val closeFocusRequester = remember { FocusRequester() }
+  val headerGradient =
+    remember(colors) {
+      Brush.horizontalGradient(
+        listOf(colors.cardGradientEnd, colors.cardGradientStart, colors.backgroundDeep)
+      )
+    }
+  val logoGradient =
+    remember(colors) {
+      Brush.linearGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+    }
+
+  LaunchedEffect(Unit) {
+    delay(120L)
+    runCatching { closeFocusRequester.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 580.dp)
+          .fillMaxWidth(0.88f)
+          .testTag("about_app_dialog"),
+      shape = RoundedCornerShape(26.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.28f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(18.dp),
+          color = Color.Transparent,
+          border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.34f)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier =
+              Modifier.background(headerGradient)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              modifier = Modifier.weight(1f),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(54.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(logoGradient),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Tv,
+                  contentDescription = "Vitur TV",
+                  tint = Color.White,
+                  modifier = Modifier.size(30.dp),
+                )
+              }
+              Column {
+                Text(
+                  text = "Vitur TV",
+                  color = colors.textPrimary,
+                  style = MaterialTheme.typography.headlineSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Интеллектуальный лаунчер для Android TV",
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(50),
+              color = colors.glowAccent.copy(alpha = 0.20f),
+              border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.65f)),
+            ) {
+              Text(
+                text = "Версия ${BuildConfig.VERSION_NAME}",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+              )
+            }
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          AboutFeatureTile(
+            icon = Icons.Rounded.PlayArrow,
+            title = "Живые ленты и трейлеры",
+            description = "Прямой запуск видео SmartTube, предпросмотр трейлеров LAMPA и КиноПоиск, быстрый поиск карточек",
+          )
+          AboutFeatureTile(
+            icon = Icons.Rounded.Videocam,
+            title = "Видеонаблюдение в реальном времени",
+            description = "Встроенный HLS-плеер для камеры с автообновлением токена и полноэкранным режимом",
+          )
+          AboutFeatureTile(
+            icon = Icons.Rounded.WbSunny,
+            title = "Погода и быстрые входы HDMI / Wi-Fi",
+            description = "Прогноз на сегодня, 3 дня и неделю, быстрый статус Wi-Fi и переключение ТВ-источников",
+          )
+        }
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = colors.surfaceGlass,
+          border = BorderStroke(1.dp, colors.borderSubtle),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            AboutMetaStat(label = "Версия", value = BuildConfig.VERSION_NAME)
+            AboutMetaStat(label = "Сборка", value = "#${BuildConfig.VERSION_CODE}")
+            AboutMetaStat(label = "Интерфейс", value = "Android TV / D-Pad")
+          }
+        }
+
+        DialogPillButton(
+          label = "Закрыть",
+          primary = true,
+          onClick = onDismiss,
+          modifier =
+            Modifier.fillMaxWidth()
+              .focusRequester(closeFocusRequester)
+              .testTag("about_close_button"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AboutFeatureTile(
+  icon: ImageVector,
+  title: String,
+  description: String,
+) {
+  val colors = ViturTheme.colors
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = colors.surfaceGlass,
+    border = BorderStroke(1.dp, colors.borderSubtle),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier.size(34.dp)
+            .clip(CircleShape)
+            .background(colors.glowAccent.copy(alpha = 0.16f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = colors.glowAccent,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = description,
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelSmall,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AboutMetaStat(label: String, value: String) {
+  val colors = ViturTheme.colors
+  Column {
+    Text(
+      text = label,
+      color = colors.textMuted,
+      style = MaterialTheme.typography.labelSmall,
+    )
+    Text(
+      text = value,
+      color = colors.textPrimary,
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.SemiBold,
+    )
+  }
+}
+
+@Composable
+private fun SettingClickableItem(
+  title: String,
+  value: String,
+  hint: String,
+  icon: ImageVector,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.022f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "setting_click_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue = if (active) colors.borderFocus else colors.borderSubtle,
+      label = "setting_click_border",
+    )
+
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(title) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass,
+    border = BorderStroke(width = if (active) 2.5.dp else 1.dp, color = borderColor),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(
+          modifier =
+            Modifier.size(36.dp)
+              .clip(CircleShape)
+              .background(if (active) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (active) Color.White else colors.glowAccent,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = title,
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+          )
+          Text(
+            text = value.ifBlank { hint },
+            color = if (value.isNotBlank()) colors.textSecondary else colors.textMuted,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) colors.activePill else Color.White.copy(alpha = 0.08f),
+        modifier = Modifier.padding(start = 8.dp),
+      ) {
+        Text(
+          text = "Изменить (OK)",
+          color = if (active) Color.White else colors.glowAccent,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PreviewCountChip(
+  count: Int,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.05f else if (selected) 1.015f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "count_chip_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          selected -> colors.glowAccent
+          else -> colors.borderSubtle
+        },
+      label = "count_chip_border",
+    )
+  val bgBrush =
+    remember(selected, active, colors) {
+      when {
+        selected && active ->
+          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
+        selected ->
+          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        active ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.cardGradientStart))
+        else ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(count) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(12.dp),
+    color = Color.Transparent,
+    border = BorderStroke(width = if (active) 2.5.dp else if (selected) 1.5.dp else 1.dp, color = borderColor),
+  ) {
+    Box(
+      modifier = Modifier.background(bgBrush).padding(vertical = 10.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = count.toString(),
+        color = if (selected || active) Color.White else colors.textSecondary,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+      )
+    }
+  }
+}
+
+@Composable
+private fun TextInputDialog(
+  title: String,
+  initialValue: String,
+  onConfirm: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var text by remember(initialValue) { mutableStateOf(initialValue) }
+  val focusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(Unit) {
+    delay(120L)
+    runCatching { focusRequester.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f),
+      shape = RoundedCornerShape(22.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Text(
+          text = title,
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+        )
+
+        OutlinedTextField(
+          value = text,
+          onValueChange = { text = it },
+          singleLine = true,
+          colors =
+            OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = colors.glowAccent,
+              unfocusedBorderColor = colors.borderSubtle,
+              focusedTextColor = colors.textPrimary,
+              unfocusedTextColor = colors.textPrimary,
+              focusedLabelColor = colors.glowAccent,
+              unfocusedLabelColor = colors.textSecondary,
+            ),
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          DialogPillButton(
+            label = "Отмена",
+            onClick = onDismiss,
+            modifier = Modifier.weight(1f),
+          )
+          DialogPillButton(
+            label = "Готово",
+            primary = true,
+            onClick = { onConfirm(text) },
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PermissionStatusPillButton(
+  label: String,
+  allGranted: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.045f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "perm_pill_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          allGranted -> Color(0xFF4ADE80)
+          else -> Color(0xFFF87171)
+        },
+      label = "perm_pill_border",
+    )
+  val bgBrush =
+    remember(allGranted, active) {
+      when {
+        allGranted && active ->
+          Brush.horizontalGradient(listOf(Color(0xFF22C55E), Color(0xFF15803D)))
+        allGranted ->
+          Brush.horizontalGradient(listOf(Color(0xFF15803D), Color(0xFF166534)))
+        active ->
+          Brush.horizontalGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
+        else ->
+          Brush.horizontalGradient(listOf(Color(0xFF991B1B), Color(0xFF7F1D1D)))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label, allGranted) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 3.dp else 1.5.dp,
+        color = borderColor,
+      ),
+  ) {
+    Row(
+      modifier =
+        Modifier.background(bgBrush)
+          .then(if (active) Modifier.background(Color.White.copy(alpha = 0.10f)) else Modifier)
+          .padding(horizontal = 14.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.Center,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = if (allGranted) Icons.Rounded.Check else Icons.Rounded.WarningAmber,
+        contentDescription = null,
+        tint = Color.White,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = label,
+        color = Color.White,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun DialogPillButton(
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  primary: Boolean = false,
+  accentOutline: Boolean = false,
+  icon: ImageVector? = null,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.05f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "dialog_pill_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          primary -> colors.glowAccent.copy(alpha = 0.65f)
+          accentOutline -> colors.glowAccent.copy(alpha = 0.55f)
+          else -> colors.borderSubtle
+        },
+      label = "dialog_pill_border",
+    )
+  val bgBrush =
+    remember(active, primary, colors) {
+      when {
+        active && primary ->
+          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
+        active ->
+          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        primary ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.cardGradientEnd))
+        else ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 3.dp else 1.2.dp,
+        color = borderColor,
+      ),
+  ) {
+    Row(
+      modifier = Modifier.background(bgBrush).padding(horizontal = 14.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.Center,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val resolvedIcon = icon ?: if (primary) Icons.Rounded.Check else null
+      if (resolvedIcon != null) {
+        Icon(
+          imageVector = resolvedIcon,
+          contentDescription = null,
+          tint = if (active) Color.White else colors.glowAccent,
+          modifier = Modifier.size(17.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+      }
+      Text(
+        text = label,
+        color =
+          when {
+            active -> Color.White
+            primary -> colors.textPrimary
+            accentOutline -> colors.glowAccent
+            else -> colors.textPrimary
+          },
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = if (active || primary) FontWeight.Bold else FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+fun FullscreenCameraOverlay(
+  resolution: StreamResolution,
+  onRetry: () -> Unit,
+  onClose: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var showControls by remember { mutableStateOf(true) }
+  var isMuted by remember { mutableStateOf(false) }
+  var reloadNonce by remember { mutableIntStateOf(0) }
+  var telemetry by remember(resolution.url) { mutableStateOf(VideoStreamTelemetry()) }
+  var controlsInteractionTick by remember { mutableIntStateOf(0) }
+
+  val idleFocusRequester = remember { FocusRequester() }
+  val muteFocusRequester = remember { FocusRequester() }
+  val closeFocusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(showControls, controlsInteractionTick) {
+    if (showControls) {
+      delay(6500L)
+      showControls = false
+    }
+  }
+
+  LaunchedEffect(showControls) {
+    delay(80L)
+    val target = if (showControls) closeFocusRequester else idleFocusRequester
+    runCatching { target.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onClose,
+    properties =
+      DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+      ),
+  ) {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow) {
+      dialogWindow?.apply {
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
+        setDimAmount(0f)
+        decorView.setPadding(0, 0, 0, 0)
+      }
+      onDispose {}
+    }
+
+    BackHandler(onBack = onClose)
+
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(colors.backgroundDeep)
+          .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type == KeyEventType.KeyDown) {
+              when (keyEvent.key) {
+                Key.Back, Key.Escape -> {
+                  onClose()
+                  true
+                }
+                Key.DirectionUp,
+                Key.DirectionDown,
+                Key.DirectionLeft,
+                Key.DirectionRight,
+                Key.DirectionCenter,
+                Key.Enter,
+                Key.NumPadEnter -> {
+                  controlsInteractionTick++
+                  if (!showControls) {
+                    showControls = true
+                    true
+                  } else {
+                    false
+                  }
+                }
+                else -> false
+              }
+            } else {
+              false
+            }
+          }
+          .testTag("fullscreen_camera_overlay")
+    ) {
+      Box(
+        modifier =
+          Modifier.size(1.dp)
+            .focusProperties { canFocus = !showControls }
+            .focusRequester(idleFocusRequester)
+            .focusable()
+      )
+
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .focusProperties { canFocus = false }
+            .pointerInput(Unit) {
+              detectTapGestures {
+                showControls = !showControls
+                if (showControls) controlsInteractionTick++
+              }
+            }
+      ) {
+        CameraStreamSurface(
+          resolution = resolution,
+          isMuted = isMuted,
+          reloadNonce = reloadNonce,
+          onTokenRefreshNeeded = onRetry,
+          onTelemetryUpdated = { telemetry = it },
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+
+      AnimatedVisibility(
+        visible = showControls,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter),
+      ) {
+        val topGradient =
+          remember(colors) {
+            Brush.verticalGradient(listOf(colors.backgroundDeep.copy(alpha = 0.88f), Color.Transparent))
+          }
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .background(topGradient)
+              .windowInsetsPadding(WindowInsets.safeDrawing)
+              .padding(horizontal = 24.dp, vertical = 18.dp)
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              modifier = Modifier.weight(1f),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(38.dp)
+                    .clip(CircleShape)
+                    .background(colors.cameraAccent.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Videocam,
+                  contentDescription = null,
+                  tint = colors.cameraAccent,
+                )
+              }
+              Spacer(modifier = Modifier.width(12.dp))
+              Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Icon(
+                    imageVector = Icons.Rounded.RadioButtonChecked,
+                    contentDescription = null,
+                    tint = colors.liveRed,
+                    modifier = Modifier.size(12.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = "LIVE • Камера наблюдения",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                }
+                val streamInfoSubtitle =
+                  buildString {
+                    append(
+                      if (resolution.kind == StreamKind.EXOPLAYER_HLS) "HLS M3U8"
+                      else telemetry.protocolLabel
+                    )
+                    if (telemetry.width > 0) {
+                      append(" • ")
+                      append(telemetry.resolutionLabel)
+                    }
+                    if (telemetry.codecLabel.isNotBlank()) {
+                      append(" • ")
+                      append(telemetry.codecLabel)
+                    }
+                    if (telemetry.frameRate > 0f) {
+                      append(" • ${telemetry.frameRate.toInt()} fps")
+                    }
+                  }
+                Text(
+                  text = streamInfoSubtitle,
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.focusGroup(),
+            ) {
+              IconPillButton(
+                icon =
+                  if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff
+                  else Icons.AutoMirrored.Rounded.VolumeUp,
+                label = if (isMuted) "Звук выкл" else "Звук вкл",
+                onClick = {
+                  controlsInteractionTick++
+                  isMuted = !isMuted
+                },
+                modifier =
+                  Modifier.focusRequester(muteFocusRequester).testTag("camera_fullscreen_mute"),
+              )
+              IconPillButton(
+                icon = Icons.Rounded.Refresh,
+                label = "Обновить",
+                onClick = {
+                  controlsInteractionTick++
+                  reloadNonce++
+                  onRetry()
+                },
+                modifier = Modifier.testTag("camera_fullscreen_reload"),
+              )
+              IconPillButton(
+                icon = Icons.Rounded.Close,
+                label = "Закрыть",
+                onClick = onClose,
+                modifier =
+                  Modifier.focusRequester(closeFocusRequester).testTag("camera_fullscreen_close"),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun FullscreenPreviewOverlay(
+  preview: PreviewItem,
+  app: AppItem?,
+  onLaunchPreviewInApp: (PreviewItem, AppItem?) -> Unit,
+  onClose: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var showControls by remember { mutableStateOf(true) }
+  var isMuted by remember { mutableStateOf(false) }
+  var controlsInteractionTick by remember { mutableIntStateOf(0) }
+  val canOpenInApp = app != null && app.isInstalled && !app.isCamera
+  val idleFocusRequester = remember { FocusRequester() }
+  val openAppFocusRequester = remember { FocusRequester() }
+  val closeFocusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(showControls, controlsInteractionTick) {
+    if (showControls) {
+      delay(6500L)
+      showControls = false
+    }
+  }
+
+  LaunchedEffect(showControls) {
+    delay(80L)
+    val target =
+      when {
+        !showControls -> idleFocusRequester
+        canOpenInApp -> openAppFocusRequester
+        else -> closeFocusRequester
+      }
+    runCatching { target.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onClose,
+    properties =
+      DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+      ),
+  ) {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow) {
+      dialogWindow?.apply {
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
+        setDimAmount(0f)
+        decorView.setPadding(0, 0, 0, 0)
+      }
+      onDispose {}
+    }
+
+    BackHandler(onBack = onClose)
+
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(Color.Black)
+          .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type == KeyEventType.KeyDown) {
+              when (keyEvent.key) {
+                Key.Back, Key.Escape -> {
+                  onClose()
+                  true
+                }
+                Key.DirectionUp,
+                Key.DirectionDown,
+                Key.DirectionLeft,
+                Key.DirectionRight,
+                Key.DirectionCenter,
+                Key.Enter,
+                Key.NumPadEnter -> {
+                  controlsInteractionTick++
+                  if (!showControls) {
+                    showControls = true
+                    true
+                  } else {
+                    false
+                  }
+                }
+                else -> false
+              }
+            } else {
+              false
+            }
+          }
+          .testTag("fullscreen_preview_overlay")
+    ) {
+      Box(
+        modifier =
+          Modifier.size(1.dp)
+            .focusProperties { canFocus = !showControls }
+            .focusRequester(idleFocusRequester)
+            .focusable()
+      )
+
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .focusProperties { canFocus = false }
+            .pointerInput(Unit) {
+              detectTapGestures {
+                showControls = !showControls
+                if (showControls) controlsInteractionTick++
+              }
+            }
+      ) {
+        if (!preview.videoUrl.isNullOrBlank()) {
+          Media3VideoBox(
+            videoUrl = preview.videoUrl,
+            forceHlsMimeType = preview.videoUrl.contains(".m3u8", ignoreCase = true),
+            muted = isMuted,
+            autoPlay = true,
+            loop = true,
+            useTextureView = true,
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            modifier = Modifier.fillMaxSize(),
+          )
+        } else if (!preview.youtubeVideoId.isNullOrBlank()) {
+          YouTubePreviewBox(
+            videoId = preview.youtubeVideoId,
+            modifier = Modifier.fillMaxSize(),
+          )
+        } else {
+          PreviewCardBackdrop(preview = preview, modifier = Modifier.fillMaxSize())
+        }
+      }
+
+      AnimatedVisibility(
+        visible = showControls,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.BottomCenter),
+      ) {
+        val bottomGradient =
+          remember(colors) {
+            Brush.verticalGradient(
+              listOf(
+                Color.Transparent,
+                colors.backgroundDeep.copy(alpha = 0.86f),
+                colors.backgroundDeep.copy(alpha = 0.96f),
+              )
+            )
+          }
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .background(bottomGradient)
+              .windowInsetsPadding(WindowInsets.safeDrawing)
+              .padding(24.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = preview.title,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleLarge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = preview.subtitle,
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          }
+          Spacer(modifier = Modifier.width(12.dp))
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.focusGroup(),
+          ) {
+            IconPillButton(
+              icon =
+                if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff
+                else Icons.AutoMirrored.Rounded.VolumeUp,
+              label = if (isMuted) "Звук выкл" else "Звук",
+              onClick = {
+                controlsInteractionTick++
+                isMuted = !isMuted
+              },
+              modifier = Modifier.testTag("preview_fullscreen_mute"),
+            )
+            if (canOpenInApp) {
+              IconPillButton(
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                label = "Открыть ${app!!.title}",
+                onClick = {
+                  onLaunchPreviewInApp(preview, app)
+                },
+                modifier =
+                  Modifier.focusRequester(openAppFocusRequester)
+                    .testTag("preview_fullscreen_open_app"),
+              )
+            }
+            IconPillButton(
+              icon = Icons.Rounded.Close,
+              label = "Закрыть",
+              onClick = onClose,
+              modifier =
+                Modifier.then(if (!canOpenInApp) Modifier.focusRequester(closeFocusRequester) else Modifier)
+                  .testTag("preview_fullscreen_close"),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun IconPillButton(
+  icon: ImageVector,
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.05f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "icon_pill_scale",
+    )
+  val bgBrush =
+    remember(active, colors) {
+      if (active) {
+        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+      } else {
+        Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (active) 2.5.dp else 1.dp,
+        color = if (active) colors.borderFocus else colors.borderSubtle,
+      ),
+  ) {
+    Row(
+      modifier = Modifier.background(bgBrush).padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = if (active) Color.White else colors.textPrimary,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(
+        text = label,
+        color = if (active) Color.White else colors.textPrimary,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+      )
+    }
+  }
+}
+
+@Composable
+private fun SettingToggleRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+  icon: ImageVector? = null,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.022f else 1f,
+      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      label = "setting_toggle_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue = if (active) colors.borderFocus else colors.borderSubtle,
+      label = "setting_toggle_border",
+    )
+
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(title) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { onCheckedChange(!checked) },
+        ),
+    shape = RoundedCornerShape(14.dp),
+    color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass,
+    border = BorderStroke(width = if (active) 2.5.dp else 1.dp, color = borderColor),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        if (icon != null) {
+          Box(
+            modifier =
+              Modifier.size(34.dp)
+                .clip(CircleShape)
+                .background(if (checked) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = if (checked) Color.White else colors.glowAccent,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = title,
+            color = if (active) Color.White else colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+          )
+          Text(
+            text = subtitle,
+            color = if (active) colors.glowAccent else colors.textSecondary,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      }
+      Spacer(modifier = Modifier.width(12.dp))
+      Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = colors.activePill,
+          ),
+      )
+    }
+  }
+}
+
+@Composable
+fun AppearanceDialog(
+  currentThemeId: String,
+  onSelectTheme: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val initialFocus = remember { FocusRequester() }
+  LaunchedEffect(Unit) {
+    delay(200L)
+    runCatching { initialFocus.requestFocus() }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 640.dp)
+          .fillMaxWidth(0.9f)
+          .heightIn(max = 580.dp)
+          .testTag("appearance_dialog"),
+      shape = RoundedCornerShape(26.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+    ) {
+      Column(
+        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column {
+            Text(
+              text = "Оформление интерфейса",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "Выберите визуальную тему оформления Vitur TV",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          }
+          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+        }
+
+        HorizontalDivider(color = colors.borderSubtle)
+
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          ViturThemes.forEachIndexed { index, theme ->
+            val selected = theme.id == currentThemeId
+            AppearanceThemeRow(
+              themeInfo = theme,
+              selected = selected,
+              onClick = {
+                onSelectTheme(theme.id)
+                onDismiss()
+              },
+              modifier = if (index == 0) Modifier.focusRequester(initialFocus) else Modifier,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AppearanceThemeRow(
+  themeInfo: com.example.ui.theme.ViturThemeInfo,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.02f else 1f,
+      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      label = "theme_row_scale",
+    )
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> colors.borderFocus
+          selected -> colors.glowAccent
+          else -> colors.borderSubtle
+        },
+      label = "theme_row_border",
+    )
+  val bgBrush =
+    remember(selected, active, themeInfo, colors) {
+      when {
+        selected && active ->
+          Brush.horizontalGradient(listOf(themeInfo.surfaceColor, themeInfo.backgroundMid))
+        active ->
+          Brush.horizontalGradient(listOf(themeInfo.surfaceColor, themeInfo.backgroundDeep))
+        selected ->
+          Brush.horizontalGradient(listOf(themeInfo.surfaceColor.copy(alpha = 0.9f), themeInfo.backgroundDeep))
+        else ->
+          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+      }
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 64.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(themeInfo.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .testTag("theme_option_${themeInfo.id}"),
+    shape = RoundedCornerShape(16.dp),
+    color = Color.Transparent,
+    border = BorderStroke(width = if (active) 2.5.dp else if (selected) 1.8.dp else 1.dp, color = borderColor),
+  ) {
+    Row(
+      modifier = Modifier.background(bgBrush).padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.backgroundDeep))
+        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.primaryGlow))
+        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.accentColor))
+      }
+
+      Column(modifier = Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = themeInfo.name,
+            color = if (selected || active) Color.White else colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
+          )
+          if (selected) {
+            Box(
+              modifier =
+                Modifier.clip(RoundedCornerShape(6.dp))
+                  .background(colors.glowAccent.copy(alpha = 0.26f))
+                  .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+              Text(
+                text = "Активна",
+                color = colors.glowAccent,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = themeInfo.description,
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.bodySmall,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      if (selected) {
+        Box(
+          modifier =
+            Modifier.size(28.dp)
+              .clip(CircleShape)
+              .background(colors.glowAccent),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+  }
+}

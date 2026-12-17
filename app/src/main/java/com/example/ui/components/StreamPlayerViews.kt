@@ -1,0 +1,576 @@
+package com.example.ui.components
+
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.example.R
+import com.example.model.StreamKind
+import com.example.model.StreamResolution
+import com.example.model.VideoStreamTelemetry
+import com.example.ui.theme.ViturTheme
+import kotlinx.coroutines.delay
+
+@OptIn(UnstableApi::class)
+@Composable
+fun Media3VideoBox(
+  videoUrl: String,
+  forceHlsMimeType: Boolean,
+  muted: Boolean,
+  autoPlay: Boolean,
+  loop: Boolean,
+  modifier: Modifier = Modifier,
+  useTextureView: Boolean = false,
+  resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+  onPlaybackReady: () -> Unit = {},
+  onPlaybackError: (String) -> Unit = {},
+  onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+
+  val exoPlayer =
+    remember(context, videoUrl) {
+      val httpFactory =
+        DefaultHttpDataSource.Factory()
+          .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
+          .setAllowCrossProtocolRedirects(true)
+          .setConnectTimeoutMs(8_000)
+          .setReadTimeoutMs(12_000)
+
+      val loadControl =
+        DefaultLoadControl.Builder()
+          .setBufferDurationsMs(2_500, 12_000, 600, 1_500)
+          .setPrioritizeTimeOverSizeThresholds(true)
+          .build()
+
+      ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        .setLoadControl(loadControl)
+        .build()
+    }
+
+  fun pushTelemetry(sizeOverride: VideoSize? = null) {
+    val vf = exoPlayer.videoFormat
+    val vSize = sizeOverride ?: exoPlayer.videoSize
+    val w = if (vSize.width > 0) vSize.width else (vf?.width?.coerceAtLeast(0) ?: 0)
+    val h = if (vSize.height > 0) vSize.height else (vf?.height?.coerceAtLeast(0) ?: 0)
+    val fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f
+    val bitrate = vf?.bitrate?.takeIf { it > 0 } ?: 0
+    val codec = mapMimeToCodecLabel(vf?.sampleMimeType)
+    val protocol = if (forceHlsMimeType) "HLS • M3U8" else "Прямой поток"
+    onTelemetryUpdated(
+      VideoStreamTelemetry(
+        width = w,
+        height = h,
+        frameRate = fps,
+        bitrateBps = bitrate,
+        codecLabel = codec,
+        protocolLabel = protocol,
+        bufferPercent = exoPlayer.bufferedPercentage.coerceIn(0, 100),
+        isPlaying = exoPlayer.isPlaying || exoPlayer.playbackState == Player.STATE_READY,
+      )
+    )
+  }
+
+  LaunchedEffect(exoPlayer, videoUrl, forceHlsMimeType, loop) {
+    val itemBuilder = MediaItem.Builder().setUri(videoUrl)
+    if (forceHlsMimeType) {
+      itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+    }
+    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    exoPlayer.volume = if (muted) 0f else 1f
+    exoPlayer.playWhenReady = autoPlay
+    exoPlayer.setMediaItem(itemBuilder.build())
+    exoPlayer.prepare()
+  }
+
+  LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
+
+  LaunchedEffect(exoPlayer, autoPlay) { exoPlayer.playWhenReady = autoPlay }
+
+  LaunchedEffect(exoPlayer, videoUrl) {
+    while (true) {
+      delay(1_500L)
+      if (exoPlayer.playbackState == Player.STATE_READY) {
+        pushTelemetry()
+      }
+    }
+  }
+
+  DisposableEffect(exoPlayer, lifecycleOwner) {
+    var readyNotified = false
+    fun notifyReady() {
+      if (!readyNotified) {
+        readyNotified = true
+        onPlaybackReady()
+      }
+    }
+
+    val listener =
+      object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+          if (playbackState == Player.STATE_READY) {
+            pushTelemetry()
+            if (exoPlayer.isPlaying) {
+              notifyReady()
+            }
+          }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+          if (isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+            notifyReady()
+            pushTelemetry()
+          }
+        }
+
+        override fun onRenderedFirstFrame() {
+          notifyReady()
+          pushTelemetry()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+          pushTelemetry(videoSize)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+          onPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
+        }
+      }
+    val lifecycleObserver = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+        Lifecycle.Event.ON_RESUME -> if (autoPlay) exoPlayer.play()
+        else -> Unit
+      }
+    }
+    exoPlayer.addListener(listener)
+    lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+    onDispose {
+      runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
+      runCatching { exoPlayer.removeListener(listener) }
+      runCatching {
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        exoPlayer.release()
+      }
+    }
+  }
+
+  AndroidView(
+    factory = { ctx ->
+      val view =
+        if (useTextureView) {
+          LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null) as PlayerView
+        } else {
+          PlayerView(ctx)
+        }
+      view.apply {
+        layoutParams =
+          ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
+        useController = false
+        this.resizeMode = resizeMode
+        setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        clipToOutline = true
+        player = exoPlayer
+      }
+    },
+    update = { view ->
+      if (view.player !== exoPlayer) view.player = exoPlayer
+      if (view.resizeMode != resizeMode) {
+        view.resizeMode = resizeMode
+      }
+    },
+    modifier = modifier,
+  )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun YouTubePreviewBox(
+  videoId: String,
+  modifier: Modifier = Modifier,
+  onPlaybackReady: () -> Unit = {},
+) {
+  val embedHtml =
+    remember(videoId) {
+      """
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        <style>
+          html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+          }
+          iframe {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: 0;
+            pointer-events: none;
+          }
+        </style>
+      </head>
+      <body>
+        <iframe
+          src="https://www.youtube.com/embed/$videoId?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&loop=1&playlist=$videoId"
+          allow="autoplay; encrypted-media; picture-in-picture"
+          allowfullscreen>
+        </iframe>
+      </body>
+      </html>
+      """.trimIndent()
+    }
+
+  AndroidView(
+    factory = { ctx ->
+      WebView(ctx).apply {
+        layoutParams =
+          ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
+        setBackgroundColor(AndroidColor.TRANSPARENT)
+        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isClickable = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        settings.apply {
+          javaScriptEnabled = true
+          domStorageEnabled = true
+          mediaPlaybackRequiresUserGesture = false
+          useWideViewPort = true
+          loadWithOverviewMode = true
+          mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+          userAgentString =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        }
+        webChromeClient = WebChromeClient()
+        webViewClient =
+          object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+              onPlaybackReady()
+            }
+          }
+        tag = videoId
+        loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+      }
+    },
+    update = { webView ->
+      if (webView.tag != videoId) {
+        webView.tag = videoId
+        webView.loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+      }
+    },
+    onRelease = { webView ->
+      runCatching {
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = null
+        webView.stopLoading()
+        webView.loadUrl("about:blank")
+        webView.removeAllViews()
+        webView.destroy()
+      }
+    },
+    modifier = modifier,
+  )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun CameraStreamSurface(
+  resolution: StreamResolution,
+  isMuted: Boolean,
+  reloadNonce: Int,
+  modifier: Modifier = Modifier,
+  useTextureView: Boolean = false,
+  onTokenRefreshNeeded: () -> Unit = {},
+  onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
+  onError: (String) -> Unit = {},
+) {
+  var exoError by remember(resolution.url, resolution.kind, reloadNonce) {
+    mutableStateOf<String?>(null)
+  }
+  var autoRefreshCount by remember(reloadNonce) { mutableIntStateOf(0) }
+  var webLoading by remember(resolution.url, resolution.kind, reloadNonce) { mutableStateOf(true) }
+
+  val colors = ViturTheme.colors
+  val bgBrush =
+    remember(colors.backgroundDeep, colors.backgroundMid, colors.backgroundGlow) {
+      Brush.linearGradient(
+        listOf(colors.backgroundDeep, colors.backgroundMid, colors.backgroundGlow)
+      )
+    }
+
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    when {
+      resolution.kind == StreamKind.PROBING -> {
+        CameraConnectingState()
+      }
+      resolution.kind == StreamKind.ERROR -> {
+        CameraErrorState(message = resolution.errorMessage ?: "Не удалось открыть поток камеры")
+      }
+      (resolution.kind == StreamKind.EXOPLAYER_HLS ||
+        resolution.kind == StreamKind.EXOPLAYER_MEDIA) && exoError == null -> {
+        var ready by remember(resolution.url, reloadNonce) { mutableStateOf(false) }
+        Media3VideoBox(
+          videoUrl = resolution.url,
+          forceHlsMimeType = resolution.kind == StreamKind.EXOPLAYER_HLS,
+          muted = isMuted,
+          autoPlay = true,
+          loop = false,
+          useTextureView = useTextureView,
+          modifier = Modifier.fillMaxSize(),
+          onPlaybackReady = {
+            ready = true
+            autoRefreshCount = 0
+          },
+          onTelemetryUpdated = onTelemetryUpdated,
+          onPlaybackError = { err ->
+            // Automatically refresh Apps Script token when the Beltelecom HLS token expires
+            if (autoRefreshCount < 3) {
+              autoRefreshCount++
+              onTokenRefreshNeeded()
+            } else {
+              exoError = err
+              onError(err)
+            }
+          },
+        )
+        if (!ready) {
+          CameraConnectingState()
+        }
+      }
+      exoError != null -> {
+        CameraErrorState(message = "Ошибка потока: $exoError")
+      }
+      else -> {
+        AndroidView(
+          factory = { ctx ->
+            WebView(ctx).apply {
+              layoutParams =
+                ViewGroup.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT,
+                  ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+              setBackgroundColor(AndroidColor.parseColor("#060C1C"))
+              setLayerType(View.LAYER_TYPE_HARDWARE, null)
+              isFocusable = false
+              isFocusableInTouchMode = false
+              descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+              settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                cacheMode = WebSettings.LOAD_NO_CACHE
+              }
+              webChromeClient = WebChromeClient()
+              webViewClient =
+                object : WebViewClient() {
+                  override fun onPageFinished(view: WebView?, url: String?) {
+                    webLoading = false
+                    view?.evaluateJavascript(
+                      """
+                      (function() {
+                        var style = document.createElement('style');
+                        style.innerHTML = 'html, body { margin:0!important; padding:0!important; background:#060C1C!important; overflow:hidden!important; width:100vw!important; height:100vh!important; display:flex!important; align-items:center!important; justify-content:center!important; } video, img, canvas { width:100vw!important; height:100vh!important; object-fit:cover!important; max-width:100vw!important; max-height:100vh!important; }';
+                        document.head.appendChild(style);
+                        var vids = document.querySelectorAll('video');
+                        vids.forEach(function(v) { v.muted = ${isMuted}; v.play && v.play().catch(function(){}); });
+                      })();
+                      """
+                        .trimIndent(),
+                      null,
+                    )
+                  }
+
+                  override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                  ) {
+                    if (request?.isForMainFrame == true) {
+                      webLoading = false
+                      onError("Ошибка загрузки (${error?.errorCode ?: -1})")
+                    }
+                  }
+                }
+              loadUrl(resolution.url)
+            }
+          },
+          update = { webView ->
+            val currentTag = webView.tag as? Pair<String, Int>
+            val targetTag = resolution.url to reloadNonce
+            if (currentTag != targetTag) {
+              webView.tag = targetTag
+              webLoading = true
+              webView.loadUrl(resolution.url)
+            }
+          },
+          onRelease = { webView ->
+            runCatching {
+              webView.webViewClient = WebViewClient()
+              webView.webChromeClient = null
+              webView.stopLoading()
+              webView.loadUrl("about:blank")
+              webView.removeAllViews()
+              webView.destroy()
+            }
+          },
+          modifier = Modifier.fillMaxSize(),
+        )
+        if (webLoading) {
+          CameraConnectingState()
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CameraConnectingState() {
+  val colors = ViturTheme.colors
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(48.dp)
+          .background(colors.cameraAccent.copy(alpha = 0.16f), CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Videocam,
+        contentDescription = null,
+        tint = colors.cameraAccent,
+        modifier = Modifier.size(26.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    CircularProgressIndicator(
+      color = colors.glowAccent,
+      strokeWidth = 2.dp,
+      modifier = Modifier.size(18.dp),
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = "Подключение к камере…",
+      style = MaterialTheme.typography.bodyMedium,
+      color = colors.textSecondary,
+    )
+  }
+}
+
+private fun mapMimeToCodecLabel(mimeType: String?): String =
+  when (mimeType?.lowercase()) {
+    MimeTypes.VIDEO_H264 -> "H.264 / AVC"
+    MimeTypes.VIDEO_H265 -> "H.265 / HEVC"
+    MimeTypes.VIDEO_VP9 -> "VP9"
+    MimeTypes.VIDEO_AV1 -> "AV1"
+    MimeTypes.VIDEO_MP4V -> "MPEG-4"
+    null, "" -> "Авто"
+    else -> mimeType.substringAfter('/').uppercase()
+  }
+
+@Composable
+private fun CameraErrorState(message: String) {
+  val colors = ViturTheme.colors
+  Column(
+    modifier = Modifier.padding(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Icon(
+      imageVector = Icons.Rounded.WarningAmber,
+      contentDescription = null,
+      tint = colors.cameraAccent,
+      modifier = Modifier.size(30.dp),
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+      text = message,
+      style = MaterialTheme.typography.bodyMedium,
+      color = colors.textPrimary,
+      textAlign = TextAlign.Center,
+    )
+  }
+}

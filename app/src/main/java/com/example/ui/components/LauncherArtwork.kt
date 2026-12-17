@@ -1,0 +1,654 @@
+package com.example.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.LruCache
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.DataSource
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
+import com.example.model.AppItem
+import com.example.model.PreviewArtKind
+import com.example.model.PreviewItem
+import com.example.ui.theme.ViturTheme
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+object ViturImageLoader {
+  @Volatile private var instance: ImageLoader? = null
+
+  fun get(context: Context): ImageLoader {
+    instance?.let { return it }
+    return synchronized(this) {
+      instance
+        ?: ImageLoader.Builder(context.applicationContext)
+          .fetcherDispatcher(Dispatchers.IO.limitedParallelism(3))
+          .decoderDispatcher(Dispatchers.Default.limitedParallelism(2))
+          .bitmapConfig(Bitmap.Config.RGB_565)
+          .memoryCache {
+            MemoryCache.Builder(context.applicationContext)
+              .maxSizePercent(0.25)
+              .build()
+          }
+          .diskCache {
+            DiskCache.Builder()
+              .directory(File(context.applicationContext.cacheDir, "vitur_image_cache"))
+              .maxSizeBytes(250L * 1024L * 1024L)
+              .build()
+          }
+          .respectCacheHeaders(false)
+          .crossfade(false)
+          .build()
+          .also { instance = it }
+    }
+  }
+}
+
+private data class CachedAppArtwork(
+  val bitmap: ImageBitmap,
+  val isBanner: Boolean,
+)
+
+private object AppIconBitmapCache {
+  val cache = LruCache<String, CachedAppArtwork>(160)
+}
+
+suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
+  withContext(Dispatchers.IO) {
+    val pm = context.packageManager
+    for (app in apps) {
+      val pkg = app.packageName ?: continue
+      if (AppIconBitmapCache.cache.get(pkg) != null) continue
+      runCatching {
+        val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
+        val art =
+          if (banner != null) {
+            CachedAppArtwork(
+              bitmap = banner.toBitmap(width = 320, height = 180).asImageBitmap(),
+              isBanner = true,
+            )
+          } else {
+            val icon = pm.getApplicationIcon(pkg)
+            CachedAppArtwork(
+              bitmap = icon.toBitmap(width = 144, height = 144).asImageBitmap(),
+              isBanner = false,
+            )
+          }
+        AppIconBitmapCache.cache.put(pkg, art)
+      }
+    }
+  }
+
+suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
+  withContext(Dispatchers.IO) {
+    if (previews.size <= 3) return@withContext
+    // Let visible cards 0..2 decode and present cleanly before preloading upcoming cards
+    delay(480L)
+    val loader = ViturImageLoader.get(context)
+    previews.drop(3).take(12).forEach { preview ->
+      val primary = preview.imageUrl?.takeIf { it.isNotBlank() }
+      if (primary != null) {
+        runCatching {
+          val req =
+            ImageRequest.Builder(context)
+              .data(primary)
+              .size(360, 202)
+              .scale(Scale.FILL)
+              .precision(Precision.INEXACT)
+              .bitmapConfig(Bitmap.Config.RGB_565)
+              .diskCachePolicy(CachePolicy.ENABLED)
+              .memoryCachePolicy(CachePolicy.ENABLED)
+              .build()
+          loader.enqueue(req)
+        }
+        delay(45L)
+      }
+    }
+  }
+
+@Composable
+fun AppTileArtwork(
+  app: AppItem,
+  modifier: Modifier = Modifier,
+  showLabelInside: Boolean = true,
+) {
+  if (app.isCamera) {
+    CameraTileArt(modifier)
+  } else if (app.packageName != null) {
+    InstalledAppTileArt(app = app, showLabelInside = showLabelInside, modifier = modifier)
+  } else {
+    when (app.presetKey) {
+      "smarttube" -> SmartTubeTileArt(modifier)
+      "lampa" -> LampaTileArt(modifier)
+      "kinopoisk" -> KinopoiskTileArt(modifier)
+      "tv_bro" -> TvBroTileArt(modifier)
+      "live_tv" -> LiveTvTileArt(modifier)
+      else -> InstalledAppTileArt(app = app, showLabelInside = showLabelInside, modifier = modifier)
+    }
+  }
+}
+
+@Composable
+private fun SmartTubeTileArt(modifier: Modifier) {
+  val bgBrush = remember { Brush.verticalGradient(listOf(Color(0xFF42474F), Color(0xFF282C33))) }
+  val badgeBrush = remember { Brush.verticalGradient(listOf(Color(0xFFF43F5E), Color(0xFFDC2626))) }
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(width = 68.dp, height = 44.dp)
+          .clip(RoundedCornerShape(9.dp))
+          .background(badgeBrush),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = "S",
+        color = Color.White,
+        fontSize = 26.sp,
+        fontWeight = FontWeight.ExtraBold,
+      )
+    }
+    Box(
+      modifier =
+        Modifier.align(Alignment.BottomCenter)
+          .padding(bottom = 10.dp)
+          .size(width = 32.dp, height = 3.dp)
+          .clip(RoundedCornerShape(2.dp))
+          .background(Color(0xFF991B1B))
+    )
+  }
+}
+
+@Composable
+private fun LampaTileArt(modifier: Modifier) {
+  val bgBrush = remember { Brush.linearGradient(listOf(Color(0xFF171A24), Color(0xFF232734))) }
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Canvas(modifier = Modifier.size(32.dp)) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+          color = Color.White.copy(alpha = 0.25f),
+          radius = size.minDimension * 0.46f,
+          center = center,
+          style = Stroke(width = 2.5.dp.toPx()),
+        )
+        drawCircle(
+          color = Color.White.copy(alpha = 0.55f),
+          radius = size.minDimension * 0.30f,
+          center = center,
+          style = Stroke(width = 2.5.dp.toPx()),
+        )
+        drawCircle(
+          color = Color.White,
+          radius = size.minDimension * 0.14f,
+          center = center,
+        )
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = "LAMPA",
+        color = Color.White,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Light,
+        letterSpacing = 1.5.sp,
+      )
+    }
+  }
+}
+
+@Composable
+private fun KinopoiskTileArt(modifier: Modifier) {
+  val bgBrush = remember {
+    Brush.linearGradient(
+      listOf(Color(0xFF0A0A0C), Color(0xFF3E180B), Color(0xFFEA580C), Color(0xFFF59E0B))
+    )
+  }
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(
+        text = "КИНОПОИСК",
+        color = Color.White,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = 0.3.sp,
+      )
+      Spacer(modifier = Modifier.size(2.dp))
+      Text(
+        text = "Яндекс Плюс",
+        color = Color(0xFFFDE68A),
+        fontSize = 9.sp,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
+  }
+}
+
+@Composable
+private fun TvBroTileArt(modifier: Modifier) {
+  val bgBrush = remember {
+    Brush.linearGradient(listOf(Color(0xFF101935), Color(0xFF1E293B), Color(0xFF3B1D36)))
+  }
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(
+        text = "TV",
+        color = Color(0xFFFACC15),
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Black,
+      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          text = "BRO",
+          color = Color(0xFF60A5FA),
+          fontSize = 16.sp,
+          fontWeight = FontWeight.ExtraBold,
+          letterSpacing = 1.0.sp,
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+          imageVector = Icons.Rounded.Public,
+          contentDescription = null,
+          tint = Color(0xFFF97316),
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun LiveTvTileArt(modifier: Modifier) {
+  val bgBrush = remember { Brush.linearGradient(listOf(Color(0xFF60A5FA), Color(0xFF93C5FD))) }
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(
+        imageVector = Icons.Rounded.LiveTv,
+        contentDescription = null,
+        tint = Color.White,
+        modifier = Modifier.size(28.dp),
+      )
+      Spacer(modifier = Modifier.width(7.dp))
+      Text(
+        text = "LIVE TV",
+        color = Color.White,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.6.sp,
+      )
+    }
+  }
+}
+
+@Composable
+private fun CameraTileArt(modifier: Modifier) {
+  val colors = ViturTheme.colors
+  val bgBrush =
+    remember(colors.heroGradientStart, colors.heroGradientMid, colors.backgroundMid) {
+      Brush.linearGradient(
+        listOf(colors.backgroundDeep, colors.heroGradientStart, colors.backgroundMid)
+      )
+    }
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+    ) {
+      Box(
+        modifier =
+          Modifier.size(34.dp)
+            .clip(CircleShape)
+            .background(colors.cameraAccent.copy(alpha = 0.22f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Videocam,
+          contentDescription = null,
+          tint = colors.cameraAccent,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      Spacer(modifier = Modifier.width(7.dp))
+      Column {
+        Text(
+          text = "Camera",
+          color = colors.textPrimary,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Box(
+            modifier = Modifier.size(5.dp).clip(CircleShape).background(colors.liveRed)
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = "LIVE",
+            color = colors.glowAccent,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun InstalledAppTileArt(
+  app: AppItem,
+  showLabelInside: Boolean = true,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val colors = ViturTheme.colors
+  val pkg = app.packageName
+  val cachedInitial = remember(pkg) { pkg?.let { AppIconBitmapCache.cache.get(it) } }
+
+  val artwork =
+    if (cachedInitial != null) {
+      cachedInitial
+    } else {
+      produceState<CachedAppArtwork?>(initialValue = null, key1 = pkg) {
+        if (pkg == null) {
+          value = null
+          return@produceState
+        }
+        AppIconBitmapCache.cache.get(pkg)?.let {
+          value = it
+          return@produceState
+        }
+        val loaded =
+          withContext(Dispatchers.IO) {
+            runCatching {
+                val pm = context.packageManager
+                val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
+                if (banner != null) {
+                  CachedAppArtwork(
+                    bitmap = banner.toBitmap(width = 320, height = 180).asImageBitmap(),
+                    isBanner = true,
+                  )
+                } else {
+                  val icon = pm.getApplicationIcon(pkg)
+                  CachedAppArtwork(
+                    bitmap = icon.toBitmap(width = 144, height = 144).asImageBitmap(),
+                    isBanner = false,
+                  )
+                }
+              }
+              .getOrNull()
+          }
+        if (loaded != null) {
+          AppIconBitmapCache.cache.put(pkg, loaded)
+        }
+        value = loaded
+      }.value
+    }
+
+  val art = artwork
+  // Avoid allocating and shading a full-card gradient behind opaque banners or glass library cards
+  val containerModifier =
+    if (art != null && (art.isBanner || !showLabelInside)) {
+      modifier
+    } else {
+      val bgBrush =
+        remember(colors.cardGradientStart, colors.cardGradientEnd, colors.backgroundMid) {
+          Brush.linearGradient(
+            listOf(colors.cardGradientEnd, colors.cardGradientStart, colors.backgroundMid)
+          )
+        }
+      modifier.background(bgBrush)
+    }
+
+  Box(
+    modifier = containerModifier,
+    contentAlignment = Alignment.Center,
+  ) {
+    when {
+      art != null && art.isBanner -> {
+        Image(
+          bitmap = art.bitmap,
+          contentDescription = app.title,
+          contentScale = ContentScale.Crop,
+          filterQuality = FilterQuality.Low,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+      art != null && !showLabelInside -> {
+        Image(
+          bitmap = art.bitmap,
+          contentDescription = app.title,
+          contentScale = ContentScale.Fit,
+          filterQuality = FilterQuality.Low,
+          modifier =
+            Modifier.size(56.dp)
+              .drawBehind {
+                drawRoundRect(
+                  color = Color(0x14FFFFFF),
+                  cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                )
+              }
+              .padding(5.dp),
+        )
+      }
+      art != null -> {
+        Row(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Image(
+            bitmap = art.bitmap,
+            contentDescription = app.title,
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.Low,
+            modifier = Modifier.size(38.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = app.title,
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      else -> {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Tv,
+            contentDescription = null,
+            tint = colors.glowAccent,
+            modifier = Modifier.size(26.dp),
+          )
+          if (showLabelInside) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = app.title,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun PreviewCardBackdrop(preview: PreviewItem, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val colors = ViturTheme.colors
+  var useFallback by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
+  var allFailed by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
+
+  val activeUrl =
+    when {
+      allFailed -> null
+      useFallback -> preview.fallbackImageUrl?.takeIf { it.isNotBlank() }
+      else -> preview.imageUrl?.takeIf { it.isNotBlank() } ?: preview.fallbackImageUrl?.takeIf { it.isNotBlank() }
+    }
+
+  val fallbackBrush =
+    remember(preview.accentStartHex, preview.accentEndHex, colors.cardGradientStart, colors.cardGradientEnd) {
+      if (preview.accentStartHex == 0xFF0F294A && preview.accentEndHex == 0xFF1E3A8A) {
+        Brush.linearGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
+      } else {
+        Brush.linearGradient(listOf(Color(preview.accentStartHex), Color(preview.accentEndHex)))
+      }
+    }
+
+  Box(modifier = modifier.background(colors.surfaceGlass)) {
+    if (activeUrl != null) {
+      val imageLoader = remember(context) { ViturImageLoader.get(context) }
+      val imageRequest =
+        remember(activeUrl, context) {
+          ImageRequest.Builder(context)
+            .data(activeUrl)
+            .size(360, 202)
+            .scale(Scale.FILL)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .allowHardware(true)
+            .build()
+        }
+      AsyncImage(
+        model = imageRequest,
+        imageLoader = imageLoader,
+        contentDescription = preview.title,
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.Low,
+        onError = {
+          if (!useFallback && !preview.fallbackImageUrl.isNullOrBlank() && preview.fallbackImageUrl != activeUrl) {
+            useFallback = true
+          } else {
+            allFailed = true
+          }
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else {
+      Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        when (preview.artKind) {
+          PreviewArtKind.FIREPLACE -> {
+            drawCircle(
+              color = Color(0xFFEA580C).copy(alpha = 0.55f),
+              center = Offset(size.width * 0.5f, size.height * 0.7f),
+              radius = size.width * 0.36f,
+            )
+            drawRoundRect(
+              color = Color(0xFF451A03),
+              topLeft = Offset(size.width * 0.2f, size.height * 0.72f),
+              size = Size(size.width * 0.6f, size.height * 0.14f),
+              cornerRadius = CornerRadius(10f, 10f),
+            )
+          }
+          else -> {
+            drawCircle(
+              color = Color.White.copy(alpha = 0.10f),
+              radius = size.width * 0.30f,
+              center = Offset(size.width * 0.76f, size.height * 0.26f),
+            )
+            drawCircle(
+              color = Color.White.copy(alpha = 0.06f),
+              radius = size.width * 0.22f,
+              center = Offset(size.width * 0.2f, size.height * 0.8f),
+            )
+          }
+        }
+      }
+      Icon(
+        imageVector = Icons.Rounded.Movie,
+        contentDescription = null,
+        tint = Color.White.copy(alpha = 0.22f),
+        modifier = Modifier.align(Alignment.Center).size(38.dp),
+      )
+    }
+  }
+}

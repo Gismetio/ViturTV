@@ -1,0 +1,6 @@
+{
+  "name": "Vitur TV",
+  "description": "Android TV launcher with dynamic video previews, customizable favorites dock, HDMI inputs, and live security camera stream.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

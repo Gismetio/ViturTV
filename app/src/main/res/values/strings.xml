@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vitur TV</string>
+    <string name="brand_aero">Vitur TV</string>
+    <string name="tab_home">Главная</string>
+    <string name="tab_apps">Приложения</string>
+    <string name="action_settings">Настройки</string>
+    <string name="section_for_you">Для тебя</string>
+    <string name="hint_open">Открыть</string>
+    <string name="hint_hold_ok">Удерживать OK • Настроить плитку</string>
+    <string name="camera_title">Camera</string>
+    <string name="camera_subtitle">Видеонаблюдение • Прямой эфир</string>
+    <string name="camera_live_badge">LIVE</string>
+    <string name="camera_fullscreen_hint">Нажмите OK для полноэкранного режима</string>
+    <string name="camera_connecting">Подключение к камере…</string>
+    <string name="camera_error_title">Поток камеры недоступен</string>
+    <string name="camera_retry">Повторить</string>
+    <string name="camera_exit_fullscreen">Закрыть</string>
+    <string name="apps_title">Все приложения</string>
+    <string name="apps_search_hint">Поиск приложений…</string>
+    <string name="apps_add_to_favorites">В избранное</string>
+    <string name="apps_remove_from_favorites">Убрать из избранного</string>
+    <string name="tile_config_title">Настроить плитку</string>
+    <string name="tile_move_left">Сдвинуть влево</string>
+    <string name="tile_move_right">Сдвинуть вправо</string>
+    <string name="tile_replace">Заменить приложение</string>
+    <string name="tile_remove">Убрать из избранного</string>
+    <string name="tile_add_new">Добавить в избранное</string>
+    <string name="settings_title">Настройки Vitur TV</string>
+    <string name="weather_city_label">Город для погоды</string>
+    <string name="camera_url_label">URL потока камеры</string>
+    <string name="hdmi_waiting">Ожидание сигнала</string>
+    <string name="hdmi_connected">Подключён</string>
+    <string name="quick_apps_subtitle">Вся библиотека</string>
+    <string name="quick_settings_subtitle">Быстрый доступ</string>
+</resources>
