@@ -1537,7 +1537,7 @@ fun CameraSelectionDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  val pageSize = 4
+  val pageSize = 6
   val totalPages = ((cameras.size - 1).coerceAtLeast(0) / pageSize) + 1
   var currentPage by remember { mutableIntStateOf(0) }
   if (currentPage >= totalPages) {
@@ -1565,17 +1565,17 @@ fun CameraSelectionDialog(
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 720.dp)
-          .fillMaxWidth(0.92f)
-          .heightIn(max = 580.dp)
+        Modifier.widthIn(max = 780.dp)
+          .fillMaxWidth(0.94f)
+          .heightIn(max = 620.dp)
           .testTag("camera_selection_dialog"),
       shape = RoundedCornerShape(24.dp),
       color = colors.surfaceElevated,
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1660,18 +1660,18 @@ fun CameraSelectionDialog(
             }
           }
           else -> {
-            val rows = pageCameras.chunked(2)
+            val rows = pageCameras.chunked(3)
             Column(
               modifier = Modifier.fillMaxWidth(),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               rows.forEachIndexed { rowIdx, rowItems ->
                 Row(
                   modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                   rowItems.forEachIndexed { colIdx, camera ->
-                    val globalIndex = startIdx + rowIdx * 2 + colIdx
+                    val globalIndex = startIdx + rowIdx * 3 + colIdx
                     val isFirstOnPage = rowIdx == 0 && colIdx == 0
                     CameraSelectionTile(
                       camera = camera,
@@ -1683,7 +1683,7 @@ fun CameraSelectionDialog(
                           .then(if (isFirstOnPage) Modifier.focusRequester(firstTileFocusRequester) else Modifier),
                     )
                   }
-                  if (rowItems.size == 1) {
+                  repeat(3 - rowItems.size) {
                     Spacer(modifier = Modifier.weight(1f))
                   }
                 }
@@ -1748,7 +1748,7 @@ private fun CameraSelectionTile(
       targetValue =
         when {
           active -> colors.borderFocus
-          isSelected -> Color(0xFF22C55E).copy(alpha = 0.78f)
+          isSelected -> Color(0xFF22C55E).copy(alpha = 0.88f)
           else -> colors.borderSubtle
         },
       label = "cam_select_tile_border",
@@ -1757,7 +1757,7 @@ private fun CameraSelectionTile(
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 112.dp)
+        .defaultMinSize(minHeight = 132.dp)
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
@@ -1781,74 +1781,69 @@ private fun CameraSelectionTile(
           onClick = onClick,
         )
         .testTag("camera_select_item_${camera.id}"),
-    shape = RoundedCornerShape(16.dp),
+    shape = RoundedCornerShape(14.dp),
     color =
       when {
         active -> colors.surfaceGlassStrong
-        isSelected -> colors.surfaceGlassStrong.copy(alpha = 0.86f)
+        isSelected -> colors.surfaceGlassStrong.copy(alpha = 0.88f)
         else -> colors.surfaceGlass
       },
     border =
       BorderStroke(
-        width = if (active) 3.dp else if (isSelected) 1.8.dp else 1.dp,
+        width = if (active) 2.5.dp else if (isSelected) 1.6.dp else 1.dp,
         color = borderColor,
       ),
   ) {
-    Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-      Box(
-        modifier =
-          Modifier.align(Alignment.TopStart)
-            .size(18.dp)
-            .clip(CircleShape)
-            .background(
-              if (isSelected) Color(0xFF22C55E) else Color.White.copy(alpha = 0.14f)
-            )
-            .border(
-              width = 1.5.dp,
-              color = if (isSelected) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.32f),
-              shape = CircleShape,
-            )
-            .testTag("camera_selected_dot_${camera.id}"),
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Text(
+        text = "Камера №$displayIndex",
+        color = if (isSelected) Color(0xFF4ADE80) else colors.textSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
 
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(84.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(
+              width = if (isSelected) 1.5.dp else 1.dp,
+              color = if (isSelected) Color(0xFF22C55E) else colors.borderSubtle,
+              shape = RoundedCornerShape(10.dp),
+            ),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Videocam,
-            contentDescription = null,
-            tint = if (isSelected) Color(0xFF22C55E) else colors.cameraAccent,
-            modifier = Modifier.size(20.dp),
-          )
-          Text(
-            text = camera.title,
-            color = if (active) Color.White else colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+        CameraStreamSurface(
+          resolution = StreamResolution(url = camera.streamUrl, kind = StreamKind.EXOPLAYER_HLS),
+          isMuted = true,
+          reloadNonce = 0,
+          useTextureView = true,
+          modifier = Modifier.fillMaxSize(),
+        )
+
+        if (isSelected) {
+          Box(
+            modifier =
+              Modifier.align(Alignment.TopStart)
+                .padding(6.dp)
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF22C55E)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Check,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(10.dp),
+            )
+          }
         }
-        Text(
-          text = "Камера №$displayIndex • HLS поток",
-          color = colors.textSecondary,
-          style = MaterialTheme.typography.bodySmall,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = if (isSelected) "Выбрана для вывода на главный экран" else "Нажмите OK для выбора",
-          color = if (isSelected) Color(0xFF4ADE80) else colors.textMuted,
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
       }
     }
   }

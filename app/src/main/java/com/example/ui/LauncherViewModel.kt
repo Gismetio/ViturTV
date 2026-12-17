@@ -1002,7 +1002,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun openCameraFullscreen() {
     if (settingsFlow.value.disableCamera) return
     isCameraFullscreen.value = true
-    probeCameraStream(force = false)
+    val currentRes = cameraResolution.value
+    if (currentRes.kind == StreamKind.EXOPLAYER_HLS || currentRes.kind == StreamKind.EXOPLAYER_MEDIA) {
+      // Already probed and loaded — keep active stream resolution instantly
+    } else {
+      probeCameraStream(force = false)
+    }
   }
 
   fun closeCameraFullscreen() {
