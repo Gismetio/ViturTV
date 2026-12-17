@@ -63,7 +63,15 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.maxHeapSize = "1536m"
+        it.jvmArgs("-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

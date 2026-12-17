@@ -22,7 +22,17 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      - name: Cache Android SDK components
+        uses: actions/cache@v4
+        id: cache-android-sdk
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-36
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+          key: ${{ runner.os }}-android-sdk-36-36.0.0
+
       - name: Install Android SDK components
+        if: steps.cache-android-sdk.outputs.cache-hit != 'true'
         run: |
           SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMGR="$SDKROOT/cmdline-tools/latest/bin/sdkmanager"
