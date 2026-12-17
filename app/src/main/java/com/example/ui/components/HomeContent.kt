@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1276,6 +1277,7 @@ private fun FavoritesDockBar(
       modifier = Modifier.fillMaxWidth().height(12.dp).offset(y = (-6).dp).align(Alignment.TopCenter),
     )
   }
+}
 }
 
 @Composable
