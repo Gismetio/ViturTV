@@ -1528,16 +1528,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val app = getApplication<Application>()
     val opened =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val packageUri = Uri.parse("package:${app.packageName}")
         runCatching {
-            val intent =
-              Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                data = Uri.parse("package:${app.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-              }
-            app.startActivity(intent)
+          app.startActivity(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri)
+              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          )
+          true
+        }.getOrElse {
+          runCatching {
+            app.startActivity(
+              Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
             true
+          }.getOrElse {
+            runCatching {
+              app.startActivity(
+                Intent(Settings.ACTION_SECURITY_SETTINGS)
+                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              )
+              true
+            }.getOrDefault(false)
           }
-          .getOrDefault(false)
+        }
       } else {
         false
       }

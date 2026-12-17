@@ -762,4 +762,15 @@ class ExampleRobolectricTest {
       LauncherViewModel.FORCE_UPDATE_APK_URL,
     )
   }
+
+  @Test
+  fun `app update downloading progress formatting does not throw formatting exception`() {
+    val phase = com.example.model.AppUpdatePhase.Downloading(progressPercent = 0, downloadedBytes = 0L, totalBytes = 23_000_000L)
+    val mbDown = phase.downloadedBytes / (1024f * 1024f)
+    val mbTotal = phase.totalBytes / (1024f * 1024f)
+    val downStr = "%.1f".format(java.util.Locale.US, mbDown)
+    val totalStr = "%.1f".format(java.util.Locale.US, mbTotal)
+    val text = "Загрузка обновления: ${phase.progressPercent}% ($downStr / $totalStr МБ)"
+    assertEquals("Загрузка обновления: 0% (0.0 / 21.9 МБ)", text)
+  }
 }

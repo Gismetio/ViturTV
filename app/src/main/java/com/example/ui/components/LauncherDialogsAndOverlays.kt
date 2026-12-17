@@ -2337,19 +2337,22 @@ fun AppUpdateDialog(
           is AppUpdatePhase.Downloading -> {
             val mbDown = phase.downloadedBytes / (1024f * 1024f)
             val mbTotal = phase.totalBytes / (1024f * 1024f)
+            val downStr = "%.1f".format(java.util.Locale.US, mbDown)
+            val totalStr = "%.1f".format(java.util.Locale.US, mbTotal)
             Text(
               text =
                 if (phase.totalBytes > 0L) {
-                  "Загрузка обновления: ${phase.progressPercent}% (%.1f / %.1f МБ)".format(mbDown, mbTotal)
+                  "Загрузка обновления: ${phase.progressPercent}% ($downStr / $totalStr МБ)"
                 } else {
-                  "Загрузка обновления: %.1f МБ".format(mbDown)
+                  "Загрузка обновления: $downStr МБ"
                 },
               color = colors.textSecondary,
               style = MaterialTheme.typography.bodyMedium,
             )
             if (phase.totalBytes > 0L) {
+              val progressFraction = (phase.progressPercent / 100f).coerceIn(0f, 1f)
               LinearProgressIndicator(
-                progress = { (phase.progressPercent / 100f).coerceIn(0f, 1f) },
+                progress = { progressFraction },
                 color = colors.glowAccent,
                 trackColor = colors.surfaceGlass,
                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
