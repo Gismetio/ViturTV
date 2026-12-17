@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -67,11 +69,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.model.AppItem
 import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.Job
@@ -197,8 +201,22 @@ fun AppsLibraryScreen(
     val availableGridHeight = (maxHeight - footerHeight - verticalPad).coerceAtLeast(220.dp)
     val cardHeight = ((availableGridHeight - rowSpacing * (rows - 1)) / rows).coerceAtLeast(72.dp)
 
+    val density = LocalDensity.current
+    val pageShiftPx = remember { Animatable(0f) }
+    var prevPage by remember { mutableIntStateOf(currentPage) }
+
+    LaunchedEffect(currentPage) {
+      val delta = currentPage - prevPage
+      prevPage = currentPage
+      if (delta != 0) {
+        val startOffset = with(density) { (if (delta > 0) 24.dp else -24.dp).toPx() }
+        pageShiftPx.snapTo(startOffset)
+        pageShiftPx.animateTo(0f, tween(durationMillis = 125, easing = FastOutSlowInEasing))
+      }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+      Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
         // Transient 1dp bridge node active ONLY during page transitions so focus never escapes to top bar
         Box(
           modifier =
@@ -215,6 +233,7 @@ fun AppsLibraryScreen(
           Column(
             modifier =
               Modifier.fillMaxSize()
+                .graphicsLayer { translationY = pageShiftPx.value }
                 .padding(horizontal = 6.dp, vertical = 6.dp)
                 .focusGroup()
                 .testTag("apps_library_grid"),
@@ -422,21 +441,33 @@ private fun AppLibraryCard(
   val focusProgress by
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing),
       label = "app_card_focus",
     )
+  val sheenProgress = remember { Animatable(0f) }
+  LaunchedEffect(active) {
+    if (active) {
+      sheenProgress.snapTo(0f)
+      sheenProgress.animateTo(1f, tween(durationMillis = 270, easing = FastOutSlowInEasing))
+    } else {
+      sheenProgress.snapTo(0f)
+    }
+  }
   val glassBg = colors.surfaceGlass
   val glassStrongBg = colors.surfaceGlassStrong
   val subtleBorder = colors.borderSubtle
   val focusBorder = colors.borderFocus
+  val glowAccent = colors.glowAccent
 
   Box(
     modifier =
       modifier
+        .zIndex(if (active) 1f else 0f)
         .graphicsLayer {
-          val s = 1f + 0.042f * focusProgress
+          val s = 1f + 0.045f * focusProgress
           scaleX = s
           scaleY = s
+          translationY = -3.dp.toPx() * focusProgress
           shape = AppCardShape
           clip = true
         }
@@ -445,6 +476,12 @@ private fun AppLibraryCard(
         }
         .drawWithContent {
           drawContent()
+          drawFocusSheen(
+            sheenProgress = sheenProgress.value,
+            focusProgress = focusProgress,
+            accentColor = glowAccent,
+            maxSheenAlpha = 0.22f,
+          )
           val cornerPx = 14.dp.toPx()
           val strokePx = (1.dp + 1.5.dp * focusProgress).toPx()
           drawRoundRect(

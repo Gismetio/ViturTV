@@ -381,6 +381,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                   onOpenHdmiConfig = viewModel::openHdmiConfig,
                   onOpenWifiSettings = viewModel::openWifiSettings,
                   onAdjustVolume = viewModel::adjustVolume,
+                  onStopVolumeAdjust = viewModel::cancelPendingVolumeAdjust,
                   onHomeBack = viewModel::resetHomeToFirstFavorite,
                 )
               }

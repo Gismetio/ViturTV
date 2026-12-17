@@ -775,3 +775,60 @@ fun PreviewCardBackdrop(
     }
   }
 }
+
+/**
+ * Pure draw-phase diagonal glass sheen sweep & top edge highlight.
+ * Zero recompositions, zero layout passes, and zero per-frame allocations when idle.
+ */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFocusSheen(
+  sheenProgress: Float,
+  focusProgress: Float,
+  accentColor: Color,
+  maxSheenAlpha: Float = 0.22f,
+) {
+  if (focusProgress > 0.01f) {
+    // Subtle luminous top rim highlight while focused
+    drawRect(
+      brush =
+        Brush.horizontalGradient(
+          colors =
+            listOf(
+              Color.Transparent,
+              accentColor.copy(alpha = 0.42f * focusProgress),
+              Color.White.copy(alpha = 0.36f * focusProgress),
+              accentColor.copy(alpha = 0.42f * focusProgress),
+              Color.Transparent,
+            )
+        ),
+      topLeft = Offset.Zero,
+      size = Size(size.width, 2.5.dp.toPx()),
+    )
+  }
+
+  if (sheenProgress in 0.005f..0.995f) {
+    val envelope = kotlin.math.sin(sheenProgress * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+    val alpha = maxSheenAlpha * envelope
+    if (alpha > 0.004f) {
+      val bandWidth = size.width * 0.48f
+      val travelStart = -bandWidth
+      val travelEnd = size.width + bandWidth
+      val cx = travelStart + (travelEnd - travelStart) * sheenProgress
+      drawRect(
+        brush =
+          Brush.linearGradient(
+            colors =
+              listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = alpha * 0.65f),
+                accentColor.copy(alpha = alpha * 0.85f),
+                Color.White.copy(alpha = alpha * 0.65f),
+                Color.Transparent,
+              ),
+            start = Offset(cx - bandWidth * 0.5f, 0f),
+            end = Offset(cx + bandWidth * 0.5f, size.height),
+          )
+      )
+    }
+  }
+}
+

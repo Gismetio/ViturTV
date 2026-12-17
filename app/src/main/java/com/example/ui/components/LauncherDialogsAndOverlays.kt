@@ -9,9 +9,11 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -93,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1556,7 +1560,9 @@ fun CameraSelectionDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  val pageSize = 6
+  val columns = 2
+  val rowsPerPage = 2
+  val pageSize = columns * rowsPerPage // 4 cameras per page (2x2 large format)
   val totalPages = ((cameras.size - 1).coerceAtLeast(0) / pageSize) + 1
   var currentPage by remember { mutableIntStateOf(0) }
   if (currentPage >= totalPages) {
@@ -1564,13 +1570,13 @@ fun CameraSelectionDialog(
   }
 
   val startIdx = currentPage * pageSize
-  val pageCameras = cameras.drop(startIdx).take(pageSize)
+  val pageCameras = remember(cameras, startIdx) { cameras.drop(startIdx).take(pageSize) }
   val selectedSet = remember(selectedIds) { selectedIds.toSet() }
-  val firstTileFocusRequester = remember { FocusRequester() }
+  val firstTileFocusRequester = remember(currentPage) { FocusRequester() }
   val doneFocusRequester = remember { FocusRequester() }
 
   LaunchedEffect(cameras.isEmpty(), isLoading, currentPage) {
-    delay(100L)
+    delay(90L)
     if (pageCameras.isNotEmpty()) {
       runCatching { firstTileFocusRequester.requestFocus() }
     } else if (!isLoading) {
@@ -1584,17 +1590,18 @@ fun CameraSelectionDialog(
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 780.dp)
-          .fillMaxWidth(0.94f)
-          .heightIn(max = 620.dp)
+        Modifier.widthIn(max = 960.dp)
+          .fillMaxWidth(0.95f)
+          .fillMaxHeight(0.92f)
+          .heightIn(max = 660.dp)
           .testTag("camera_selection_dialog"),
       shape = RoundedCornerShape(24.dp),
       color = colors.surfaceElevated,
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
-        modifier = Modifier.padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1605,7 +1612,8 @@ fun CameraSelectionDialog(
             Text(
               text = "Выбор камер",
               color = colors.textPrimary,
-              style = MaterialTheme.typography.headlineMedium,
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.Bold,
             )
             Text(
               text =
@@ -1634,7 +1642,7 @@ fun CameraSelectionDialog(
         when {
           isLoading && cameras.isEmpty() -> {
             Box(
-              modifier = Modifier.fillMaxWidth().height(230.dp),
+              modifier = Modifier.weight(1f).fillMaxWidth(),
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -1656,7 +1664,7 @@ fun CameraSelectionDialog(
           }
           cameras.isEmpty() -> {
             Box(
-              modifier = Modifier.fillMaxWidth().height(230.dp),
+              modifier = Modifier.weight(1f).fillMaxWidth(),
               contentAlignment = Alignment.Center,
             ) {
               Column(
@@ -1679,31 +1687,39 @@ fun CameraSelectionDialog(
             }
           }
           else -> {
-            val rows = pageCameras.chunked(3)
-            Column(
-              modifier = Modifier.fillMaxWidth(),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              rows.forEachIndexed { rowIdx, rowItems ->
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  rowItems.forEachIndexed { colIdx, camera ->
-                    val globalIndex = startIdx + rowIdx * 3 + colIdx
-                    val isFirstOnPage = rowIdx == 0 && colIdx == 0
-                    CameraSelectionTile(
-                      camera = camera,
-                      displayIndex = globalIndex + 1,
-                      isSelected = camera.id in selectedSet,
-                      onClick = { onToggleCamera(camera.id) },
-                      modifier =
-                        Modifier.weight(1f)
-                          .then(if (isFirstOnPage) Modifier.focusRequester(firstTileFocusRequester) else Modifier),
-                    )
-                  }
-                  repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
+            key(currentPage) {
+              Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                for (rowIdx in 0 until rowsPerPage) {
+                  Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    for (colIdx in 0 until columns) {
+                      val localIndex = rowIdx * columns + colIdx
+                      val camera = pageCameras.getOrNull(localIndex)
+                      if (camera != null) {
+                        val globalIndex = startIdx + localIndex
+                        val isFirstOnPage = localIndex == 0
+                        CameraSelectionTile(
+                          camera = camera,
+                          displayIndex = globalIndex + 1,
+                          isSelected = camera.id in selectedSet,
+                          onClick = { onToggleCamera(camera.id) },
+                          modifier =
+                            Modifier.weight(1f)
+                              .fillMaxHeight()
+                              .then(
+                                if (isFirstOnPage) Modifier.focusRequester(firstTileFocusRequester)
+                                else Modifier
+                              ),
+                        )
+                      } else {
+                        Spacer(modifier = Modifier.weight(1f).fillMaxHeight())
+                      }
+                    }
                   }
                 }
               }
@@ -1758,25 +1774,20 @@ private fun CameraSelectionTile(
   val active = isFocused || isHovered
   val scale by
     animateFloatAsState(
-      targetValue = if (active) 1.03f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      targetValue = if (active) 1.022f else 1f,
+      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
       label = "cam_select_tile_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          isSelected -> Color(0xFF22C55E).copy(alpha = 0.88f)
-          else -> colors.borderSubtle
-        },
-      label = "cam_select_tile_border",
-    )
+  val borderColor =
+    when {
+      active -> colors.borderFocus
+      isSelected -> Color(0xFF22C55E).copy(alpha = 0.88f)
+      else -> colors.borderSubtle
+    }
 
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 132.dp)
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
@@ -1800,7 +1811,7 @@ private fun CameraSelectionTile(
           onClick = onClick,
         )
         .testTag("camera_select_item_${camera.id}"),
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(16.dp),
     color =
       when {
         active -> colors.surfaceGlassStrong
@@ -1809,13 +1820,13 @@ private fun CameraSelectionTile(
       },
     border =
       BorderStroke(
-        width = if (active) 2.5.dp else if (isSelected) 1.6.dp else 1.dp,
+        width = if (active) 3.dp else if (isSelected) 1.8.dp else 1.dp,
         color = borderColor,
       ),
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
       Text(
         text = "Камера №$displayIndex",
@@ -1828,13 +1839,13 @@ private fun CameraSelectionTile(
 
       Box(
         modifier =
-          Modifier.fillMaxWidth()
-            .height(84.dp)
-            .clip(RoundedCornerShape(10.dp))
+          Modifier.weight(1f)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .border(
-              width = if (isSelected) 1.5.dp else 1.dp,
+              width = if (isSelected) 1.8.dp else 1.dp,
               color = if (isSelected) Color(0xFF22C55E) else colors.borderSubtle,
-              shape = RoundedCornerShape(10.dp),
+              shape = RoundedCornerShape(12.dp),
             ),
       ) {
         CameraStreamSurface(
@@ -1849,8 +1860,8 @@ private fun CameraSelectionTile(
           Box(
             modifier =
               Modifier.align(Alignment.TopStart)
-                .padding(6.dp)
-                .size(16.dp)
+                .padding(8.dp)
+                .size(22.dp)
                 .clip(CircleShape)
                 .background(Color(0xFF22C55E)),
             contentAlignment = Alignment.Center,
@@ -1859,7 +1870,7 @@ private fun CameraSelectionTile(
               imageVector = Icons.Rounded.Check,
               contentDescription = null,
               tint = Color.White,
-              modifier = Modifier.size(10.dp),
+              modifier = Modifier.size(14.dp),
             )
           }
         }
@@ -2824,19 +2835,15 @@ private fun PermissionStatusPillButton(
   val scale by
     animateFloatAsState(
       targetValue = if (active) 1.045f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
       label = "perm_pill_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          allGranted -> Color(0xFF4ADE80)
-          else -> Color(0xFFF87171)
-        },
-      label = "perm_pill_border",
-    )
+  val borderColor =
+    when {
+      active -> colors.borderFocus
+      allGranted -> Color(0xFF4ADE80)
+      else -> Color(0xFFF87171)
+    }
   val bgBrush =
     remember(allGranted, active) {
       when {
@@ -2928,21 +2935,17 @@ private fun DialogPillButton(
   val active = enabled && (isFocused || isHovered)
   val scale by
     animateFloatAsState(
-      targetValue = if (active) 1.05f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      targetValue = if (active) 1.04f else 1f,
+      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
       label = "dialog_pill_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          primary -> colors.glowAccent.copy(alpha = 0.65f)
-          accentOutline -> colors.glowAccent.copy(alpha = 0.55f)
-          else -> colors.borderSubtle
-        },
-      label = "dialog_pill_border",
-    )
+  val borderColor =
+    when {
+      active -> colors.borderFocus
+      primary -> colors.glowAccent.copy(alpha = 0.65f)
+      accentOutline -> colors.glowAccent.copy(alpha = 0.55f)
+      else -> colors.borderSubtle
+    }
   val bgBrush =
     remember(active, primary, colors) {
       when {

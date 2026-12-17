@@ -18,6 +18,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Immutable
@@ -45,6 +46,9 @@ import com.example.ui.components.preloadAppArtworks
 import com.example.ui.components.preloadCarouselImages
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -186,6 +190,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private val systemVolume = MutableStateFlow(70)
   private var volumeReceiver: BroadcastReceiver? = null
+  private var volumeAdjustJob: Job? = null
+  private var volumeSyncJob: Job? = null
+  private val volumeSessionToken = AtomicInteger(0)
+  private val isVolumeDispatchInFlight = AtomicBoolean(false)
+  private val lastVolumeDispatchMs = AtomicLong(0L)
+  private val lastVolumeCompletedMs = AtomicLong(0L)
+  @Volatile private var cachedMaxMusicVolume: Int = 15
 
   private val connectivityManager: ConnectivityManager? =
     runCatching {
@@ -556,12 +567,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
   }
 
-  private fun updateSystemVolume() {
-    val am = audioManager ?: return
+  private fun readSystemVolumePercentNow(): Int? {
+    val am = audioManager ?: return null
     val max = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15)
+    if (max > 0) cachedMaxMusicVolume = max
     val cur = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(10)
-    val percent = if (max > 0) ((cur.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 50
-    systemVolume.value = percent
+    return if (max > 0) ((cur.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 50
+  }
+
+  private fun updateSystemVolume() {
+    if (audioManager == null) return
+    viewModelScope.launch(Dispatchers.IO) {
+      val percent = readSystemVolumePercentNow() ?: return@launch
+      systemVolume.value = percent
+    }
   }
 
   private fun registerVolumeMonitor() {
@@ -569,7 +588,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val receiver =
       object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-          updateSystemVolume()
+          val streamType =
+            intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", AudioManager.STREAM_MUSIC)
+              ?: AudioManager.STREAM_MUSIC
+          if (streamType != AudioManager.STREAM_MUSIC) return
+          // Avoid overwriting optimistic UI mid-command; final sync runs right after CEC completes
+          if (isVolumeDispatchInFlight.get()) return
+          val reportedIndex = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1) ?: -1
+          val max = cachedMaxMusicVolume
+          if (reportedIndex >= 0 && max > 0) {
+            systemVolume.value = ((reportedIndex.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+          } else {
+            updateSystemVolume()
+          }
         }
       }
     volumeReceiver = receiver
@@ -579,24 +610,76 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
-  fun adjustVolume(deltaPercent: Int) {
+  fun adjustVolume(deltaPercent: Int, isRepeat: Boolean = false) {
     val am = audioManager ?: return
+    val now = SystemClock.uptimeMillis()
+    // Never queue a second HDMI-ARC/CEC volume IPC while one is still in flight — prevents runaway soundbar ramping
+    if (isVolumeDispatchInFlight.get()) return
+    val minIntervalMs = if (isRepeat) 170L else 45L
+    if (now - lastVolumeDispatchMs.get() < minIntervalMs) return
+    if (isRepeat && now - lastVolumeCompletedMs.get() < 110L) return
+    if (!isVolumeDispatchInFlight.compareAndSet(false, true)) return
+
+    lastVolumeDispatchMs.set(now)
     val direction = if (deltaPercent > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-    runCatching {
-      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
-    }
-    updateSystemVolume()
+    val stepPercent = (100f / cachedMaxMusicVolume.coerceAtLeast(10)).roundToInt().coerceIn(2, 10)
+    val signedStep = if (deltaPercent > 0) stepPercent else -stepPercent
+    systemVolume.value = (systemVolume.value + signedStep).coerceIn(0, 100)
+
+    val token = volumeSessionToken.get()
+    volumeSyncJob?.cancel()
+    volumeAdjustJob =
+      viewModelScope.launch(Dispatchers.IO) {
+        try {
+          if (volumeSessionToken.get() != token) return@launch
+          runCatching {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+          }
+          lastVolumeCompletedMs.set(SystemClock.uptimeMillis())
+          if (volumeSessionToken.get() == token) {
+            readSystemVolumePercentNow()?.let { actual ->
+              systemVolume.value = actual
+            }
+          }
+        } finally {
+          isVolumeDispatchInFlight.set(false)
+        }
+      }
+  }
+
+  fun cancelPendingVolumeAdjust() {
+    val token = volumeSessionToken.incrementAndGet()
+    volumeAdjustJob?.cancel()
+    volumeAdjustJob = null
+    volumeSyncJob?.cancel()
+    // Re-sync actual soundbar/system volume briefly after exit so the pill stays accurate
+    volumeSyncJob =
+      viewModelScope.launch(Dispatchers.IO) {
+        delay(160L)
+        if (volumeSessionToken.get() == token && !isVolumeDispatchInFlight.get()) {
+          readSystemVolumePercentNow()?.let { actual ->
+            systemVolume.value = actual
+          }
+        }
+      }
   }
 
   fun showSystemVolumeUi() {
     val am = audioManager ?: return
-    runCatching {
-      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+      }
+      readSystemVolumePercentNow()?.let { actual ->
+        systemVolume.value = actual
+      }
     }
-    updateSystemVolume()
   }
 
   override fun onCleared() {
+    volumeSessionToken.incrementAndGet()
+    volumeAdjustJob?.cancel()
+    volumeSyncJob?.cancel()
     runCatching { tvInputManager?.unregisterCallback(tvInputCallback) }
     runCatching { connectivityManager?.unregisterNetworkCallback(wifiNetworkCallback) }
     runCatching {

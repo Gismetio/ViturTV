@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -76,10 +77,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.model.PreviewItem
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
@@ -220,11 +223,31 @@ fun AppVideoPreviewRow(
     onHomeBack()
   }
 
+  val density = LocalDensity.current
+  val rowShiftPx = remember { Animatable(0f) }
+  var prevWindowStart by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
+
+  LaunchedEffect(windowStart, isFastScrolling) {
+    val delta = windowStart - prevWindowStart
+    prevWindowStart = windowStart
+    if (delta != 0) {
+      if (isFastScrolling) {
+        rowShiftPx.snapTo(0f)
+      } else {
+        val startOffset = with(density) { (if (delta > 0) 44.dp else -44.dp).toPx() }
+        rowShiftPx.snapTo(startOffset)
+        rowShiftPx.animateTo(0f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
+      }
+    }
+  }
+
   LaunchedEffect(homeResetTick) {
     if (homeResetTick > lastHandledResetTick) {
       lastHandledResetTick = homeResetTick
       fastScrollSettleJob?.cancel()
       isFastScrolling = false
+      rowShiftPx.snapTo(0f)
+      prevWindowStart = 0
       windowStart = 0
       localFocusedIndex = 0
       lastActivePreviewId = null
@@ -362,11 +385,11 @@ fun AppVideoPreviewRow(
       (maxHeight - textBlockHeight - verticalPad * 2f).coerceAtLeast(96.dp)
     val mediaHeight = minOf(availableMediaHeight, cardWidth * 9f / 16f)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
       Row(
         modifier =
           Modifier.fillMaxSize()
-            .clipToBounds()
+            .graphicsLayer { translationX = rowShiftPx.value }
             .padding(horizontal = horizontalPad, vertical = verticalPad)
             .focusGroup()
             .onFocusChanged {
@@ -551,28 +574,45 @@ private fun PreviewVideoCard(
   val focusProgress by
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
       label = "preview_card_focus",
     )
+  val sheenProgress = remember { Animatable(0f) }
+  LaunchedEffect(active) {
+    if (active) {
+      sheenProgress.snapTo(0f)
+      sheenProgress.animateTo(1f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+    } else {
+      sheenProgress.snapTo(0f)
+    }
+  }
   val subtleBorder = colors.borderSubtle
   val focusBorder = colors.borderFocus
+  val glowAccent = colors.glowAccent
 
   val showVideo = isVideoActive && canAutoplay && !item.videoUrl.isNullOrBlank() && !videoFailed
 
-  Column(modifier = modifier) {
+  Column(modifier = modifier.zIndex(if (active) 1f else 0f)) {
     Box(
       modifier =
         Modifier.fillMaxWidth()
           .height(mediaHeight)
           .graphicsLayer {
-            val s = 1f + 0.028f * focusProgress
+            val s = 1f + 0.030f * focusProgress
             scaleX = s
             scaleY = s
+            translationY = -2.dp.toPx() * focusProgress
             shape = PreviewMediaShape
             clip = true
           }
           .drawWithContent {
             drawContent()
+            drawFocusSheen(
+              sheenProgress = sheenProgress.value,
+              focusProgress = focusProgress,
+              accentColor = glowAccent,
+              maxSheenAlpha = 0.16f,
+            )
             val strokePx = (1.dp + 2.dp * focusProgress).toPx()
             val cornerPx = 14.dp.toPx()
             drawRoundRect(
