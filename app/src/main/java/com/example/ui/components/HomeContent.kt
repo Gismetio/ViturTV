@@ -67,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -92,6 +93,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -1374,17 +1376,19 @@ private fun FavoriteAppTile(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val directlyFocused = isFocused || isHovered
-  val focusProgress by
+  var everFocused by remember { mutableStateOf(false) }
+  val focusProgressState =
     animateFloatAsState(
       targetValue = if (directlyFocused) 1f else 0f,
-      animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
       label = "dock_tile_focus",
     )
   val sheenProgress = remember { Animatable(0f) }
   LaunchedEffect(directlyFocused) {
     if (directlyFocused) {
+      everFocused = true
       sheenProgress.snapTo(0f)
-      sheenProgress.animateTo(1f, tween(durationMillis = 270, easing = FastOutSlowInEasing))
+      sheenProgress.animateTo(1f, tween(durationMillis = 210, easing = FastOutSlowInEasing))
     } else {
       sheenProgress.snapTo(0f)
     }
@@ -1397,7 +1401,7 @@ private fun FavoriteAppTile(
       colors.borderSubtle
     }
   val focusBorderColor = if (isLightArtwork) Color(0xFF0F172A) else colors.borderFocus
-  val baseBorderDp = if (isSelected) 1.5f else 1f
+  val baseBorderDp = if (isSelected) 1.5.dp else 1.dp
   val sheenAccent = if (isLightArtwork) Color.White else colors.glowAccent
 
   Box(
@@ -1405,40 +1409,15 @@ private fun FavoriteAppTile(
       modifier
         .zIndex(if (directlyFocused) 1f else 0f)
         .graphicsLayer {
-          val s = 1f + 0.048f * focusProgress
+          val p = focusProgressState.value
+          val s = 1f + 0.048f * p
           scaleX = s
           scaleY = s
-          translationY = -3.dp.toPx() * focusProgress
+          translationY = -3.dp.toPx() * p
           shape = DockTileShape
           clip = true
         }
-        .drawWithContent {
-          drawContent()
-          if (focusProgress > 0.01f && !isLightArtwork) {
-            drawRect(color = Color.White.copy(alpha = 0.06f * focusProgress))
-          }
-          drawFocusSheen(
-            sheenProgress = sheenProgress.value,
-            focusProgress = focusProgress,
-            accentColor = sheenAccent,
-            maxSheenAlpha = if (isLightArtwork) 0.24f else 0.22f,
-          )
-          val cornerPx = 13.dp.toPx()
-          val strokePx =
-            (baseBorderDp + ((if (isLightArtwork) 3.5f else 2.5f) - baseBorderDp) * focusProgress).dp.toPx()
-          if (isLightArtwork && focusProgress > 0.01f) {
-            drawRoundRect(
-              color = colors.glowAccent.copy(alpha = 0.9f * focusProgress),
-              cornerRadius = CornerRadius(cornerPx, cornerPx),
-              style = Stroke(width = strokePx + 2.5.dp.toPx()),
-            )
-          }
-          drawRoundRect(
-            color = lerp(baseBorderColor, focusBorderColor, focusProgress),
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = Stroke(width = strokePx),
-          )
-        }
+        .border(width = baseBorderDp, color = baseBorderColor, shape = DockTileShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (it.isFocused) {
@@ -1521,6 +1500,19 @@ private fun FavoriteAppTile(
         .testTag("fav_tile_${app.id}")
   ) {
     AppTileArtwork(app = app, modifier = Modifier.fillMaxSize())
+    if (everFocused) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        sheenProgressState = sheenProgress.asState(),
+        cornerRadius = 13.dp,
+        accentColor = sheenAccent,
+        borderColor = focusBorderColor,
+        borderWidth = if (isLightArtwork) 3.5.dp else 2.5.dp,
+        focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
+        outerHaloColor = if (isLightArtwork) colors.glowAccent.copy(alpha = 0.9f) else null,
+        maxSheenAlpha = if (isLightArtwork) 0.24f else 0.22f,
+      )
+    }
   }
 }
 
@@ -1729,16 +1721,18 @@ private fun VolumeQuickPillItem(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   var isVolumeEditMode by remember { mutableStateOf(false) }
-  var lastRepeatDispatchMs by remember { mutableLongStateOf(0L) }
+  val volumeScope = rememberCoroutineScope()
+  var holdRepeatJob by remember { mutableStateOf<Job?>(null) }
+  var heldDirection by remember { mutableIntStateOf(0) }
   val active = isFocused || isHovered
-  val scale by
+  val scaleState =
     animateFloatAsState(
       targetValue = if (isVolumeEditMode) 1.05f else if (active) 1.03f else 1f,
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
       label = "volume_pill_scale",
     )
 
-  val fillFraction by
+  val fillFractionState =
     animateFloatAsState(
       targetValue = (volumePercent.coerceIn(0, 100) / 100f),
       animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
@@ -1787,11 +1781,30 @@ private fun VolumeQuickPillItem(
     }
   val pillBorderDp = if (isVolumeEditMode) 3.dp else if (active) 2.5.dp else 1.dp
 
+  fun stopHoldRepeat() {
+    holdRepeatJob?.cancel()
+    holdRepeatJob = null
+    heldDirection = 0
+  }
+
   fun exitVolumeEditMode() {
+    stopHoldRepeat()
     if (isVolumeEditMode) {
       isVolumeEditMode = false
-      lastRepeatDispatchMs = 0L
       onStopVolumeAdjust()
+    }
+  }
+
+  BackHandler(enabled = isVolumeEditMode) {
+    exitVolumeEditMode()
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      stopHoldRepeat()
+      if (isVolumeEditMode) {
+        onStopVolumeAdjust()
+      }
     }
   }
 
@@ -1800,30 +1813,14 @@ private fun VolumeQuickPillItem(
       modifier
         .height(48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
           shape = DockTileShape
           clip = true
         }
-        .drawBehind {
-          drawRect(color = pillBg)
-          val clampedFill = fillFraction.coerceIn(0f, 1f)
-          if (clampedFill > 0.005f) {
-            drawRect(
-              brush = fillBrush,
-              size = Size(width = size.width * clampedFill, height = size.height),
-            )
-          }
-        }
-        .drawWithContent {
-          drawContent()
-          val cornerPx = 13.dp.toPx()
-          drawRoundRect(
-            color = pillBorderColor,
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = Stroke(width = pillBorderDp.toPx()),
-          )
-        }
+        .background(pillBg)
+        .border(width = pillBorderDp, color = pillBorderColor, shape = DockTileShape)
         .focusProperties {
           if (isVolumeEditMode) {
             left = FocusRequester.Cancel
@@ -1861,21 +1858,26 @@ private fun VolumeQuickPillItem(
                       exitVolumeEditMode()
                     } else {
                       isVolumeEditMode = true
-                      lastRepeatDispatchMs = 0L
+                      stopHoldRepeat()
                     }
                   }
                   true
                 }
                 isVolumeEditMode && (key == Key.DirectionLeft || key == Key.DirectionRight) -> {
                   val delta = if (key == Key.DirectionRight) 5 else -5
-                  val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
-                  val now = SystemClock.uptimeMillis()
-                  if (!isRepeat) {
-                    lastRepeatDispatchMs = now
+                  // Ignore noisy OS/remote KeyDown auto-repeat bursts; use deterministic holdRepeatJob instead
+                  if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    stopHoldRepeat()
+                    heldDirection = delta
                     onAdjustVolume(delta, false)
-                  } else if (now - lastRepeatDispatchMs >= 175L) {
-                    lastRepeatDispatchMs = now
-                    onAdjustVolume(delta, true)
+                    holdRepeatJob =
+                      volumeScope.launch {
+                        delay(340L)
+                        while (isVolumeEditMode && heldDirection == delta) {
+                          onAdjustVolume(delta, true)
+                          delay(130L)
+                        }
+                      }
                   }
                   true
                 }
@@ -1894,7 +1896,7 @@ private fun VolumeQuickPillItem(
                 // Consume KeyUp for OK so Compose clickable doesn't immediately flip edit mode back
                 isOk -> true
                 isVolumeEditMode && (key == Key.DirectionLeft || key == Key.DirectionRight) -> {
-                  lastRepeatDispatchMs = 0L
+                  stopHoldRepeat()
                   onStopVolumeAdjust()
                   true
                 }
@@ -1912,11 +1914,22 @@ private fun VolumeQuickPillItem(
               exitVolumeEditMode()
             } else {
               isVolumeEditMode = true
-              lastRepeatDispatchMs = 0L
+              stopHoldRepeat()
             }
           },
         ),
   ) {
+    // Pure GPU-scaled fill bar (zero draw-phase invalidations while animating volume)
+    Spacer(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            scaleX = fillFractionState.value.coerceIn(0f, 1f)
+            transformOrigin = TransformOrigin(0f, 0.5f)
+          }
+          .background(fillBrush)
+    )
+
     Row(
       modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
       verticalAlignment = Alignment.CenterVertically,

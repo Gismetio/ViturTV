@@ -570,18 +570,23 @@ private fun PreviewVideoCard(
   val latestOnHoverChanged by rememberUpdatedState(onHoverChanged)
   val latestOnClick by rememberUpdatedState(onClick)
   val active = isFocused || isHovered
+  var everFocused by remember { mutableStateOf(false) }
 
-  val focusProgress by
+  val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
       label = "preview_card_focus",
     )
   val sheenProgress = remember { Animatable(0f) }
-  LaunchedEffect(active) {
-    if (active) {
+  LaunchedEffect(active, deferNetworkLoad) {
+    if (active && !deferNetworkLoad) {
+      everFocused = true
       sheenProgress.snapTo(0f)
-      sheenProgress.animateTo(1f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+      sheenProgress.animateTo(1f, tween(durationMillis = 200, easing = FastOutSlowInEasing))
+    } else if (active) {
+      everFocused = true
+      sheenProgress.snapTo(0f)
     } else {
       sheenProgress.snapTo(0f)
     }
@@ -598,29 +603,15 @@ private fun PreviewVideoCard(
         Modifier.fillMaxWidth()
           .height(mediaHeight)
           .graphicsLayer {
-            val s = 1f + 0.030f * focusProgress
+            val p = focusProgressState.value
+            val s = 1f + 0.030f * p
             scaleX = s
             scaleY = s
-            translationY = -2.dp.toPx() * focusProgress
+            translationY = -2.dp.toPx() * p
             shape = PreviewMediaShape
             clip = true
           }
-          .drawWithContent {
-            drawContent()
-            drawFocusSheen(
-              sheenProgress = sheenProgress.value,
-              focusProgress = focusProgress,
-              accentColor = glowAccent,
-              maxSheenAlpha = 0.16f,
-            )
-            val strokePx = (1.dp + 2.dp * focusProgress).toPx()
-            val cornerPx = 14.dp.toPx()
-            drawRoundRect(
-              color = lerp(subtleBorder, focusBorder, focusProgress),
-              cornerRadius = CornerRadius(cornerPx, cornerPx),
-              style = Stroke(width = strokePx),
-            )
-          }
+          .border(width = 1.dp, color = subtleBorder, shape = PreviewMediaShape)
           .focusRequester(focusRequester)
           .focusProperties {
             left = FocusRequester.Cancel
@@ -738,6 +729,18 @@ private fun PreviewVideoCard(
             modifier = Modifier.size(14.dp),
           )
         }
+      }
+
+      if (everFocused) {
+        FocusHighlightOverlay(
+          focusProgressState = focusProgressState,
+          sheenProgressState = sheenProgress.asState(),
+          cornerRadius = 14.dp,
+          accentColor = glowAccent,
+          borderColor = focusBorder,
+          borderWidth = 3.dp,
+          maxSheenAlpha = 0.16f,
+        )
       }
     }
 

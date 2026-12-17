@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
@@ -438,17 +439,19 @@ private fun AppLibraryCard(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgress by
+  var everFocused by remember { mutableStateOf(false) }
+  val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
       label = "app_card_focus",
     )
   val sheenProgress = remember { Animatable(0f) }
   LaunchedEffect(active) {
     if (active) {
+      everFocused = true
       sheenProgress.snapTo(0f)
-      sheenProgress.animateTo(1f, tween(durationMillis = 270, easing = FastOutSlowInEasing))
+      sheenProgress.animateTo(1f, tween(durationMillis = 210, easing = FastOutSlowInEasing))
     } else {
       sheenProgress.snapTo(0f)
     }
@@ -464,32 +467,16 @@ private fun AppLibraryCard(
       modifier
         .zIndex(if (active) 1f else 0f)
         .graphicsLayer {
-          val s = 1f + 0.045f * focusProgress
+          val p = focusProgressState.value
+          val s = 1f + 0.045f * p
           scaleX = s
           scaleY = s
-          translationY = -3.dp.toPx() * focusProgress
+          translationY = -3.dp.toPx() * p
           shape = AppCardShape
           clip = true
         }
-        .drawBehind {
-          drawRect(color = lerp(glassBg, glassStrongBg, focusProgress))
-        }
-        .drawWithContent {
-          drawContent()
-          drawFocusSheen(
-            sheenProgress = sheenProgress.value,
-            focusProgress = focusProgress,
-            accentColor = glowAccent,
-            maxSheenAlpha = 0.22f,
-          )
-          val cornerPx = 14.dp.toPx()
-          val strokePx = (1.dp + 1.5.dp * focusProgress).toPx()
-          drawRoundRect(
-            color = lerp(subtleBorder, focusBorder, focusProgress),
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = Stroke(width = strokePx),
-          )
-        }
+        .background(glassBg)
+        .border(width = 1.dp, color = subtleBorder, shape = AppCardShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) {
@@ -601,5 +588,18 @@ private fun AppLibraryCard(
       seed = app.id.hashCode(),
       modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
     )
+
+    if (everFocused) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        sheenProgressState = sheenProgress.asState(),
+        cornerRadius = 14.dp,
+        accentColor = glowAccent,
+        borderColor = focusBorder,
+        borderWidth = 2.5.dp,
+        focusFillColor = glassStrongBg.copy(alpha = 0.28f),
+        maxSheenAlpha = 0.22f,
+      )
+    }
   }
 }

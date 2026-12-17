@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
@@ -194,9 +195,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var volumeSyncJob: Job? = null
   private val volumeSessionToken = AtomicInteger(0)
   private val isVolumeDispatchInFlight = AtomicBoolean(false)
+  private val awaitingVolumeAck = AtomicBoolean(false)
+  private val pendingTapDirection = AtomicInteger(0)
   private val lastVolumeDispatchMs = AtomicLong(0L)
-  private val lastVolumeCompletedMs = AtomicLong(0L)
+  private val lastVolumeAckMs = AtomicLong(0L)
   @Volatile private var cachedMaxMusicVolume: Int = 15
+  @Volatile private var cachedHdmiAudioOutput: Boolean = false
+  @Volatile private var lastAudioRouteCheckMs: Long = 0L
 
   private val connectivityManager: ConnectivityManager? =
     runCatching {
@@ -567,6 +572,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
   }
 
+  private fun refreshHdmiAudioOutputState(force: Boolean = false): Boolean {
+    val am = audioManager ?: return false
+    val now = SystemClock.uptimeMillis()
+    if (!force && now - lastAudioRouteCheckMs < 4_000L) {
+      return cachedHdmiAudioOutput
+    }
+    lastAudioRouteCheckMs = now
+    val hasHdmiAudio =
+      runCatching {
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        outputs.any { device ->
+          device.type == AudioDeviceInfo.TYPE_HDMI ||
+            device.type == AudioDeviceInfo.TYPE_HDMI_ARC ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+              device.type == AudioDeviceInfo.TYPE_HDMI_EARC)
+        }
+      }.getOrDefault(false)
+    cachedHdmiAudioOutput = hasHdmiAudio
+    return hasHdmiAudio
+  }
+
   private fun readSystemVolumePercentNow(): Int? {
     val am = audioManager ?: return null
     val max = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15)
@@ -578,6 +604,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private fun updateSystemVolume() {
     if (audioManager == null) return
     viewModelScope.launch(Dispatchers.IO) {
+      refreshHdmiAudioOutputState()
       val percent = readSystemVolumePercentNow() ?: return@launch
       systemVolume.value = percent
     }
@@ -592,14 +619,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", AudioManager.STREAM_MUSIC)
               ?: AudioManager.STREAM_MUSIC
           if (streamType != AudioManager.STREAM_MUSIC) return
-          // Avoid overwriting optimistic UI mid-command; final sync runs right after CEC completes
-          if (isVolumeDispatchInFlight.get()) return
+
+          val now = SystemClock.uptimeMillis()
+          lastVolumeAckMs.set(now)
+          val wasAwaiting = awaitingVolumeAck.getAndSet(false)
+
           val reportedIndex = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1) ?: -1
           val max = cachedMaxMusicVolume
           if (reportedIndex >= 0 && max > 0) {
             systemVolume.value = ((reportedIndex.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
           } else {
             updateSystemVolume()
+          }
+
+          // If a single deliberate follow-up tap was queued while waiting for the soundbar ACK, fire it now
+          if (wasAwaiting) {
+            val queuedDir = pendingTapDirection.getAndSet(0)
+            if (queuedDir != 0) {
+              dispatchSingleVolumeStep(queuedDir)
+            }
           }
         }
       }
@@ -611,32 +649,66 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun adjustVolume(deltaPercent: Int, isRepeat: Boolean = false) {
-    val am = audioManager ?: return
+    if (audioManager == null) return
+    val dirSign = if (deltaPercent >= 0) 1 else -1
     val now = SystemClock.uptimeMillis()
-    // Never queue a second HDMI-ARC/CEC volume IPC while one is still in flight — prevents runaway soundbar ramping
-    if (isVolumeDispatchInFlight.get()) return
-    val minIntervalMs = if (isRepeat) 170L else 45L
-    if (now - lastVolumeDispatchMs.get() < minIntervalMs) return
-    if (isRepeat && now - lastVolumeCompletedMs.get() < 110L) return
+    val isHdmiArc = cachedHdmiAudioOutput
+    val ackTimeoutMs = if (isHdmiArc) 300L else 90L
+    val minStepIntervalMs =
+      if (isHdmiArc) {
+        if (isRepeat) 260L else 180L
+      } else {
+        if (isRepeat) 85L else 45L
+      }
+
+    // Expire stale ACK wait if the soundbar doesn't report status back (e.g. at 0%/100% or CEC-only bar)
+    if (awaitingVolumeAck.get() && now - lastVolumeDispatchMs.get() >= ackTimeoutMs) {
+      awaitingVolumeAck.set(false)
+    }
+
+    val busy =
+      isVolumeDispatchInFlight.get() ||
+        awaitingVolumeAck.get() ||
+        (now - lastVolumeDispatchMs.get() < minStepIntervalMs)
+
+    if (busy) {
+      // Never stack repeat commands into HdmiControlService's CEC queue!
+      // For a deliberate single tap, coalesce at most 1 follow-up tap (canceled immediately on OK/KeyUp).
+      if (!isRepeat) {
+        pendingTapDirection.set(dirSign)
+      }
+      return
+    }
+
+    pendingTapDirection.set(0)
+    dispatchSingleVolumeStep(dirSign)
+  }
+
+  private fun dispatchSingleVolumeStep(dirSign: Int) {
+    val am = audioManager ?: return
     if (!isVolumeDispatchInFlight.compareAndSet(false, true)) return
 
+    val now = SystemClock.uptimeMillis()
     lastVolumeDispatchMs.set(now)
-    val direction = if (deltaPercent > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+    awaitingVolumeAck.set(true)
+
+    val direction = if (dirSign > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
     val stepPercent = (100f / cachedMaxMusicVolume.coerceAtLeast(10)).roundToInt().coerceIn(2, 10)
-    val signedStep = if (deltaPercent > 0) stepPercent else -stepPercent
-    systemVolume.value = (systemVolume.value + signedStep).coerceIn(0, 100)
+    systemVolume.value = (systemVolume.value + dirSign * stepPercent).coerceIn(0, 100)
 
     val token = volumeSessionToken.get()
     volumeSyncJob?.cancel()
     volumeAdjustJob =
       viewModelScope.launch(Dispatchers.IO) {
         try {
+          val isHdmiArc = refreshHdmiAudioOutputState()
           if (volumeSessionToken.get() != token) return@launch
           runCatching {
             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
           }
-          lastVolumeCompletedMs.set(SystemClock.uptimeMillis())
-          if (volumeSessionToken.get() == token) {
+          // Do NOT read back getStreamVolume 2ms after dispatch on HDMI ARC — the soundbar replies via
+          // CEC <Report Audio Status> 150-300ms later; reading immediately snaps the pill bar backwards!
+          if (!isHdmiArc && volumeSessionToken.get() == token) {
             readSystemVolumePercentNow()?.let { actual ->
               systemVolume.value = actual
             }
@@ -644,19 +716,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } finally {
           isVolumeDispatchInFlight.set(false)
         }
+
+        // Schedule a fallback settle sync in case the soundbar doesn't emit VOLUME_CHANGED_ACTION
+        val settleDelay = if (cachedHdmiAudioOutput) 340L else 120L
+        volumeSyncJob?.cancel()
+        volumeSyncJob =
+          viewModelScope.launch(Dispatchers.IO) {
+            delay(settleDelay)
+            if (volumeSessionToken.get() == token) {
+              awaitingVolumeAck.set(false)
+              val queuedDir = pendingTapDirection.getAndSet(0)
+              if (queuedDir != 0) {
+                dispatchSingleVolumeStep(queuedDir)
+              } else if (!isVolumeDispatchInFlight.get()) {
+                readSystemVolumePercentNow()?.let { actual ->
+                  systemVolume.value = actual
+                }
+              }
+            }
+          }
       }
   }
 
   fun cancelPendingVolumeAdjust() {
     val token = volumeSessionToken.incrementAndGet()
+    pendingTapDirection.set(0)
+    awaitingVolumeAck.set(false)
     volumeAdjustJob?.cancel()
     volumeAdjustJob = null
     volumeSyncJob?.cancel()
     // Re-sync actual soundbar/system volume briefly after exit so the pill stays accurate
     volumeSyncJob =
       viewModelScope.launch(Dispatchers.IO) {
-        delay(160L)
+        delay(260L)
         if (volumeSessionToken.get() == token && !isVolumeDispatchInFlight.get()) {
+          refreshHdmiAudioOutputState(force = true)
           readSystemVolumePercentNow()?.let { actual ->
             systemVolume.value = actual
           }

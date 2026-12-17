@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -52,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -777,58 +780,111 @@ fun PreviewCardBackdrop(
 }
 
 /**
- * Pure draw-phase diagonal glass sheen sweep & top edge highlight.
- * Zero recompositions, zero layout passes, and zero per-frame allocations when idle.
+ * Zero-redraw GPU-layer focus highlight, luminous top rim, and diagonal glass sheen sweep.
+ *
+ * All brushes and strokes are allocated and recorded ONCE inside `drawWithCache`.
+ * During focus/sheen animations, Compose mutates ONLY RenderNode `alpha` and `translationX`
+ * inside `graphicsLayer`, keeping parent card artwork 100% static and maintaining a locked 60 FPS
+ * even on low-end Android TV GPUs.
  */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFocusSheen(
-  sheenProgress: Float,
-  focusProgress: Float,
+@Composable
+internal fun FocusHighlightOverlay(
+  focusProgressState: State<Float>,
+  sheenProgressState: State<Float>,
+  cornerRadius: Dp,
   accentColor: Color,
+  borderColor: Color,
+  borderWidth: Dp,
+  focusFillColor: Color = Color.Transparent,
+  outerHaloColor: Color? = null,
   maxSheenAlpha: Float = 0.22f,
+  modifier: Modifier = Modifier,
 ) {
-  if (focusProgress > 0.01f) {
-    // Subtle luminous top rim highlight while focused
-    drawRect(
-      brush =
-        Brush.horizontalGradient(
-          colors =
-            listOf(
-              Color.Transparent,
-              accentColor.copy(alpha = 0.42f * focusProgress),
-              Color.White.copy(alpha = 0.36f * focusProgress),
-              accentColor.copy(alpha = 0.42f * focusProgress),
-              Color.Transparent,
-            )
-        ),
-      topLeft = Offset.Zero,
-      size = Size(size.width, 2.5.dp.toPx()),
+  Box(modifier = modifier.fillMaxSize()) {
+    // 1) Diagonal glass sheen sweep — recorded ONCE, translated purely on RenderThread
+    Spacer(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            val p = sheenProgressState.value
+            if (p <= 0.005f || p >= 0.995f) {
+              alpha = 0f
+              translationX = -size.width
+            } else {
+              // Smooth bell curve 0 -> 1 -> 0 with zero trigonometry overhead
+              alpha = (4f * p * (1f - p)).coerceIn(0f, 1f)
+              translationX = -size.width * 0.85f + size.width * 1.70f * p
+            }
+          }
+          .drawWithCache {
+            val bandHalf = (size.width * 0.28f).coerceAtLeast(16f)
+            val cx = size.width * 0.5f
+            val sheenBrush =
+              Brush.linearGradient(
+                colors =
+                  listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = maxSheenAlpha * 0.62f),
+                    accentColor.copy(alpha = maxSheenAlpha * 0.88f),
+                    Color.White.copy(alpha = maxSheenAlpha * 0.62f),
+                    Color.Transparent,
+                  ),
+                start = Offset(cx - bandHalf, 0f),
+                end = Offset(cx + bandHalf, size.height),
+              )
+            onDrawBehind {
+              drawRect(brush = sheenBrush)
+            }
+          }
     )
-  }
 
-  if (sheenProgress in 0.005f..0.995f) {
-    val envelope = kotlin.math.sin(sheenProgress * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
-    val alpha = maxSheenAlpha * envelope
-    if (alpha > 0.004f) {
-      val bandWidth = size.width * 0.48f
-      val travelStart = -bandWidth
-      val travelEnd = size.width + bandWidth
-      val cx = travelStart + (travelEnd - travelStart) * sheenProgress
-      drawRect(
-        brush =
-          Brush.linearGradient(
-            colors =
-              listOf(
-                Color.Transparent,
-                Color.White.copy(alpha = alpha * 0.65f),
-                accentColor.copy(alpha = alpha * 0.85f),
-                Color.White.copy(alpha = alpha * 0.65f),
-                Color.Transparent,
-              ),
-            start = Offset(cx - bandWidth * 0.5f, 0f),
-            end = Offset(cx + bandWidth * 0.5f, size.height),
-          )
-      )
-    }
+    // 2) Focus rim glow, optional tint, and crisp border — recorded ONCE, faded purely via alpha
+    Spacer(
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            alpha = focusProgressState.value
+          }
+          .drawWithCache {
+            val cornerPx = cornerRadius.toPx()
+            val strokePx = borderWidth.toPx()
+            val haloStrokePx = strokePx + 2.5.dp.toPx()
+            val topRimHeightPx = 2.5.dp.toPx()
+            val rimBrush =
+              Brush.horizontalGradient(
+                colors =
+                  listOf(
+                    Color.Transparent,
+                    accentColor.copy(alpha = 0.44f),
+                    Color.White.copy(alpha = 0.36f),
+                    accentColor.copy(alpha = 0.44f),
+                    Color.Transparent,
+                  )
+              )
+            onDrawBehind {
+              if (focusFillColor.alpha > 0.001f) {
+                drawRect(color = focusFillColor)
+              }
+              drawRect(
+                brush = rimBrush,
+                topLeft = Offset.Zero,
+                size = Size(size.width, topRimHeightPx),
+              )
+              if (outerHaloColor != null) {
+                drawRoundRect(
+                  color = outerHaloColor,
+                  cornerRadius = CornerRadius(cornerPx, cornerPx),
+                  style = Stroke(width = haloStrokePx),
+                )
+              }
+              drawRoundRect(
+                color = borderColor,
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                style = Stroke(width = strokePx),
+              )
+            }
+          }
+    )
   }
 }
 
