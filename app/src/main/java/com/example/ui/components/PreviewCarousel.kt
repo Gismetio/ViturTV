@@ -116,6 +116,8 @@ fun PreviewSkeletonRow(
       (maxHeight - textBlockHeight - verticalPad * 2f).coerceAtLeast(96.dp)
     val mediaHeight = minOf(availableMediaHeight, cardWidth * 9f / 16f)
 
+    val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+    val skeletonShape = layoutTheme.previewShape
     Row(
       modifier =
         Modifier.fillMaxSize().padding(horizontal = horizontalPad, vertical = verticalPad),
@@ -127,8 +129,8 @@ fun PreviewSkeletonRow(
             modifier =
               Modifier.fillMaxWidth()
                 .height(mediaHeight)
-                .background(colors.surfaceGlass, PreviewMediaShape)
-                .border(1.dp, colors.borderSubtle, PreviewMediaShape)
+                .background(colors.surfaceGlass, skeletonShape)
+                .border(1.dp, colors.borderSubtle, skeletonShape)
           )
           Spacer(modifier = Modifier.height(7.dp))
           Box(
@@ -622,6 +624,10 @@ private fun PreviewVideoCard(
   val focusBorder = colors.borderFocus
   val glowAccent = colors.glowAccent
 
+  val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+  val cardShape = layoutTheme.previewShape
+  val cardCorner = layoutTheme.previewCornerRadius
+  val cardSmallCorner = if (layoutTheme.asymmetricShapes) 8.dp else cardCorner
   val showVideo = isVideoActive && canAutoplay && !item.videoUrl.isNullOrBlank() && !videoFailed
 
   Column(modifier = modifier.zIndex(if (active) 1f else 0f)) {
@@ -636,7 +642,7 @@ private fun PreviewVideoCard(
             scaleY = s
             translationY = -2.dp.toPx() * p
           }
-          .border(width = 1.dp, color = subtleBorder, shape = PreviewMediaShape)
+          .border(width = 1.dp, color = subtleBorder, shape = cardShape)
           .focusRequester(focusRequester)
           .focusProperties {
             left = FocusRequester.Cancel
@@ -687,7 +693,7 @@ private fun PreviewVideoCard(
           )
           .testTag("preview_card_${item.id}")
     ) {
-      Box(modifier = Modifier.fillMaxSize().clip(PreviewMediaShape)) {
+      Box(modifier = Modifier.fillMaxSize().clip(cardShape)) {
         if (showVideo) {
           Media3VideoBox(
             videoUrl = item.videoUrl!!,
@@ -714,7 +720,7 @@ private fun PreviewVideoCard(
         }
 
         NewYearSnowCap(
-          cornerRadius = 14.dp,
+          cornerRadius = cardCorner,
           modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
         )
 
@@ -760,10 +766,11 @@ private fun PreviewVideoCard(
 
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
-        cornerRadius = 14.dp,
+        cornerRadius = cardCorner,
+        smallCornerRadius = cardSmallCorner,
         accentColor = glowAccent,
         borderColor = focusBorder,
-        borderWidth = 3.dp,
+        borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
       )
     }
 

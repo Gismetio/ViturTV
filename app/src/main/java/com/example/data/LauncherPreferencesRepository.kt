@@ -66,6 +66,7 @@ data class LauncherSettings(
   val newYearMode: Boolean = false,
   val maxPreviews: Int = 15,
   val themeId: String = "standard",
+  val layoutThemeId: String = "standard",
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
   val showWeatherTab: Boolean = true,
@@ -91,6 +92,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     val ANIMATED_WEATHER = booleanPreferencesKey("animated_weather")
     val NEW_YEAR_MODE = booleanPreferencesKey("new_year_mode")
     val THEME_ID = stringPreferencesKey("app_theme_id")
+    val LAYOUT_THEME_ID = stringPreferencesKey("layout_theme_id")
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
     val SHOW_WEATHER_TAB = booleanPreferencesKey("show_weather_tab")
@@ -136,6 +138,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         newYearMode = prefs[Keys.NEW_YEAR_MODE] ?: false,
         maxPreviews = maxCount,
         themeId = prefs[Keys.THEME_ID]?.takeIf { it.isNotBlank() } ?: "standard",
+        layoutThemeId = prefs[Keys.LAYOUT_THEME_ID]?.takeIf { it.isNotBlank() } ?: "standard",
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
         showWeatherTab = prefs[Keys.SHOW_WEATHER_TAB] ?: true,
@@ -299,6 +302,11 @@ class LauncherPreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.THEME_ID] = cleanId }
   }
 
+  suspend fun updateLayoutThemeId(layoutThemeId: String) {
+    val cleanId = layoutThemeId.trim().ifEmpty { "standard" }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.LAYOUT_THEME_ID] = cleanId }
+  }
+
   suspend fun updateShowFpsCounter(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_FPS_COUNTER] = enabled }
   }
@@ -366,6 +374,7 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.ANIMATED_WEATHER] = true
       prefs[Keys.NEW_YEAR_MODE] = false
       prefs[Keys.THEME_ID] = "standard"
+      prefs[Keys.LAYOUT_THEME_ID] = "standard"
       prefs[Keys.SHOW_FPS_COUNTER] = false
       prefs[Keys.MUTE_NAV_SOUND] = false
       prefs[Keys.SHOW_WEATHER_TAB] = true

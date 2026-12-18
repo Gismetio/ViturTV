@@ -114,6 +114,7 @@ data class LauncherUiState(
   val isCameraSelectionOpen: Boolean = false,
   val isAboutOpen: Boolean = false,
   val isAppearanceOpen: Boolean = false,
+  val isThemesOpen: Boolean = false,
   val isAddTileDialogOpen: Boolean = false,
   val appUpdatePhase: AppUpdatePhase = AppUpdatePhase.Idle,
   val resumeFocusTick: Int = 0,
@@ -182,6 +183,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val isCameraSelectionOpen = MutableStateFlow(false)
   private val isAboutOpen = MutableStateFlow(false)
   private val isAppearanceOpen = MutableStateFlow(false)
+  private val isThemesOpen = MutableStateFlow(false)
   private val isAddTileDialogOpen = MutableStateFlow(false)
   private val appUpdatePhase = MutableStateFlow<AppUpdatePhase>(AppUpdatePhase.Idle)
   private val cachedGithubBuild = MutableStateFlow(initialSnapshot?.cachedGithubBuild)
@@ -470,6 +472,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           isCheckingGithubBuild = checking,
         )
       }
+      .combine(isThemesOpen) { state, themesOpen -> state.copy(isThemesOpen = themesOpen) }
       .stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -881,6 +884,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             hdmiOverrides = s.hdmiOverrides,
             appPreviewSources = s.appPreviewSources,
             themeId = s.themeId,
+            layoutThemeId = s.layoutThemeId,
             weatherCity = s.weatherCity,
             autoplayVideoPreviews = s.autoplayVideoPreviews,
             showTrailers = s.showTrailers,
@@ -1180,6 +1184,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isCameraSelectionOpen.value = false
     isAboutOpen.value = false
     isAppearanceOpen.value = false
+    isThemesOpen.value = false
     isAddTileDialogOpen.value = false
     when (val phase = appUpdatePhase.value) {
       is AppUpdatePhase.UpdateAvailablePrompt -> postponeAvailableUpdate()
@@ -1656,6 +1661,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun openWeatherSettings() {
     isSettingsOpen.value = false
     isAppearanceOpen.value = false
+    isThemesOpen.value = false
     isWeatherSettingsOpen.value = true
   }
 
@@ -1686,6 +1692,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
     isAppearanceOpen.value = false
+    isThemesOpen.value = false
     isCameraSettingsOpen.value = true
     if (cameraPlaylist.value.isEmpty() && !isCameraPlaylistLoading.value) {
       probeCameraStream(force = false)
@@ -1736,6 +1743,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false
+    isThemesOpen.value = false
     isAppearanceOpen.value = true
   }
 
@@ -1743,10 +1751,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isAppearanceOpen.value = false
   }
 
+  fun openThemes() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = true
+  }
+
+  fun closeThemes() {
+    isThemesOpen.value = false
+  }
+
   fun setThemeId(themeId: String) {
     viewModelScope.launch {
       prefsRepo.updateThemeId(themeId)
       showBanner("Тема оформления обновлена")
+    }
+  }
+
+  fun setLayoutThemeId(layoutThemeId: String) {
+    viewModelScope.launch {
+      prefsRepo.updateLayoutThemeId(layoutThemeId)
+      scheduleSnapshotPersist()
+      val label = com.example.ui.theme.layoutThemeForId(layoutThemeId).displayName
+      showBanner("Тема «$label» применена")
     }
   }
 
@@ -1859,6 +1888,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isCameraSettingsOpen.value ||
       isCameraSelectionOpen.value ||
       isAppearanceOpen.value ||
+      isThemesOpen.value ||
       isAddTileDialogOpen.value ||
       isAboutOpen.value
 

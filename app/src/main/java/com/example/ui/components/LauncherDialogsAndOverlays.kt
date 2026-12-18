@@ -155,7 +155,7 @@ import kotlinx.coroutines.delay
 val LocalOnHomeKey = compositionLocalOf<(() -> Unit)?> { null }
 
 @Composable
-private fun ViturDialog(
+internal fun ViturDialog(
   onDismissRequest: () -> Unit,
   properties: DialogProperties = DialogProperties(),
   content: @Composable () -> Unit,
@@ -407,52 +407,37 @@ private fun FeedModeChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
-      animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
-      label = "feed_chip_scale",
-    )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          selected -> colors.glowAccent
-          else -> colors.borderSubtle
-        },
-      label = "feed_chip_border",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      label = "feed_chip_focus",
     )
   val bgBrush =
     remember(
       selected,
-      active,
-      colors.glowAccent,
       colors.pillGradientStart,
       colors.pillGradientEnd,
       colors.cardGradientStart,
       colors.cardGradientEnd,
       colors.surfaceGlass,
     ) {
-      when {
-        selected && active ->
-          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
-        active ->
-          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-        selected ->
-          Brush.horizontalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
-        else ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+      if (selected) {
+        Brush.horizontalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
+      } else {
+        Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
       }
     }
+  val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle
 
   Surface(
     modifier =
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.04f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -474,50 +459,57 @@ private fun FeedModeChip(
         ),
     shape = RoundedCornerShape(14.dp),
     color = Color.Transparent,
-    border =
-      BorderStroke(
-        width = if (active) 2.5.dp else if (selected) 1.6.dp else 1.dp,
-        color = borderColor,
-      ),
+    border = BorderStroke(width = if (selected) 1.6.dp else 1.dp, color = baseBorder),
   ) {
-    Row(
-      modifier =
-        Modifier.background(bgBrush)
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      if (active || selected) {
-        Box(
-          modifier =
-            Modifier.width(3.dp)
-              .height(18.dp)
-              .clip(RoundedCornerShape(3.dp))
-              .background(if (active) Color.White else colors.glowAccent)
-        )
-      }
-      if (selected) {
-        Box(
-          modifier =
-            Modifier.size(18.dp)
-              .clip(CircleShape)
-              .background(if (active) Color.White.copy(alpha = 0.28f) else colors.glowAccent.copy(alpha = 0.24f)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Check,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(12.dp),
+    Box {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = colors.pillGradientStart.copy(alpha = 0.48f),
+        modifier = Modifier.matchParentSize(),
+      )
+      Row(
+        modifier =
+          Modifier.background(bgBrush)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (active || selected) {
+          Box(
+            modifier =
+              Modifier.width(3.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(if (active) Color.White else colors.glowAccent)
           )
         }
+        if (selected) {
+          Box(
+            modifier =
+              Modifier.size(18.dp)
+                .clip(CircleShape)
+                .background(if (active) Color.White.copy(alpha = 0.28f) else colors.glowAccent.copy(alpha = 0.24f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Check,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(12.dp),
+            )
+          }
+        }
+        Text(
+          text = label,
+          color = if (selected || active) Color.White else colors.textSecondary,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+        )
       }
-      Text(
-        text = label,
-        color = if (selected || active) Color.White else colors.textSecondary,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
-      )
     }
   }
 }
@@ -2799,16 +2791,11 @@ private fun SettingClickableItem(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.022f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-      label = "setting_click_scale",
-    )
-  val borderColor by
-    animateColorAsState(
-      targetValue = if (active) colors.borderFocus else colors.borderSubtle,
-      label = "setting_click_border",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "setting_click_focus",
     )
 
   Surface(
@@ -2816,8 +2803,9 @@ private fun SettingClickableItem(
       modifier
         .fillMaxWidth()
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.022f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(title) {
@@ -2838,61 +2826,72 @@ private fun SettingClickableItem(
           onClick = onClick,
         ),
     shape = RoundedCornerShape(14.dp),
-    color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass,
-    border = BorderStroke(width = if (active) 2.5.dp else 1.dp, color = borderColor),
+    color = colors.surfaceGlass,
+    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        modifier = Modifier.matchParentSize(),
+      )
       Row(
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Box(
-          modifier =
-            Modifier.size(36.dp)
-              .clip(CircleShape)
-              .background(if (active) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
-          contentAlignment = Alignment.Center,
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = if (active) Color.White else colors.glowAccent,
-            modifier = Modifier.size(20.dp),
+          Box(
+            modifier =
+              Modifier.size(36.dp)
+                .clip(CircleShape)
+                .background(if (active) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = icon,
+              contentDescription = title,
+              tint = if (active) Color.White else colors.glowAccent,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = title,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            )
+            Text(
+              text = value.ifBlank { hint },
+              color = if (value.isNotBlank()) colors.textSecondary else colors.textMuted,
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = if (active) colors.activePill else Color.White.copy(alpha = 0.08f),
+          modifier = Modifier.padding(start = 8.dp),
+        ) {
+          Text(
+            text = "Изменить (OK)",
+            color = if (active) Color.White else colors.glowAccent,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
           )
         }
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = title,
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-          )
-          Text(
-            text = value.ifBlank { hint },
-            color = if (value.isNotBlank()) colors.textSecondary else colors.textMuted,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (active) colors.activePill else Color.White.copy(alpha = 0.08f),
-        modifier = Modifier.padding(start = 8.dp),
-      ) {
-        Text(
-          text = "Изменить (OK)",
-          color = if (active) Color.White else colors.glowAccent,
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
       }
     }
   }
@@ -2909,42 +2908,30 @@ private fun PreviewCountChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.05f else if (selected) 1.015f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-      label = "count_chip_scale",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "count_chip_focus",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          selected -> colors.glowAccent
-          else -> colors.borderSubtle
-        },
-      label = "count_chip_border",
-    )
+  val baseScale = if (selected) 1.015f else 1f
   val bgBrush =
-    remember(selected, active, colors) {
-      when {
-        selected && active ->
-          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
-        selected ->
-          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-        active ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.cardGradientStart))
-        else ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+    remember(selected, colors) {
+      if (selected) {
+        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+      } else {
+        Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
       }
     }
+  val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle
 
   Surface(
     modifier =
       modifier
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = baseScale + (1.05f - baseScale) * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(count) {
@@ -2966,17 +2953,29 @@ private fun PreviewCountChip(
         ),
     shape = RoundedCornerShape(12.dp),
     color = Color.Transparent,
-    border = BorderStroke(width = if (active) 2.5.dp else if (selected) 1.5.dp else 1.dp, color = borderColor),
+    border = BorderStroke(width = if (selected) 1.5.dp else 1.dp, color = baseBorder),
   ) {
     Box(
-      modifier = Modifier.background(bgBrush).padding(vertical = 10.dp),
+      modifier = Modifier.background(bgBrush),
       contentAlignment = Alignment.Center,
     ) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 12.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor =
+          if (selected) colors.glowAccent.copy(alpha = 0.28f)
+          else colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        modifier = Modifier.matchParentSize(),
+      )
       Text(
         text = count.toString(),
         color = if (selected || active) Color.White else colors.textSecondary,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+        modifier = Modifier.padding(vertical = 10.dp),
       )
     }
   }
@@ -3068,29 +3067,19 @@ private fun PermissionStatusPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.045f else 1f,
-      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-      label = "perm_pill_scale",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      label = "perm_pill_focus",
     )
-  val borderColor =
-    when {
-      active -> colors.borderFocus
-      allGranted -> Color(0xFF4ADE80)
-      else -> Color(0xFFF87171)
-    }
+  val baseBorder = if (allGranted) Color(0xFF4ADE80) else Color(0xFFF87171)
   val bgBrush =
-    remember(allGranted, active) {
-      when {
-        allGranted && active ->
-          Brush.horizontalGradient(listOf(Color(0xFF22C55E), Color(0xFF15803D)))
-        allGranted ->
-          Brush.horizontalGradient(listOf(Color(0xFF15803D), Color(0xFF166534)))
-        active ->
-          Brush.horizontalGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
-        else ->
-          Brush.horizontalGradient(listOf(Color(0xFF991B1B), Color(0xFF7F1D1D)))
+    remember(allGranted) {
+      if (allGranted) {
+        Brush.horizontalGradient(listOf(Color(0xFF15803D), Color(0xFF166534)))
+      } else {
+        Brush.horizontalGradient(listOf(Color(0xFF991B1B), Color(0xFF7F1D1D)))
       }
     }
 
@@ -3099,8 +3088,9 @@ private fun PermissionStatusPillButton(
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.045f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label, allGranted) {
@@ -3122,35 +3112,39 @@ private fun PermissionStatusPillButton(
         ),
     shape = RoundedCornerShape(14.dp),
     color = Color.Transparent,
-    border =
-      BorderStroke(
-        width = if (active) 3.dp else 1.5.dp,
-        color = borderColor,
-      ),
+    border = BorderStroke(width = 1.5.dp, color = baseBorder),
   ) {
-    Row(
-      modifier =
-        Modifier.background(bgBrush)
-          .then(if (active) Modifier.background(Color.White.copy(alpha = 0.10f)) else Modifier)
-          .padding(horizontal = 14.dp, vertical = 12.dp),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = if (allGranted) Icons.Rounded.Check else Icons.Rounded.WarningAmber,
-        contentDescription = null,
-        tint = Color.White,
-        modifier = Modifier.size(18.dp),
+    Box(modifier = Modifier.background(bgBrush)) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = if (allGranted) Color(0xFF4ADE80) else Color(0xFFF87171),
+        borderColor = colors.borderFocus,
+        borderWidth = 3.dp,
+        focusFillColor = Color.White.copy(alpha = 0.14f),
+        modifier = Modifier.matchParentSize(),
       )
-      Spacer(modifier = Modifier.width(8.dp))
-      Text(
-        text = label,
-        color = Color.White,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = if (allGranted) Icons.Rounded.Check else Icons.Rounded.WarningAmber,
+          contentDescription = null,
+          tint = Color.White,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = label,
+          color = Color.White,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
   }
 }
@@ -3169,30 +3163,24 @@ private fun DialogPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = enabled && (isFocused || isHovered)
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
-      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-      label = "dialog_pill_scale",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      label = "dialog_pill_focus",
     )
-  val borderColor =
+  val baseBorder =
     when {
-      active -> colors.borderFocus
       primary -> colors.glowAccent.copy(alpha = 0.65f)
       accentOutline -> colors.glowAccent.copy(alpha = 0.55f)
       else -> colors.borderSubtle
     }
   val bgBrush =
-    remember(active, primary, colors) {
-      when {
-        active && primary ->
-          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
-        active ->
-          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-        primary ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.cardGradientEnd))
-        else ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
+    remember(primary, colors) {
+      if (primary) {
+        Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.cardGradientEnd))
+      } else {
+        Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
       }
     }
 
@@ -3201,8 +3189,9 @@ private fun DialogPillButton(
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.04f * focusProgressState.value
+          scaleX = s
+          scaleY = s
           alpha = if (enabled) 1f else 0.45f
         }
         .focusProperties { canFocus = enabled }
@@ -3227,41 +3216,50 @@ private fun DialogPillButton(
         ),
     shape = RoundedCornerShape(14.dp),
     color = Color.Transparent,
-    border =
-      BorderStroke(
-        width = if (active) 3.dp else 1.2.dp,
-        color = borderColor,
-      ),
+    border = BorderStroke(width = 1.2.dp, color = baseBorder),
   ) {
-    Row(
-      modifier = Modifier.background(bgBrush).padding(horizontal = 14.dp, vertical = 12.dp),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      val resolvedIcon = icon ?: if (primary) Icons.Rounded.Check else null
-      if (resolvedIcon != null) {
-        Icon(
-          imageVector = resolvedIcon,
-          contentDescription = null,
-          tint = if (active) Color.White else colors.glowAccent,
-          modifier = Modifier.size(17.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-      }
-      Text(
-        text = label,
-        color =
-          when {
-            active -> Color.White
-            primary -> colors.textPrimary
-            accentOutline -> colors.glowAccent
-            else -> colors.textPrimary
-          },
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = if (active || primary) FontWeight.Bold else FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Box(modifier = Modifier.background(bgBrush)) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 3.dp,
+        focusFillColor =
+          if (primary) colors.glowAccent.copy(alpha = 0.34f)
+          else colors.pillGradientStart.copy(alpha = 0.44f),
+        modifier = Modifier.matchParentSize(),
       )
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val resolvedIcon = icon ?: if (primary) Icons.Rounded.Check else null
+        if (resolvedIcon != null) {
+          Icon(
+            imageVector = resolvedIcon,
+            contentDescription = null,
+            tint = if (active) Color.White else colors.glowAccent,
+            modifier = Modifier.size(17.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(
+          text = label,
+          color =
+            when {
+              active -> Color.White
+              primary -> colors.textPrimary
+              accentOutline -> colors.glowAccent
+              else -> colors.textPrimary
+            },
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = if (active || primary) FontWeight.Bold else FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
   }
 }
@@ -3757,19 +3755,15 @@ private fun IconPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.05f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-      label = "icon_pill_scale",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "icon_pill_focus",
     )
   val bgBrush =
-    remember(active, colors) {
-      if (active) {
-        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-      } else {
-        Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
-      }
+    remember(colors) {
+      Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
     }
 
   Surface(
@@ -3777,8 +3771,9 @@ private fun IconPillButton(
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.05f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -3800,29 +3795,36 @@ private fun IconPillButton(
         ),
     shape = RoundedCornerShape(14.dp),
     color = Color.Transparent,
-    border =
-      BorderStroke(
-        width = if (active) 2.5.dp else 1.dp,
-        color = if (active) colors.borderFocus else colors.borderSubtle,
-      ),
+    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
   ) {
-    Row(
-      modifier = Modifier.background(bgBrush).padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = label,
-        tint = if (active) Color.White else colors.textPrimary,
-        modifier = Modifier.size(18.dp),
+    Box(modifier = Modifier.background(bgBrush)) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = colors.pillGradientStart.copy(alpha = 0.48f),
+        modifier = Modifier.matchParentSize(),
       )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = label,
-        color = if (active) Color.White else colors.textPrimary,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-      )
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = if (active) Color.White else colors.textPrimary,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = label,
+          color = if (active) Color.White else colors.textPrimary,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+        )
+      }
     }
   }
 }
@@ -3840,16 +3842,11 @@ private fun SettingToggleRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.022f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-      label = "setting_toggle_scale",
-    )
-  val borderColor by
-    animateColorAsState(
-      targetValue = if (active) colors.borderFocus else colors.borderSubtle,
-      label = "setting_toggle_border",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "setting_toggle_focus",
     )
 
   Surface(
@@ -3857,8 +3854,9 @@ private fun SettingToggleRow(
       modifier
         .fillMaxWidth()
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.022f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(title) {
@@ -3879,59 +3877,70 @@ private fun SettingToggleRow(
           onClick = { onCheckedChange(!checked) },
         ),
     shape = RoundedCornerShape(14.dp),
-    color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass,
-    border = BorderStroke(width = if (active) 2.5.dp else 1.dp, color = borderColor),
+    color = colors.surfaceGlass,
+    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        modifier = Modifier.matchParentSize(),
+      )
       Row(
-        modifier = Modifier.weight(1f),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        if (icon != null) {
-          Box(
-            modifier =
-              Modifier.size(34.dp)
-                .clip(CircleShape)
-                .background(if (checked) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = icon,
-              contentDescription = null,
-              tint = if (checked) Color.White else colors.glowAccent,
-              modifier = Modifier.size(18.dp),
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (icon != null) {
+            Box(
+              modifier =
+                Modifier.size(34.dp)
+                  .clip(CircleShape)
+                  .background(if (checked) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) Color.White else colors.glowAccent,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = title,
+              color = if (active) Color.White else colors.textPrimary,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            )
+            Text(
+              text = subtitle,
+              color = if (active) colors.glowAccent else colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
             )
           }
         }
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = title,
-            color = if (active) Color.White else colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-          )
-          Text(
-            text = subtitle,
-            color = if (active) colors.glowAccent else colors.textSecondary,
-            style = MaterialTheme.typography.bodyMedium,
-          )
-        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+          checked = checked,
+          onCheckedChange = onCheckedChange,
+          colors =
+            SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = colors.activePill,
+            ),
+        )
       }
-      Spacer(modifier = Modifier.width(12.dp))
-      Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        colors =
-          SwitchDefaults.colors(
-            checkedThumbColor = Color.White,
-            checkedTrackColor = colors.activePill,
-          ),
-      )
     }
   }
 }
@@ -4023,33 +4032,19 @@ private fun AppearanceThemeRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.02f else 1f,
-      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
-      label = "theme_row_scale",
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "theme_row_focus",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          selected -> colors.glowAccent
-          else -> colors.borderSubtle
-        },
-      label = "theme_row_border",
-    )
+  val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle
   val bgBrush =
-    remember(selected, active, themeInfo, colors) {
-      when {
-        selected && active ->
-          Brush.horizontalGradient(listOf(themeInfo.surfaceColor, themeInfo.backgroundMid))
-        active ->
-          Brush.horizontalGradient(listOf(themeInfo.surfaceColor, themeInfo.backgroundDeep))
-        selected ->
-          Brush.horizontalGradient(listOf(themeInfo.surfaceColor.copy(alpha = 0.9f), themeInfo.backgroundDeep))
-        else ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+    remember(selected, themeInfo, colors) {
+      if (selected) {
+        Brush.horizontalGradient(listOf(themeInfo.surfaceColor.copy(alpha = 0.9f), themeInfo.backgroundDeep))
+      } else {
+        Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
       }
     }
 
@@ -4059,8 +4054,9 @@ private fun AppearanceThemeRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = 64.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.02f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(themeInfo.id) {
@@ -4083,67 +4079,78 @@ private fun AppearanceThemeRow(
         .testTag("theme_option_${themeInfo.id}"),
     shape = RoundedCornerShape(16.dp),
     color = Color.Transparent,
-    border = BorderStroke(width = if (active) 2.5.dp else if (selected) 1.8.dp else 1.dp, color = borderColor),
+    border = BorderStroke(width = if (selected) 1.8.dp else 1.dp, color = baseBorder),
   ) {
-    Row(
-      modifier = Modifier.background(bgBrush).padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.backgroundDeep))
-        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.primaryGlow))
-        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.accentColor))
-      }
+    Box(modifier = Modifier.fillMaxWidth().background(bgBrush)) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 16.dp,
+        accentColor = themeInfo.accentColor,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = themeInfo.surfaceColor.copy(alpha = 0.55f),
+        modifier = Modifier.matchParentSize(),
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.backgroundDeep))
+          Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.primaryGlow))
+          Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(themeInfo.accentColor))
+        }
 
-      Column(modifier = Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            text = themeInfo.name,
-            color = if (selected || active) Color.White else colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
-          )
-          if (selected) {
-            Box(
-              modifier =
-                Modifier.clip(RoundedCornerShape(6.dp))
-                  .background(colors.glowAccent.copy(alpha = 0.26f))
-                  .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-              Text(
-                text = "Активна",
-                color = colors.glowAccent,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-              )
+        Column(modifier = Modifier.weight(1f)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              text = themeInfo.name,
+              color = if (selected || active) Color.White else colors.textPrimary,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
+            )
+            if (selected) {
+              Box(
+                modifier =
+                  Modifier.clip(RoundedCornerShape(6.dp))
+                    .background(colors.glowAccent.copy(alpha = 0.26f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+              ) {
+                Text(
+                  text = "Активна",
+                  color = colors.glowAccent,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
-        }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-          text = themeInfo.description,
-          color = colors.textSecondary,
-          style = MaterialTheme.typography.bodySmall,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
-      if (selected) {
-        Box(
-          modifier =
-            Modifier.size(28.dp)
-              .clip(CircleShape)
-              .background(colors.glowAccent),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Check,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(16.dp),
+          Spacer(modifier = Modifier.height(2.dp))
+          Text(
+            text = themeInfo.description,
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
+        }
+
+        if (selected) {
+          Box(
+            modifier =
+              Modifier.size(28.dp)
+                .clip(CircleShape)
+                .background(colors.glowAccent),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Check,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(16.dp),
+            )
+          }
         }
       }
     }

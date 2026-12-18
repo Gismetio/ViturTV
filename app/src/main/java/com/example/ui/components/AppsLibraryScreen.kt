@@ -493,6 +493,11 @@ private fun AppLibraryCard(
   val focusBorder = colors.borderFocus
   val glowAccent = colors.glowAccent
 
+  val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+  val themeCardShape = layoutTheme.cardShape
+  val themeCardCorner = layoutTheme.cardCornerRadius
+  val themeCardSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else themeCardCorner
+
   Box(
     modifier =
       modifier
@@ -504,8 +509,8 @@ private fun AppLibraryCard(
           scaleY = s
           translationY = -3.dp.toPx() * p
         }
-        .background(glassBg, AppCardShape)
-        .border(width = 1.dp, color = subtleBorder, shape = AppCardShape)
+        .background(glassBg, themeCardShape)
+        .border(width = 1.dp, color = subtleBorder, shape = themeCardShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) {
@@ -610,17 +615,18 @@ private fun AppLibraryCard(
     }
 
     NewYearSnowCap(
-      cornerRadius = 14.dp,
+      cornerRadius = themeCardCorner,
       seed = app.id.hashCode(),
       modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
     )
 
     FocusHighlightOverlay(
       focusProgressState = focusProgressState,
-      cornerRadius = 14.dp,
+      cornerRadius = themeCardCorner,
+      smallCornerRadius = themeCardSmallCorner,
       accentColor = glowAccent,
       borderColor = focusBorder,
-      borderWidth = 2.5.dp,
+      borderWidth = layoutTheme.focusBorderWidth,
       focusFillColor = glassStrongBg.copy(alpha = 0.28f),
     )
   }

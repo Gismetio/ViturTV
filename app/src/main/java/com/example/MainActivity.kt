@@ -91,9 +91,12 @@ import com.example.ui.components.FullscreenCameraOverlay
 import com.example.ui.components.FullscreenPreviewOverlay
 import com.example.ui.components.HdmiInputConfigDialog
 import com.example.ui.components.HomeDashboardContent
+import com.example.ui.components.LayoutThemesDialog
 import com.example.ui.components.LocalNewYearMode
 import com.example.ui.components.LocalOnHomeKey
 import com.example.ui.components.SettingsDialog
+import com.example.ui.theme.LocalViturLayoutTheme
+import com.example.ui.theme.layoutThemeForId
 import com.example.ui.components.TileConfigDialog
 import com.example.ui.components.WeatherAnimatedOverlay
 import com.example.ui.components.WeatherEffectType
@@ -336,9 +339,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     }
 
   val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
+  val activeLayoutTheme = remember(state.settings.layoutThemeId) {
+    layoutThemeForId(state.settings.layoutThemeId)
+  }
   CompositionLocalProvider(
     LocalNewYearMode provides state.settings.newYearMode,
     LocalOnHomeKey provides returnHomeCallback,
+    LocalViturLayoutTheme provides activeLayoutTheme,
   ) {
     Box(
       modifier =
@@ -393,6 +400,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenWeatherSettings = viewModel::openWeatherSettings,
           onOpenSystemSettings = viewModel::openSystemSettings,
           onOpenAppearance = viewModel::openAppearance,
+          onOpenThemes = viewModel::openThemes,
           onOpenAbout = viewModel::openAbout,
         )
 
@@ -661,6 +669,14 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           currentThemeId = state.settings.themeId,
           onSelectTheme = viewModel::setThemeId,
           onDismiss = viewModel::closeAppearance,
+        )
+      }
+
+      if (state.isThemesOpen) {
+        LayoutThemesDialog(
+          currentLayoutThemeId = state.settings.layoutThemeId,
+          onSelectLayoutTheme = viewModel::setLayoutThemeId,
+          onDismiss = viewModel::closeThemes,
         )
       }
 

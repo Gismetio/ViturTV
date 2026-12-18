@@ -18,6 +18,7 @@ data class StartupSnapshot(
   val hdmiOverrides: Map<String, HdmiInputOverride> = emptyMap(),
   val appPreviewSources: Map<String, String> = emptyMap(),
   val themeId: String = "standard",
+  val layoutThemeId: String = "standard",
   val weatherCity: String = LauncherDefaults.DEFAULT_WEATHER_CITY,
   val autoplayVideoPreviews: Boolean = true,
   val showTrailers: Boolean = true,
@@ -41,6 +42,7 @@ data class StartupSnapshot(
       randomCarouselVideos = randomCarouselVideos,
       maxPreviews = maxPreviews.coerceIn(10, 25),
       themeId = themeId.ifBlank { "standard" },
+      layoutThemeId = layoutThemeId.ifBlank { "standard" },
       showWeatherTab = showWeatherTab,
       disableCamera = disableCamera,
       cameraInsteadOfCarousel = cameraInsteadOfCarousel,
@@ -177,6 +179,7 @@ class StartupSnapshotCache(context: Context) {
           hdmiOverrides = hdmiOverrides,
           appPreviewSources = appPreviewSources,
           themeId = root.optString("themeId", "standard").ifBlank { "standard" },
+          layoutThemeId = root.optString("layoutThemeId", "standard").ifBlank { "standard" },
           weatherCity =
             root.optString("weatherCity", LauncherDefaults.DEFAULT_WEATHER_CITY)
               .ifBlank { LauncherDefaults.DEFAULT_WEATHER_CITY },
@@ -264,6 +267,7 @@ class StartupSnapshotCache(context: Context) {
             },
           )
           put("themeId", snapshot.themeId)
+          put("layoutThemeId", snapshot.layoutThemeId)
           put("weatherCity", snapshot.weatherCity)
           put("autoplayVideoPreviews", snapshot.autoplayVideoPreviews)
           put("showTrailers", snapshot.showTrailers)

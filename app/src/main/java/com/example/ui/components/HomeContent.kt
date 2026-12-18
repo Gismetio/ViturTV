@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.Palette
@@ -124,6 +125,8 @@ import com.example.model.PreviewSourceOption
 import com.example.model.QuickActionKind
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
+import com.example.ui.theme.LayoutThemeId
+import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.ViturTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -149,10 +152,12 @@ fun AeroTopBar(
   onOpenWeatherSettings: () -> Unit,
   onOpenSystemSettings: () -> Unit,
   onOpenAppearance: () -> Unit,
+  onOpenThemes: () -> Unit,
   onOpenAbout: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
   var showSettingsMenu by remember { mutableStateOf(false) }
 
   LaunchedEffect(homeResetTick) {
@@ -195,7 +200,7 @@ fun AeroTopBar(
     }
 
     Surface(
-      shape = RoundedCornerShape(50),
+      shape = layoutTheme.topBarContainerShape,
       color = colors.surfaceGlass,
       border = BorderStroke(1.dp, colors.borderSubtle),
     ) {
@@ -275,6 +280,16 @@ fun AeroTopBar(
         )
         Spacer(modifier = Modifier.height(4.dp))
         SettingsMenuRow(
+          icon = Icons.Rounded.DashboardCustomize,
+          label = "Темы",
+          onClick = {
+            showSettingsMenu = false
+            onOpenThemes()
+          },
+          modifier = Modifier.testTag("menu_themes"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
           icon = Icons.Rounded.Palette,
           label = "Оформление",
           onClick = {
@@ -321,18 +336,19 @@ private fun SettingsMenuRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
+  val focusProgressState =
+    animateFloatAsState(
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
+      label = "settings_menu_row_focus",
+    )
+  val rowShape = RoundedCornerShape(10.dp)
 
-  Row(
+  Box(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
-        .background(if (active) colors.glowAccent.copy(alpha = 0.24f) else Color.Transparent)
-        .border(
-          width = if (active) 2.dp else 0.dp,
-          color = if (active) colors.borderFocus else Color.Transparent,
-          shape = RoundedCornerShape(10.dp),
-        )
+        .clip(rowShape)
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -350,23 +366,35 @@ private fun SettingsMenuRow(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = onClick,
-        )
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ),
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = label,
-      tint = if (active) Color.White else colors.glowAccent,
-      modifier = Modifier.size(18.dp),
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = 10.dp,
+      accentColor = colors.glowAccent,
+      borderColor = colors.borderFocus,
+      borderWidth = 2.dp,
+      focusFillColor = colors.glowAccent.copy(alpha = 0.24f),
+      modifier = Modifier.matchParentSize(),
     )
-    Text(
-      text = label,
-      color = if (active) Color.White else colors.textPrimary,
-      style = MaterialTheme.typography.bodyMedium,
-      fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = if (active) Color.White else colors.glowAccent,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text = label,
+        color = if (active) Color.White else colors.textPrimary,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+      )
+    }
   }
 }
 
@@ -378,33 +406,30 @@ private fun TopPillTab(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgress by
+  val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
       label = "top_pill_focus",
     )
   val idleBg = if (selected) colors.activePill else Color.Transparent
-  val activeBg = colors.glowAccent.copy(alpha = 0.34f)
-  val focusBorder = colors.borderFocus
-  val pillShape = RoundedCornerShape(50)
+  val pillShape = layoutTheme.topTabShape
+  val cornerLarge = layoutTheme.topTabCornerRadius
+  val cornerSmall = if (layoutTheme.asymmetricShapes) 5.dp else cornerLarge
 
   Box(
     modifier =
       modifier
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgress
+          val s = 1f + 0.04f * focusProgressState.value
           scaleX = s
           scaleY = s
         }
-        .background(if (active) activeBg else idleBg, pillShape)
-        .then(
-          if (active) Modifier.border(width = 2.dp, color = focusBorder, shape = pillShape)
-          else Modifier
-        )
+        .background(idleBg, pillShape)
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -422,15 +447,25 @@ private fun TopPillTab(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = onClick,
-        )
-        .padding(horizontal = 18.dp, vertical = 7.dp),
+        ),
     contentAlignment = Alignment.Center,
   ) {
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = cornerLarge,
+      smallCornerRadius = cornerSmall,
+      accentColor = colors.glowAccent,
+      borderColor = colors.borderFocus,
+      borderWidth = 2.dp,
+      focusFillColor = colors.glowAccent.copy(alpha = 0.34f),
+      modifier = Modifier.matchParentSize(),
+    )
     Text(
       text = label,
       color = if (selected || active) Color.White else colors.textSecondary,
       style = MaterialTheme.typography.titleMedium,
       fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+      modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
     )
   }
 }
@@ -442,19 +477,29 @@ private fun TopActionTextButton(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
+  val focusProgressState =
+    animateFloatAsState(
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      label = "top_action_focus",
+    )
+  val btnShape = layoutTheme.topTabShape
+  val cornerLarge = layoutTheme.topTabCornerRadius
+  val cornerSmall = if (layoutTheme.asymmetricShapes) 5.dp else cornerLarge
+
   Box(
     modifier =
       modifier
-        .clip(RoundedCornerShape(50))
-        .background(if (active) colors.glowAccent.copy(alpha = 0.30f) else Color.Transparent)
-        .border(
-          width = if (active) 2.5.dp else 0.dp,
-          color = if (active) colors.borderFocus else Color.Transparent,
-          shape = RoundedCornerShape(50),
-        )
+        .graphicsLayer {
+          val s = 1f + 0.04f * focusProgressState.value
+          scaleX = s
+          scaleY = s
+        }
+        .clip(btnShape)
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -472,15 +517,25 @@ private fun TopActionTextButton(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = onClick,
-        )
-        .padding(horizontal = 14.dp, vertical = 7.dp),
+        ),
     contentAlignment = Alignment.Center,
   ) {
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = cornerLarge,
+      smallCornerRadius = cornerSmall,
+      accentColor = colors.glowAccent,
+      borderColor = colors.borderFocus,
+      borderWidth = 2.5.dp,
+      focusFillColor = colors.glowAccent.copy(alpha = 0.30f),
+      modifier = Modifier.matchParentSize(),
+    )
     Text(
       text = label,
       color = if (active) Color.White else colors.textSecondary,
       style = MaterialTheme.typography.titleMedium,
       fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
     )
   }
 }
@@ -552,6 +607,7 @@ fun HomeDashboardContent(
       state.isCameraSettingsOpen ||
       state.isCameraSelectionOpen ||
       state.isAppearanceOpen ||
+      state.isThemesOpen ||
       state.isAboutOpen ||
       state.isAddTileDialogOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
@@ -586,6 +642,8 @@ fun HomeDashboardContent(
   val currentOnCarouselEntered by rememberUpdatedState(onCarouselEntered)
   val currentSettledAppId by rememberUpdatedState(state.settledApp?.id)
   val currentIsCarouselLoading by rememberUpdatedState(state.isCarouselLoading)
+  val layoutTheme = LocalViturLayoutTheme.current
+  val currentLayoutId by rememberUpdatedState(layoutTheme.layoutId)
   val currentOnHomeBack by rememberUpdatedState(onHomeBack)
 
   val triggerHomeBackReset = remember {
@@ -741,6 +799,15 @@ fun HomeDashboardContent(
     }
   }
 
+  val onFocusFirstQuickInput = remember {
+    {
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      val targetQuickIdx = mapDockSlotToQuickIndex(lastFocusedDockSlot, currentQuickInputCount)
+      runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
+      Unit
+    }
+  }
+
   val onDockAppFocused = remember {
     { app: AppItem ->
       dockFocusRef.zone = HomeFocusZone.DOCK
@@ -769,16 +836,100 @@ fun HomeDashboardContent(
   val previewApp = state.settledApp ?: state.favoriteApps.firstOrNull()
   val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
   val isCameraMode = !state.settings.disableCamera && (forceCameraHero || previewApp?.isCamera == true)
+  val canEnterCarousel = isCameraMode || state.activePreviews.isNotEmpty() || state.isCarouselLoading
+
+  val onCarouselUpAction = remember(canEnterCarousel) {
+    {
+      when (currentLayoutId) {
+        LayoutThemeId.STANDARD -> navigateUpToAppsTab()
+        LayoutThemeId.CINEMA -> {
+          dockFocusRef.zone = HomeFocusZone.DOCK
+          returnToSelectedDockTile()
+        }
+        LayoutThemeId.PRISM, LayoutThemeId.HORIZON -> onFocusFirstQuickInput()
+      }
+    }
+  }
+
+  val onCarouselDownAction = remember {
+    {
+      when (currentLayoutId) {
+        LayoutThemeId.STANDARD, LayoutThemeId.PRISM -> onReturnToDockFromCarousel()
+        LayoutThemeId.CINEMA -> onFocusFirstQuickInput()
+        LayoutThemeId.HORIZON -> Unit
+      }
+    }
+  }
+
+  val onDockUpAction = remember(canEnterCarousel) {
+    {
+      when (currentLayoutId) {
+        LayoutThemeId.STANDARD -> {
+          if (canEnterCarousel) onFocusCarouselFromDock() else navigateUpToAppsTab()
+        }
+        LayoutThemeId.CINEMA, LayoutThemeId.HORIZON -> navigateUpToAppsTab()
+        LayoutThemeId.PRISM -> {
+          if (canEnterCarousel) onFocusCarouselFromDock() else onFocusFirstQuickInput()
+        }
+      }
+    }
+  }
+
+  val onDockDownAction = remember(canEnterCarousel) {
+    { slot: Int ->
+      when (currentLayoutId) {
+        LayoutThemeId.STANDARD, LayoutThemeId.HORIZON -> onFocusQuickInputsFromDock(slot)
+        LayoutThemeId.CINEMA -> {
+          if (canEnterCarousel) onFocusCarouselFromDock() else onFocusQuickInputsFromDock(slot)
+        }
+        LayoutThemeId.PRISM -> Unit
+      }
+    }
+  }
+
+  val onQuickUpAction = remember(canEnterCarousel) {
+    {
+      when (currentLayoutId) {
+        LayoutThemeId.STANDARD, LayoutThemeId.HORIZON -> returnToSelectedDockTile()
+        LayoutThemeId.CINEMA -> {
+          if (canEnterCarousel) onFocusCarouselFromDock() else returnToSelectedDockTile()
+        }
+        LayoutThemeId.PRISM -> navigateUpToAppsTab()
+      }
+    }
+  }
+
+  val onQuickDownAction: (() -> Unit)? =
+    when (layoutTheme.layoutId) {
+      LayoutThemeId.STANDARD, LayoutThemeId.CINEMA -> null
+      LayoutThemeId.PRISM -> {
+        {
+          if (canEnterCarousel) onFocusCarouselFromDock() else returnToSelectedDockTile()
+        }
+      }
+      LayoutThemeId.HORIZON -> {
+        if (canEnterCarousel) ({ onFocusCarouselFromDock() }) else null
+      }
+    }
 
   LaunchedEffect(returnFromTopBarTick) {
     if (returnFromTopBarTick > lastHandledTopBarReturnTick) {
       lastHandledTopBarReturnTick = returnFromTopBarTick
-      if (isCameraMode || state.activePreviews.isNotEmpty()) {
-        dockFocusRef.zone = HomeFocusZone.CAROUSEL
-        restoreCarouselTick++
-      } else {
-        dockFocusRef.zone = HomeFocusZone.DOCK
-        returnToSelectedDockTile()
+      when (currentLayoutId) {
+        LayoutThemeId.STANDARD -> {
+          if (isCameraMode || state.activePreviews.isNotEmpty()) {
+            dockFocusRef.zone = HomeFocusZone.CAROUSEL
+            restoreCarouselTick++
+          } else {
+            dockFocusRef.zone = HomeFocusZone.DOCK
+            returnToSelectedDockTile()
+          }
+        }
+        LayoutThemeId.CINEMA, LayoutThemeId.HORIZON -> {
+          dockFocusRef.zone = HomeFocusZone.DOCK
+          returnToSelectedDockTile()
+        }
+        LayoutThemeId.PRISM -> onFocusFirstQuickInput()
       }
     }
   }
@@ -862,11 +1013,7 @@ fun HomeDashboardContent(
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isCompact = maxWidth < 680.dp
-
-    Column(
-      modifier = Modifier.fillMaxSize(),
-      verticalArrangement = Arrangement.SpaceBetween,
-    ) {
+    val headerSlot: @Composable () -> Unit = {
       HeaderClockWeatherRow(
         focusedApp = previewApp,
         isCameraMode = isCameraMode,
@@ -875,13 +1022,12 @@ fun HomeDashboardContent(
         activePreviewSourceId = state.activePreviewSourceId,
         weather = state.weather,
         isWifiConnected = state.isWifiConnected,
-        isCompact = isCompact,
+        isCompact = isCompact || layoutTheme.useCompactHeader,
       )
-
-      Spacer(modifier = Modifier.height(6.dp))
-
+    }
+    val heroSlot: @Composable (Modifier) -> Unit = { heroModifier ->
       Box(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
+        modifier = heroModifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
       ) {
         Box(
@@ -897,11 +1043,11 @@ fun HomeDashboardContent(
                 if (keyEvent.type == KeyEventType.KeyDown) {
                   when (keyEvent.key) {
                     Key.DirectionUp -> {
-                      navigateUpToAppsTab()
+                      onCarouselUpAction()
                       true
                     }
                     Key.DirectionDown -> {
-                      onReturnToDockFromCarousel()
+                      onCarouselDownAction()
                       true
                     }
                     Key.Back -> {
@@ -935,8 +1081,8 @@ fun HomeDashboardContent(
               onRetry = onRetryCamera,
               onPrevCamera = onPrevCamera,
               onNextCamera = onNextCamera,
-              onNavigateUpToTopBar = navigateUpToAppsTab,
-              onReturnToDock = onReturnToDockFromCarousel,
+              onNavigateUpToTopBar = onCarouselUpAction,
+              onReturnToDock = onCarouselDownAction,
               onHomeBack = triggerHomeBackReset,
               onCarouselFocusChanged = onCarouselFocusChanged,
               isCompact = isCompact,
@@ -955,8 +1101,8 @@ fun HomeDashboardContent(
               homeResetTick = state.homeResetTick,
               onPreviewFocused = onPreviewFocused,
               onPreviewActivated = onPreviewActivated,
-              onNavigateUpToTopBar = navigateUpToAppsTab,
-              onReturnToDock = onReturnToDockFromCarousel,
+              onNavigateUpToTopBar = onCarouselUpAction,
+              onReturnToDock = onCarouselDownAction,
               onHomeBack = triggerHomeBackReset,
               onCarouselFocusChanged = onCarouselFocusChanged,
               isCompact = isCompact,
@@ -964,24 +1110,25 @@ fun HomeDashboardContent(
           }
         }
       }
-
-      Spacer(modifier = Modifier.height(8.dp))
-
+    }
+    val dockSlot: @Composable () -> Unit = {
       FavoritesDockBar(
         pageItems = pageItems,
         settledAppId = state.settledApp?.id,
         currentPage = currentPage,
         totalPages = totalPages,
         showAddTileButton = currentPage == totalPages - 1 && pageItems.size < pageSize,
-        canEnterCarousel = isCameraMode || state.activePreviews.isNotEmpty() || state.isCarouselLoading,
+        downRoutesToQuickInputs =
+          layoutTheme.layoutId == LayoutThemeId.STANDARD ||
+            layoutTheme.layoutId == LayoutThemeId.HORIZON,
         dockFocusRequesters = dockFocusRequesters,
         dockBridgeFocusRequester = dockBridgeFocusRequester,
         allowDockBridgeFocus = allowDockBridgeFocus,
         quickInputFocusRequesters = quickInputFocusRequesters,
         quickInputCount = quickInputCount,
         onPageChange = onDockPageChange,
-        onFocusCarouselFromDock = onFocusCarouselFromDock,
-        onFocusQuickInputsFromDock = onFocusQuickInputsFromDock,
+        onFocusUpFromDock = onDockUpAction,
+        onFocusDownFromDock = onDockDownAction,
         onDockSlotFocused = { lastFocusedDockSlot = it },
         onAppFocused = onDockAppFocused,
         onAppActivated = onAppActivated,
@@ -989,16 +1136,16 @@ fun HomeDashboardContent(
         onOpenAddTile = onOpenAddTile,
         isCompact = isCompact,
       )
-
-      Spacer(modifier = Modifier.height(8.dp))
-
+    }
+    val quickInputsSlot: @Composable () -> Unit = {
       QuickInputsBar(
         hdmiInputs = visibleHdmiInputs,
         volumePercent = state.systemVolumePercent,
         isWifiConnected = state.isWifiConnected,
         wifiNetworkName = state.wifiNetworkName,
         quickInputFocusRequesters = quickInputFocusRequesters,
-        onNavigateUpToDock = returnToSelectedDockTile,
+        onNavigateUp = onQuickUpAction,
+        onNavigateDown = onQuickDownAction,
         onHdmiClick = onHdmiClick,
         onOpenHdmiConfig = onOpenHdmiConfig,
         onAdjustVolume = onAdjustVolume,
@@ -1006,6 +1153,50 @@ fun HomeDashboardContent(
         onOpenWifiSettings = onOpenWifiSettings,
         isCompact = isCompact,
       )
+    }
+
+    Column(
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+      when (layoutTheme.layoutId) {
+        LayoutThemeId.STANDARD -> {
+          headerSlot()
+          Spacer(modifier = Modifier.height(6.dp))
+          heroSlot(Modifier.weight(1f))
+          Spacer(modifier = Modifier.height(8.dp))
+          dockSlot()
+          Spacer(modifier = Modifier.height(8.dp))
+          quickInputsSlot()
+        }
+        LayoutThemeId.CINEMA -> {
+          dockSlot()
+          Spacer(modifier = Modifier.height(8.dp))
+          headerSlot()
+          Spacer(modifier = Modifier.height(4.dp))
+          heroSlot(Modifier.weight(1f))
+          Spacer(modifier = Modifier.height(8.dp))
+          quickInputsSlot()
+        }
+        LayoutThemeId.PRISM -> {
+          quickInputsSlot()
+          Spacer(modifier = Modifier.height(8.dp))
+          headerSlot()
+          Spacer(modifier = Modifier.height(4.dp))
+          heroSlot(Modifier.weight(1f))
+          Spacer(modifier = Modifier.height(8.dp))
+          dockSlot()
+        }
+        LayoutThemeId.HORIZON -> {
+          headerSlot()
+          Spacer(modifier = Modifier.height(6.dp))
+          dockSlot()
+          Spacer(modifier = Modifier.height(6.dp))
+          quickInputsSlot()
+          Spacer(modifier = Modifier.height(8.dp))
+          heroSlot(Modifier.weight(1f))
+        }
+      }
 
       Spacer(modifier = Modifier.height(6.dp))
 
@@ -1222,15 +1413,15 @@ private fun FavoritesDockBar(
   currentPage: Int,
   totalPages: Int,
   showAddTileButton: Boolean,
-  canEnterCarousel: Boolean,
+  downRoutesToQuickInputs: Boolean,
   dockFocusRequesters: List<FocusRequester>,
   dockBridgeFocusRequester: FocusRequester,
   allowDockBridgeFocus: Boolean,
   quickInputFocusRequesters: List<FocusRequester>,
   quickInputCount: Int,
   onPageChange: (newPage: Int, focusIndex: Int) -> Unit,
-  onFocusCarouselFromDock: () -> Unit,
-  onFocusQuickInputsFromDock: (Int) -> Unit,
+  onFocusUpFromDock: () -> Unit,
+  onFocusDownFromDock: (Int) -> Unit,
   onDockSlotFocused: (Int) -> Unit,
   onAppFocused: (AppItem) -> Unit,
   onAppActivated: (AppItem) -> Unit,
@@ -1239,6 +1430,7 @@ private fun FavoritesDockBar(
   isCompact: Boolean,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
   val density = LocalDensity.current
   val coroutineScope = rememberCoroutineScope()
   var isAddTileFocused by remember(showAddTileButton) { mutableStateOf(false) }
@@ -1280,9 +1472,13 @@ private fun FavoritesDockBar(
 
   Surface(
     modifier = Modifier.fillMaxWidth().testTag("favorites_dock"),
-    shape = RoundedCornerShape(20.dp),
-    color = colors.surfaceGlass,
-    border = BorderStroke(1.dp, colors.borderSubtle),
+    shape = layoutTheme.dockShape,
+    color =
+      if (layoutTheme.dockShowContainer) colors.surfaceGlass.copy(alpha = layoutTheme.dockContainerAlpha)
+      else Color.Transparent,
+    border =
+      if (layoutTheme.dockShowContainer) BorderStroke(1.dp, colors.borderSubtle)
+      else null,
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       // Transient 1dp bridge node active ONLY during cross-page focus handoff (never focusable during D-pad navigation)
@@ -1297,7 +1493,10 @@ private fun FavoritesDockBar(
       Row(
         modifier =
           Modifier.fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(
+              horizontal = if (layoutTheme.dockShowContainer) 10.dp else 2.dp,
+              vertical = if (layoutTheme.dockShowContainer) 10.dp else 2.dp,
+            )
             .focusGroup()
             .onFocusChanged {
               dockHasFocus = it.hasFocus
@@ -1316,13 +1515,13 @@ private fun FavoritesDockBar(
                 }
               }
               if (keyEvent.type == KeyEventType.KeyDown) {
-                when {
-                  k == Key.DirectionUp && canEnterCarousel -> {
-                    onFocusCarouselFromDock()
+                when (k) {
+                  Key.DirectionUp -> {
+                    onFocusUpFromDock()
                     true
                   }
-                  k == Key.DirectionDown -> {
-                    onFocusQuickInputsFromDock(focusedSlotIndex)
+                  Key.DirectionDown -> {
+                    onFocusDownFromDock(focusedSlotIndex)
                     true
                   }
                   else -> false
@@ -1372,8 +1571,10 @@ private fun FavoritesDockBar(
                 onLongClick = tileOnLongClick,
                 modifier =
                   Modifier.width(124.dp)
-                    .height(70.dp)
-                    .focusProperties { down = downTargetRequester }
+                    .height(layoutTheme.dockTileHeightCompact)
+                    .focusProperties {
+                      if (downRoutesToQuickInputs) down = downTargetRequester
+                    }
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type == KeyEventType.KeyDown) {
                         when {
@@ -1407,8 +1608,10 @@ private fun FavoritesDockBar(
                   onClick = onOpenAddTile,
                   modifier =
                     Modifier.width(124.dp)
-                      .height(70.dp)
-                      .focusProperties { down = addDownRequester }
+                      .height(layoutTheme.dockTileHeightCompact)
+                      .focusProperties {
+                        if (downRoutesToQuickInputs) down = addDownRequester
+                      }
                       .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type == KeyEventType.KeyDown &&
                           keyEvent.key == Key.DirectionRight &&
@@ -1454,9 +1657,11 @@ private fun FavoritesDockBar(
                   onLongClick = tileOnLongClick,
                   modifier =
                     Modifier.weight(1f)
-                      .height(74.dp)
+                      .height(layoutTheme.dockTileHeight)
                       .focusRequester(req)
-                      .focusProperties { down = downTargetRequester }
+                      .focusProperties {
+                        if (downRoutesToQuickInputs) down = downTargetRequester
+                      }
                       .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type == KeyEventType.KeyDown) {
                           when {
@@ -1502,8 +1707,10 @@ private fun FavoritesDockBar(
                 onClick = onOpenAddTile,
                 modifier =
                   Modifier.weight(1f)
-                    .height(74.dp)
-                    .focusProperties { down = addDownRequester }
+                    .height(layoutTheme.dockTileHeight)
+                    .focusProperties {
+                      if (downRoutesToQuickInputs) down = addDownRequester
+                    }
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type == KeyEventType.KeyDown) {
                         when {
@@ -1539,11 +1746,13 @@ private fun FavoritesDockBar(
         }
       }
 
-      NewYearSnowCap(
-        cornerRadius = 20.dp,
-        seed = 301 + currentPage,
-        modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
-      )
+      if (layoutTheme.dockShowContainer) {
+        NewYearSnowCap(
+          cornerRadius = layoutTheme.dockCornerRadius,
+          seed = 301 + currentPage,
+          modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
+        )
+      }
     }
   }
 }
@@ -1587,6 +1796,10 @@ private fun FavoriteAppTile(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
+  val tileShape = layoutTheme.tileShape
+  val tileCorner = layoutTheme.tileCornerRadius
+  val tileSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else tileCorner
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val coroutineScope = rememberCoroutineScope()
@@ -1623,7 +1836,7 @@ private fun FavoriteAppTile(
           scaleY = s
           translationY = -3.dp.toPx() * p
         }
-        .border(width = baseBorderDp, color = baseBorderColor, shape = DockTileShape)
+        .border(width = baseBorderDp, color = baseBorderColor, shape = tileShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (it.isFocused) {
@@ -1707,14 +1920,15 @@ private fun FavoriteAppTile(
   ) {
     AppTileArtwork(
       app = app,
-      modifier = Modifier.fillMaxSize().clip(DockTileShape),
+      modifier = Modifier.fillMaxSize().clip(tileShape),
     )
     FocusHighlightOverlay(
       focusProgressState = focusProgressState,
-      cornerRadius = 13.dp,
+      cornerRadius = tileCorner,
+      smallCornerRadius = tileSmallCorner,
       accentColor = sheenAccent,
       borderColor = focusBorderColor,
-      borderWidth = if (isLightArtwork) 3.5.dp else 2.5.dp,
+      borderWidth = if (isLightArtwork) 3.5.dp else layoutTheme.focusBorderWidth,
       focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
       outerHaloColor = if (isLightArtwork) colors.glowAccent.copy(alpha = 0.9f) else null,
     )
@@ -1729,6 +1943,10 @@ private fun AddFavoriteTile(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
+  val tileShape = layoutTheme.tileShape
+  val tileCorner = layoutTheme.tileCornerRadius
+  val tileSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else tileCorner
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -1752,8 +1970,8 @@ private fun AddFavoriteTile(
           scaleX = s
           scaleY = s
         }
-        .background(idleBg, DockTileShape)
-        .border(width = 1.dp, color = idleBorder, shape = DockTileShape)
+        .background(idleBg, tileShape)
+        .border(width = 1.dp, color = idleBorder, shape = tileShape)
         .onFocusChanged {
           isFocused = it.isFocused
           onFocusedChanged(it.isFocused)
@@ -1777,7 +1995,8 @@ private fun AddFavoriteTile(
   ) {
     FocusHighlightOverlay(
       focusProgressState = focusProgressState,
-      cornerRadius = 13.dp,
+      cornerRadius = tileCorner,
+      smallCornerRadius = tileSmallCorner,
       accentColor = colors.glowAccent,
       borderColor = focusBorder,
       borderWidth = 2.5.dp,
@@ -1808,7 +2027,8 @@ private fun QuickInputsBar(
   isWifiConnected: Boolean,
   wifiNetworkName: String?,
   quickInputFocusRequesters: List<FocusRequester>,
-  onNavigateUpToDock: () -> Unit,
+  onNavigateUp: () -> Unit,
+  onNavigateDown: (() -> Unit)? = null,
   onHdmiClick: (HdmiInputItem) -> Unit,
   onOpenHdmiConfig: (HdmiInputItem) -> Unit,
   onAdjustVolume: (Int, Boolean) -> Unit,
@@ -1839,9 +2059,22 @@ private fun QuickInputsBar(
 
   val keyUpBubbleModifier =
     Modifier.onKeyEvent { keyEvent ->
-      if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionUp) {
-        onNavigateUpToDock()
-        true
+      if (keyEvent.type == KeyEventType.KeyDown) {
+        when (keyEvent.key) {
+          Key.DirectionUp -> {
+            onNavigateUp()
+            true
+          }
+          Key.DirectionDown -> {
+            if (onNavigateDown != null) {
+              onNavigateDown()
+              true
+            } else {
+              false
+            }
+          }
+          else -> false
+        }
       } else {
         false
       }
@@ -1870,7 +2103,7 @@ private fun QuickInputsBar(
             Modifier.width(150.dp)
               .focusRequester(quickInputFocusRequesters[idx])
               .focusProperties {
-                down = FocusRequester.Cancel
+                if (onNavigateDown == null) down = FocusRequester.Cancel
                 if (idx == 0) left = FocusRequester.Cancel
               },
         )
@@ -1884,7 +2117,9 @@ private fun QuickInputsBar(
           modifier =
             Modifier.width(150.dp)
               .focusRequester(quickInputFocusRequesters[volIdx])
-              .focusProperties { down = FocusRequester.Cancel }
+              .focusProperties {
+                if (onNavigateDown == null) down = FocusRequester.Cancel
+              }
               .testTag("quick_pill_volume"),
         )
       }
@@ -1900,7 +2135,7 @@ private fun QuickInputsBar(
             Modifier.width(150.dp)
               .focusRequester(quickInputFocusRequesters[wifiIdx])
               .focusProperties {
-                down = FocusRequester.Cancel
+                if (onNavigateDown == null) down = FocusRequester.Cancel
                 right = FocusRequester.Cancel
               }
               .testTag("quick_pill_wifi"),
@@ -1929,7 +2164,7 @@ private fun QuickInputsBar(
             Modifier.weight(1f)
               .focusRequester(quickInputFocusRequesters[idx])
               .focusProperties {
-                down = FocusRequester.Cancel
+                if (onNavigateDown == null) down = FocusRequester.Cancel
                 if (idx == 0) left = FocusRequester.Cancel
               }
               .testTag("quick_pill_${input.id}"),
@@ -1944,7 +2179,9 @@ private fun QuickInputsBar(
         modifier =
           Modifier.weight(1f)
             .focusRequester(quickInputFocusRequesters[volIdx])
-            .focusProperties { down = FocusRequester.Cancel }
+            .focusProperties {
+              if (onNavigateDown == null) down = FocusRequester.Cancel
+            }
             .testTag("quick_pill_volume"),
       )
 
@@ -1959,7 +2196,7 @@ private fun QuickInputsBar(
           Modifier.weight(1f)
             .focusRequester(quickInputFocusRequesters[wifiIdx])
             .focusProperties {
-              down = FocusRequester.Cancel
+              if (onNavigateDown == null) down = FocusRequester.Cancel
               right = FocusRequester.Cancel
             }
             .testTag("quick_pill_wifi"),
@@ -1977,6 +2214,9 @@ private fun VolumeQuickPillItem(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
+  val pillShape = layoutTheme.pillShape
+  val pillCorner = layoutTheme.pillCornerRadius
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   var isVolumeEditMode by remember { mutableStateOf(false) }
@@ -2070,14 +2310,14 @@ private fun VolumeQuickPillItem(
   Box(
     modifier =
       modifier
-        .height(48.dp)
+        .height(layoutTheme.pillHeight)
         .graphicsLayer {
           val s = scaleState.value
           scaleX = s
           scaleY = s
         }
-        .background(pillBg, DockTileShape)
-        .border(width = pillBorderDp, color = pillBorderColor, shape = DockTileShape)
+        .background(pillBg, pillShape)
+        .border(width = pillBorderDp, color = pillBorderColor, shape = pillShape)
         .focusProperties {
           if (isVolumeEditMode) {
             left = FocusRequester.Cancel
@@ -2180,7 +2420,7 @@ private fun VolumeQuickPillItem(
     Spacer(
       modifier =
         Modifier.fillMaxSize()
-          .clip(DockTileShape)
+          .clip(pillShape)
           .graphicsLayer {
             scaleX = fillFractionState.value.coerceIn(0f, 1f)
             transformOrigin = TransformOrigin(0f, 0.5f)
@@ -2225,7 +2465,7 @@ private fun VolumeQuickPillItem(
     }
 
     NewYearSnowCap(
-      cornerRadius = 13.dp,
+      cornerRadius = pillCorner,
       seed = 501,
       modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
     )
@@ -2244,6 +2484,10 @@ private fun QuickPillItem(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
+  val pillShape = layoutTheme.pillShape
+  val pillCorner = layoutTheme.pillCornerRadius
+  val pillSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else pillCorner
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val coroutineScope = rememberCoroutineScope()
@@ -2265,14 +2509,14 @@ private fun QuickPillItem(
   Box(
     modifier =
       modifier
-        .height(48.dp)
+        .height(layoutTheme.pillHeight)
         .graphicsLayer {
           val s = 1f + 0.03f * focusProgressState.value
           scaleX = s
           scaleY = s
         }
-        .background(glassBg, DockTileShape)
-        .border(width = 1.dp, color = subtleBorder, shape = DockTileShape)
+        .background(glassBg, pillShape)
+        .border(width = 1.dp, color = subtleBorder, shape = pillShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) {
@@ -2354,10 +2598,11 @@ private fun QuickPillItem(
     Box(modifier = Modifier.fillMaxSize()) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
-        cornerRadius = 13.dp,
+        cornerRadius = pillCorner,
+        smallCornerRadius = pillSmallCorner,
         accentColor = colors.glowAccent,
         borderColor = focusBorder,
-        borderWidth = 2.5.dp,
+        borderWidth = layoutTheme.focusBorderWidth,
         focusFillColor = glassStrongBg.copy(alpha = 0.65f),
       )
 
@@ -2392,7 +2637,7 @@ private fun QuickPillItem(
       }
 
       NewYearSnowCap(
-        cornerRadius = 13.dp,
+        cornerRadius = pillCorner,
         seed = title.hashCode(),
         modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
       )

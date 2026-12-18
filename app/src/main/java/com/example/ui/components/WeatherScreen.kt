@@ -756,50 +756,30 @@ private fun WeatherRangeButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.045f else 1f,
+      targetValue = if (active) 1f else 0f,
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
-      label = "weather_range_scale",
-    )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          selected -> colors.glowAccent
-          else -> Color.Transparent
-        },
-      animationSpec = tween(durationMillis = 85),
-      label = "weather_range_border",
+      label = "weather_range_focus",
     )
   val bgBrush =
-    remember(
-      selected,
-      active,
-      colors.glowAccent,
-      colors.pillGradientStart,
-      colors.pillGradientEnd,
-      colors.surfaceGlassStrong,
-    ) {
-      when {
-        selected && active ->
-          Brush.horizontalGradient(listOf(colors.glowAccent, colors.pillGradientEnd))
-        selected ->
-          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-        active ->
-          Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlassStrong))
-        else -> Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+    remember(selected, colors.pillGradientStart, colors.pillGradientEnd) {
+      if (selected) {
+        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+      } else {
+        Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
       }
     }
+  val baseBorder = if (selected) colors.glowAccent else Color.Transparent
 
   Surface(
     modifier =
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.045f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -821,29 +801,38 @@ private fun WeatherRangeButton(
         ),
     shape = RoundedCornerShape(50),
     color = Color.Transparent,
-    border =
-      BorderStroke(
-        width = if (active) 2.5.dp else if (selected) 1.5.dp else 0.dp,
-        color = borderColor,
-      ),
+    border = BorderStroke(width = if (selected) 1.5.dp else 0.dp, color = baseBorder),
   ) {
-    Row(
-      modifier = Modifier.background(bgBrush).padding(horizontal = 18.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = label,
-        tint = if (selected || active) Color.White else colors.glowAccent,
-        modifier = Modifier.size(18.dp),
+    Box(modifier = Modifier.background(bgBrush)) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 24.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor =
+          if (selected) colors.glowAccent.copy(alpha = 0.25f)
+          else colors.surfaceGlassStrong.copy(alpha = 0.80f),
+        modifier = Modifier.matchParentSize(),
       )
-      Text(
-        text = label,
-        color = if (selected || active) Color.White else colors.textSecondary,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
-      )
+      Row(
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = if (selected || active) Color.White else colors.glowAccent,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = label,
+          color = if (selected || active) Color.White else colors.textSecondary,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
+        )
+      }
     }
   }
 }
@@ -892,19 +881,20 @@ private fun ThreeDayForecastCard(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
   val visual = weatherConditionVisual(day.condition)
-  val scale by
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (active) 1.028f else 1f,
+      targetValue = if (active) 1f else 0f,
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
-      label = "three_day_scale",
+      label = "three_day_focus",
     )
 
   Surface(
     modifier =
       modifier
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.028f * focusProgressState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(day.dayName) {
@@ -926,14 +916,19 @@ private fun ThreeDayForecastCard(
           onClick = {},
         ),
     shape = RoundedCornerShape(20.dp),
-    color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass,
-    border =
-      BorderStroke(
-        width = if (active) 2.5.dp else 1.dp,
-        color = if (active) colors.borderFocus else colors.borderSubtle,
-      ),
+    color = colors.surfaceGlass,
+    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 20.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        modifier = Modifier.matchParentSize(),
+      )
       Column(
         modifier = Modifier.padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1057,10 +1052,21 @@ private fun WeatherDayRow(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
   val visual = weatherConditionVisual(day.condition)
+  val focusProgressState =
+    animateFloatAsState(
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "weather_day_row_focus",
+    )
 
   Surface(
     modifier =
       Modifier.fillMaxWidth()
+        .graphicsLayer {
+          val s = 1f + 0.015f * focusProgressState.value
+          scaleX = s
+          scaleY = s
+        }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(day.dayName) {
           awaitPointerEventScope {
@@ -1081,18 +1087,24 @@ private fun WeatherDayRow(
           onClick = {},
         ),
     shape = RoundedCornerShape(14.dp),
-    color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass.copy(alpha = 0.55f),
-    border =
-      BorderStroke(
-        width = if (active) 2.5.dp else 1.dp,
-        color = if (active) colors.borderFocus else colors.borderSubtle,
-      ),
+    color = colors.surfaceGlass.copy(alpha = 0.55f),
+    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = colors.glowAccent,
+        borderColor = colors.borderFocus,
+        borderWidth = 2.5.dp,
+        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        modifier = Modifier.matchParentSize(),
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
       Row(
         modifier = Modifier.weight(1f),
         verticalAlignment = Alignment.CenterVertically,
@@ -1190,6 +1202,7 @@ private fun WeatherDayRow(
           )
         }
       }
+    }
     }
   }
 }

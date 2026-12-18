@@ -796,19 +796,41 @@ internal fun FocusHighlightOverlay(
   borderWidth: Dp,
   focusFillColor: Color = Color.Transparent,
   outerHaloColor: Color? = null,
-  modifier: Modifier = Modifier,
+  smallCornerRadius: Dp = cornerRadius,
+  modifier: Modifier = Modifier.fillMaxSize(),
 ) {
   Spacer(
     modifier =
-      modifier.fillMaxSize()
+      modifier
         .graphicsLayer {
           alpha = focusProgressState.value
         }
         .drawWithCache {
           val cornerPx = cornerRadius.toPx()
+          val smallPx = smallCornerRadius.toPx()
+          val isAsymmetric = kotlin.math.abs(cornerPx - smallPx) > 0.5f
           val strokePx = borderWidth.toPx()
           val haloStrokePx = strokePx + 2.5.dp.toPx()
           val topRimHeightPx = 2.5.dp.toPx()
+          val asymPath =
+            if (isAsymmetric) {
+              androidx.compose.ui.graphics.Path().apply {
+                addRoundRect(
+                  androidx.compose.ui.geometry.RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = size.width,
+                    bottom = size.height,
+                    topLeftCornerRadius = CornerRadius(cornerPx, cornerPx),
+                    topRightCornerRadius = CornerRadius(smallPx, smallPx),
+                    bottomRightCornerRadius = CornerRadius(cornerPx, cornerPx),
+                    bottomLeftCornerRadius = CornerRadius(smallPx, smallPx),
+                  )
+                )
+              }
+            } else {
+              null
+            }
           val rimBrush =
             Brush.horizontalGradient(
               colors =
@@ -821,30 +843,54 @@ internal fun FocusHighlightOverlay(
                 )
             )
           onDrawBehind {
-            if (focusFillColor.alpha > 0.001f) {
+            if (asymPath != null) {
+              if (focusFillColor.alpha > 0.001f) {
+                drawPath(path = asymPath, color = focusFillColor)
+              }
+              val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
+              drawRect(
+                brush = rimBrush,
+                topLeft = Offset(rimInset, 0f),
+                size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
+              )
+              if (outerHaloColor != null) {
+                drawPath(
+                  path = asymPath,
+                  color = outerHaloColor,
+                  style = Stroke(width = haloStrokePx),
+                )
+              }
+              drawPath(
+                path = asymPath,
+                color = borderColor,
+                style = Stroke(width = strokePx),
+              )
+            } else {
+              if (focusFillColor.alpha > 0.001f) {
+                drawRoundRect(
+                  color = focusFillColor,
+                  cornerRadius = CornerRadius(cornerPx, cornerPx),
+                )
+              }
+              val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
+              drawRect(
+                brush = rimBrush,
+                topLeft = Offset(rimInset, 0f),
+                size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
+              )
+              if (outerHaloColor != null) {
+                drawRoundRect(
+                  color = outerHaloColor,
+                  cornerRadius = CornerRadius(cornerPx, cornerPx),
+                  style = Stroke(width = haloStrokePx),
+                )
+              }
               drawRoundRect(
-                color = focusFillColor,
+                color = borderColor,
                 cornerRadius = CornerRadius(cornerPx, cornerPx),
+                style = Stroke(width = strokePx),
               )
             }
-            val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
-            drawRect(
-              brush = rimBrush,
-              topLeft = Offset(rimInset, 0f),
-              size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
-            )
-            if (outerHaloColor != null) {
-              drawRoundRect(
-                color = outerHaloColor,
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(width = haloStrokePx),
-              )
-            }
-            drawRoundRect(
-              color = borderColor,
-              cornerRadius = CornerRadius(cornerPx, cornerPx),
-              style = Stroke(width = strokePx),
-            )
           }
         }
   )
