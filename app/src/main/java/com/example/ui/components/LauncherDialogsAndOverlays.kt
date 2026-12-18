@@ -47,6 +47,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +74,8 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -79,6 +83,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -103,7 +108,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1450,6 +1457,7 @@ fun CameraSettingsDialog(
   totalCameraCount: Int,
   hasCustomCameraSelection: Boolean,
   onOpenCameraSelection: () -> Unit,
+  onOpenCameraReorder: () -> Unit = {},
   onSave: (disableCamera: Boolean, cameraInsteadOfCarousel: Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -1529,6 +1537,17 @@ fun CameraSettingsDialog(
           onClick = onOpenCameraSelection,
           modifier =
             Modifier.focusRequester(initialFocus).testTag("camera_settings_select_cameras_row"),
+        )
+
+        SettingClickableItem(
+          title = "Порядок камер",
+          value =
+            if (selectedCameraCount <= 1) "Нужно от 2 камер"
+            else "$selectedCameraCount камер • изменить",
+          hint = "Перестановка выбранных камер с превью-скриншотами",
+          icon = Icons.Rounded.SwapVert,
+          onClick = onOpenCameraReorder,
+          modifier = Modifier.testTag("camera_settings_reorder_cameras_row"),
         )
 
         SettingToggleRow(
@@ -2027,6 +2046,548 @@ private fun CameraSelectionTile(
   }
 }
 
+@Composable
+fun CameraReorderDialog(
+  cameras: List<CameraEntry>,
+  isLoading: Boolean,
+  onMoveCamera: (cameraId: String, delta: Int) -> Unit,
+  onRefresh: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  val listState = rememberLazyListState()
+  val doneFocusRequester = remember { FocusRequester() }
+  var movingCameraId by remember { mutableStateOf<String?>(null) }
+  var refreshEpoch by remember { mutableIntStateOf(0) }
+  val snapshots = remember(refreshEpoch) { mutableStateMapOf<String, ImageBitmap>() }
+  val failedCameras = remember(refreshEpoch) { mutableStateMapOf<String, String>() }
+  var activeProbeCameraId by remember(refreshEpoch) { mutableStateOf<String?>(null) }
+  val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+
+  LaunchedEffect(cameras, refreshEpoch) {
+    cameras.forEach { cam ->
+      if (snapshots[cam.id] == null) {
+        CameraSnapshotCache.get(cam.streamUrl)?.let { cached ->
+          snapshots[cam.id] = cached
+        }
+      }
+    }
+    if (movingCameraId != null && cameras.none { it.id == movingCameraId }) {
+      movingCameraId = null
+    }
+  }
+
+  val nextPendingCamera =
+    cameras.firstOrNull { cam ->
+      snapshots[cam.id] == null &&
+        CameraSnapshotCache.get(cam.streamUrl) == null &&
+        failedCameras[cam.id] == null
+    }
+
+  LaunchedEffect(nextPendingCamera?.id, refreshEpoch) {
+    val targetId = nextPendingCamera?.id
+    activeProbeCameraId = null
+    if (targetId != null) {
+      delay(120L)
+      activeProbeCameraId = targetId
+    }
+  }
+
+  LaunchedEffect(cameras.isEmpty(), isLoading) {
+    delay(90L)
+    val firstId = cameras.firstOrNull()?.id
+    if (firstId != null) {
+      val req = rowFocusRequesters.getOrPut(firstId) { FocusRequester() }
+      runCatching { req.requestFocus() }
+    } else if (!isLoading) {
+      runCatching { doneFocusRequester.requestFocus() }
+    }
+  }
+
+  val handleRefresh = remember(onRefresh) {
+    {
+      CameraSnapshotCache.clear()
+      refreshEpoch++
+      onRefresh()
+    }
+  }
+
+  BackHandler(enabled = movingCameraId != null) {
+    movingCameraId = null
+  }
+
+  ViturDialog(
+    onDismissRequest = {
+      if (movingCameraId != null) {
+        movingCameraId = null
+      } else {
+        onDismiss()
+      }
+    },
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.widthIn(max = 900.dp)
+          .fillMaxWidth(0.94f)
+          .fillMaxHeight(0.90f)
+          .heightIn(max = 640.dp)
+          .testTag("camera_reorder_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Порядок камер",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text =
+                if (movingCameraId != null) {
+                  "Режим перемещения: ▲ / ▼ меняют место • OK — закрепить"
+                } else {
+                  "Нажмите OK на камере для перемещения или используйте стрелки справа"
+                },
+              color = if (movingCameraId != null) colors.glowAccent else colors.textSecondary,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconPillButton(
+              icon = Icons.Rounded.Refresh,
+              label = "Обновить",
+              onClick = handleRefresh,
+              modifier = Modifier.testTag("camera_reorder_refresh"),
+            )
+            IconPillButton(
+              icon = Icons.Rounded.Check,
+              label = "Готово",
+              onClick = onDismiss,
+              modifier = Modifier.focusRequester(doneFocusRequester).testTag("camera_reorder_done"),
+            )
+          }
+        }
+
+        when {
+          isLoading && cameras.isEmpty() -> {
+            Box(
+              modifier = Modifier.weight(1f).fillMaxWidth(),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                LinearProgressIndicator(
+                  color = colors.cameraAccent,
+                  trackColor = colors.surfaceGlass,
+                  modifier = Modifier.width(240.dp).clip(RoundedCornerShape(4.dp)),
+                )
+                Text(
+                  text = "Загружаем список камер…",
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.bodyMedium,
+                )
+              }
+            }
+          }
+          cameras.isEmpty() -> {
+            Box(
+              modifier = Modifier.weight(1f).fillMaxWidth(),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Videocam,
+                  contentDescription = null,
+                  tint = colors.cameraAccent,
+                  modifier = Modifier.size(36.dp),
+                )
+                Text(
+                  text = "Нет выбранных камер",
+                  color = colors.textPrimary,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Сначала выберите камеры в разделе «Выбор камер».",
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
+          }
+          else -> {
+            val scope = rememberCoroutineScope()
+            LazyColumn(
+              state = listState,
+              modifier = Modifier.weight(1f).fillMaxWidth().focusGroup(),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+              contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+              itemsIndexed(cameras, key = { _, cam -> cam.id }) { index, camera ->
+                val isMoving = movingCameraId == camera.id
+                val req = rowFocusRequesters.getOrPut(camera.id) { FocusRequester() }
+                val cachedSnapshot =
+                  snapshots[camera.id] ?: CameraSnapshotCache.get(camera.streamUrl)
+                val canMoveUp = index > 0
+                val canMoveDown = index < cameras.lastIndex
+
+                CameraReorderRow(
+                  camera = camera,
+                  position = index + 1,
+                  totalCount = cameras.size,
+                  isMoving = isMoving,
+                  canMoveUp = canMoveUp,
+                  canMoveDown = canMoveDown,
+                  snapshot = cachedSnapshot,
+                  isProbingNow = activeProbeCameraId == camera.id && cachedSnapshot == null,
+                  probeError = failedCameras[camera.id],
+                  onSnapshotCaptured = { bmp ->
+                    CameraSnapshotCache.put(camera.streamUrl, bmp)
+                    snapshots[camera.id] = bmp
+                    if (activeProbeCameraId == camera.id) {
+                      activeProbeCameraId = null
+                    }
+                  },
+                  onProbeFailed = { msg ->
+                    failedCameras[camera.id] = msg
+                    if (activeProbeCameraId == camera.id) {
+                      activeProbeCameraId = null
+                    }
+                  },
+                  onToggleMoveMode = {
+                    movingCameraId = if (isMoving) null else camera.id
+                  },
+                  onMoveUp = {
+                    if (canMoveUp) {
+                      onMoveCamera(camera.id, -1)
+                      scope.launch {
+                        delay(40L)
+                        listState.animateScrollToItem((index - 1).coerceAtLeast(0))
+                        runCatching { req.requestFocus() }
+                      }
+                    }
+                  },
+                  onMoveDown = {
+                    if (canMoveDown) {
+                      onMoveCamera(camera.id, 1)
+                      scope.launch {
+                        delay(40L)
+                        listState.animateScrollToItem((index + 1).coerceAtMost(cameras.lastIndex))
+                        runCatching { req.requestFocus() }
+                      }
+                    }
+                  },
+                  modifier = Modifier.fillMaxWidth().focusRequester(req),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CameraReorderRow(
+  camera: CameraEntry,
+  position: Int,
+  totalCount: Int,
+  isMoving: Boolean,
+  canMoveUp: Boolean,
+  canMoveDown: Boolean,
+  snapshot: ImageBitmap?,
+  isProbingNow: Boolean,
+  probeError: String?,
+  onSnapshotCaptured: (ImageBitmap) -> Unit,
+  onProbeFailed: (String) -> Unit,
+  onToggleMoveMode: () -> Unit,
+  onMoveUp: () -> Unit,
+  onMoveDown: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by
+    animateFloatAsState(
+      targetValue = if (isMoving) 1.018f else if (active) 1.01f else 1f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "cam_reorder_row_scale",
+    )
+  val borderColor =
+    when {
+      isMoving -> Color(0xFF4ADE80)
+      active -> colors.borderFocus
+      else -> colors.borderSubtle
+    }
+  val containerColor =
+    when {
+      isMoving -> colors.surfaceGlassStrong
+      active -> colors.surfaceGlassStrong.copy(alpha = 0.90f)
+      else -> colors.surfaceGlass
+    }
+
+  Surface(
+    modifier =
+      modifier
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(camera.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .onPreviewKeyEvent { keyEvent ->
+          if (isMoving && keyEvent.type == KeyEventType.KeyDown) {
+            when (keyEvent.key) {
+              Key.DirectionUp -> {
+                onMoveUp()
+                true
+              }
+              Key.DirectionDown -> {
+                onMoveDown()
+                true
+              }
+              Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Back, Key.Escape -> {
+                onToggleMoveMode()
+                true
+              }
+              else -> false
+            }
+          } else {
+            false
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onToggleMoveMode,
+        )
+        .testTag("camera_reorder_item_${camera.id}"),
+    shape = RoundedCornerShape(16.dp),
+    color = containerColor,
+    border = BorderStroke(width = if (isMoving) 3.dp else if (active) 2.5.dp else 1.dp, color = borderColor),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier.size(40.dp)
+            .clip(CircleShape)
+            .background(if (isMoving) Color(0xFF22C55E).copy(alpha = 0.25f) else colors.cameraAccent.copy(alpha = 0.16f))
+            .border(
+              width = 1.dp,
+              color = if (isMoving) Color(0xFF4ADE80) else colors.cameraAccent.copy(alpha = 0.5f),
+              shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "#$position",
+          color = if (isMoving) Color(0xFF4ADE80) else colors.textPrimary,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+
+      Box(
+        modifier =
+          Modifier.width(148.dp)
+            .height(84.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.backgroundDeep.copy(alpha = 0.85f))
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+      ) {
+        when {
+          snapshot != null -> {
+            Image(
+              bitmap = snapshot,
+              contentDescription = camera.title,
+              contentScale = ContentScale.Crop,
+              filterQuality = FilterQuality.Low,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+              modifier =
+                Modifier.align(Alignment.TopEnd)
+                  .padding(5.dp)
+                  .clip(RoundedCornerShape(5.dp))
+                  .background(Color.Black.copy(alpha = 0.62f))
+                  .padding(horizontal = 5.dp, vertical = 2.dp),
+            ) {
+              Text(
+                text = "Снимок",
+                color = Color(0xFFCBD5E1),
+                style = MaterialTheme.typography.labelSmall,
+              )
+            }
+          }
+          isProbingNow -> {
+            CameraSnapshotProbePlayer(
+              streamUrl = camera.streamUrl,
+              onSnapshotCaptured = onSnapshotCaptured,
+              onProbeFailed = onProbeFailed,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+          probeError != null -> {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = colors.cameraAccent,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text = probeError,
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+              )
+            }
+          }
+          else -> {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Icon(
+                imageVector = Icons.Rounded.Videocam,
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text = "Ожидание…",
+                color = colors.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+      }
+
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text = camera.title.ifBlank { "Камера #$position" },
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text =
+            when {
+              isMoving -> "Перемещайте кнопками ▲ / ▼ и нажмите OK"
+              snapshot != null -> "Позиция $position из $totalCount • Превью готово"
+              probeError != null -> "Позиция $position из $totalCount • $probeError"
+              isProbingNow -> "Позиция $position из $totalCount • Загрузка кадра…"
+              else -> "Позиция $position из $totalCount"
+            },
+          color = if (isMoving) Color(0xFF4ADE80) else colors.textSecondary,
+          style = MaterialTheme.typography.bodySmall,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ReorderArrowButton(
+          icon = Icons.Rounded.KeyboardArrowUp,
+          contentDescription = "Выше",
+          enabled = canMoveUp,
+          onClick = onMoveUp,
+          modifier = Modifier.testTag("camera_reorder_up_${camera.id}"),
+        )
+        ReorderArrowButton(
+          icon = Icons.Rounded.KeyboardArrowDown,
+          contentDescription = "Ниже",
+          enabled = canMoveDown,
+          onClick = onMoveDown,
+          modifier = Modifier.testTag("camera_reorder_down_${camera.id}"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ReorderArrowButton(
+  icon: ImageVector,
+  contentDescription: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  Surface(
+    shape = CircleShape,
+    color =
+      when {
+        !enabled -> colors.surfaceGlass.copy(alpha = 0.35f)
+        isFocused -> colors.glowAccent.copy(alpha = 0.32f)
+        else -> colors.surfaceGlassStrong
+      },
+    border =
+      BorderStroke(
+        width = if (isFocused && enabled) 2.dp else 1.dp,
+        color =
+          when {
+            !enabled -> colors.borderSubtle.copy(alpha = 0.3f)
+            isFocused -> colors.borderFocus
+            else -> colors.borderSubtle
+          },
+      ),
+    modifier =
+      modifier
+        .size(48.dp)
+        .onFocusChanged { isFocused = it.isFocused }
+        .clickable(enabled = enabled, onClick = onClick),
+  ) {
+    Box(contentAlignment = Alignment.Center) {
+      Icon(
+        imageVector = icon,
+        contentDescription = contentDescription,
+        tint = if (enabled) colors.textPrimary else colors.textMuted.copy(alpha = 0.35f),
+        modifier = Modifier.size(22.dp),
+      )
+    }
+  }
+}
+
 private data class HdmiPresetSpec(
   val label: String,
   val iconType: InputIconType,
@@ -2433,7 +2994,7 @@ fun AboutAppDialog(
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           DialogPillButton(
-            label = "Принудительно обновить приложение",
+            label = "Проверить обновление",
             icon = Icons.Rounded.CloudDownload,
             accentOutline = true,
             onClick = onForceUpdate,

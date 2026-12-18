@@ -187,6 +187,7 @@ fun AeroTopBar(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
+    val isPsStyle = layoutTheme.isPlayStationStyle
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
         text = "Vitur TV",
@@ -196,13 +197,22 @@ fun AeroTopBar(
         letterSpacing = (-0.4).sp,
       )
       Spacer(modifier = Modifier.width(6.dp))
-      Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(colors.glowAccent))
+      Box(
+        modifier =
+          Modifier.size(7.dp)
+            .clip(CircleShape)
+            .background(if (isPsStyle) Color(0xFF93C5FD) else colors.glowAccent)
+      )
     }
 
     Surface(
       shape = layoutTheme.topBarContainerShape,
-      color = colors.surfaceGlass,
-      border = BorderStroke(1.dp, colors.borderSubtle),
+      color = if (isPsStyle) Color(0x660B1733) else colors.surfaceGlass,
+      border =
+        BorderStroke(
+          1.dp,
+          if (isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle,
+        ),
     ) {
       Row(
         modifier = Modifier.padding(3.dp),
@@ -416,7 +426,13 @@ private fun TopPillTab(
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
       label = "top_pill_focus",
     )
-  val idleBg = if (selected) colors.activePill else Color.Transparent
+  val isPsStyle = layoutTheme.isPlayStationStyle
+  val idleBg =
+    when {
+      selected && isPsStyle -> Color.White.copy(alpha = 0.16f)
+      selected -> colors.activePill
+      else -> Color.Transparent
+    }
   val pillShape = layoutTheme.topTabShape
   val cornerLarge = layoutTheme.topTabCornerRadius
   val cornerSmall = if (layoutTheme.asymmetricShapes) 5.dp else cornerLarge
@@ -454,10 +470,12 @@ private fun TopPillTab(
       focusProgressState = focusProgressState,
       cornerRadius = cornerLarge,
       smallCornerRadius = cornerSmall,
-      accentColor = colors.glowAccent,
-      borderColor = colors.borderFocus,
+      accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
+      borderColor = if (isPsStyle) Color.White else colors.borderFocus,
       borderWidth = 2.dp,
-      focusFillColor = colors.glowAccent.copy(alpha = 0.34f),
+      focusFillColor =
+        if (isPsStyle) Color.White.copy(alpha = 0.18f) else colors.glowAccent.copy(alpha = 0.34f),
+      outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
       modifier = Modifier.matchParentSize(),
     )
     Text(
@@ -520,14 +538,17 @@ private fun TopActionTextButton(
         ),
     contentAlignment = Alignment.Center,
   ) {
+    val isPsStyle = layoutTheme.isPlayStationStyle
     FocusHighlightOverlay(
       focusProgressState = focusProgressState,
       cornerRadius = cornerLarge,
       smallCornerRadius = cornerSmall,
-      accentColor = colors.glowAccent,
-      borderColor = colors.borderFocus,
-      borderWidth = 2.5.dp,
-      focusFillColor = colors.glowAccent.copy(alpha = 0.30f),
+      accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
+      borderColor = if (isPsStyle) Color.White else colors.borderFocus,
+      borderWidth = if (isPsStyle) 2.dp else 2.5.dp,
+      focusFillColor =
+        if (isPsStyle) Color.White.copy(alpha = 0.16f) else colors.glowAccent.copy(alpha = 0.30f),
+      outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
       modifier = Modifier.matchParentSize(),
     )
     Text(
@@ -606,6 +627,7 @@ fun HomeDashboardContent(
       state.isWeatherSettingsOpen ||
       state.isCameraSettingsOpen ||
       state.isCameraSelectionOpen ||
+      state.isCameraReorderOpen ||
       state.isAppearanceOpen ||
       state.isThemesOpen ||
       state.isAboutOpen ||
@@ -842,11 +864,11 @@ fun HomeDashboardContent(
     {
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> navigateUpToAppsTab()
-        LayoutThemeId.CINEMA -> {
+        LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
           returnToSelectedDockTile()
         }
-        LayoutThemeId.PRISM, LayoutThemeId.HORIZON -> onFocusFirstQuickInput()
+        LayoutThemeId.HORIZON -> onFocusFirstQuickInput()
       }
     }
   }
@@ -854,8 +876,8 @@ fun HomeDashboardContent(
   val onCarouselDownAction = remember {
     {
       when (currentLayoutId) {
-        LayoutThemeId.STANDARD, LayoutThemeId.PRISM -> onReturnToDockFromCarousel()
-        LayoutThemeId.CINEMA -> onFocusFirstQuickInput()
+        LayoutThemeId.STANDARD -> onReturnToDockFromCarousel()
+        LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> onFocusFirstQuickInput()
         LayoutThemeId.HORIZON -> Unit
       }
     }
@@ -867,10 +889,7 @@ fun HomeDashboardContent(
         LayoutThemeId.STANDARD -> {
           if (canEnterCarousel) onFocusCarouselFromDock() else navigateUpToAppsTab()
         }
-        LayoutThemeId.CINEMA, LayoutThemeId.HORIZON -> navigateUpToAppsTab()
-        LayoutThemeId.PRISM -> {
-          if (canEnterCarousel) onFocusCarouselFromDock() else onFocusFirstQuickInput()
-        }
+        LayoutThemeId.CINEMA, LayoutThemeId.HORIZON, LayoutThemeId.PRISM -> navigateUpToAppsTab()
       }
     }
   }
@@ -879,10 +898,9 @@ fun HomeDashboardContent(
     { slot: Int ->
       when (currentLayoutId) {
         LayoutThemeId.STANDARD, LayoutThemeId.HORIZON -> onFocusQuickInputsFromDock(slot)
-        LayoutThemeId.CINEMA -> {
+        LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> {
           if (canEnterCarousel) onFocusCarouselFromDock() else onFocusQuickInputsFromDock(slot)
         }
-        LayoutThemeId.PRISM -> Unit
       }
     }
   }
@@ -891,22 +909,16 @@ fun HomeDashboardContent(
     {
       when (currentLayoutId) {
         LayoutThemeId.STANDARD, LayoutThemeId.HORIZON -> returnToSelectedDockTile()
-        LayoutThemeId.CINEMA -> {
+        LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> {
           if (canEnterCarousel) onFocusCarouselFromDock() else returnToSelectedDockTile()
         }
-        LayoutThemeId.PRISM -> navigateUpToAppsTab()
       }
     }
   }
 
   val onQuickDownAction: (() -> Unit)? =
     when (layoutTheme.layoutId) {
-      LayoutThemeId.STANDARD, LayoutThemeId.CINEMA -> null
-      LayoutThemeId.PRISM -> {
-        {
-          if (canEnterCarousel) onFocusCarouselFromDock() else returnToSelectedDockTile()
-        }
-      }
+      LayoutThemeId.STANDARD, LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> null
       LayoutThemeId.HORIZON -> {
         if (canEnterCarousel) ({ onFocusCarouselFromDock() }) else null
       }
@@ -925,11 +937,10 @@ fun HomeDashboardContent(
             returnToSelectedDockTile()
           }
         }
-        LayoutThemeId.CINEMA, LayoutThemeId.HORIZON -> {
+        LayoutThemeId.CINEMA, LayoutThemeId.HORIZON, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
           returnToSelectedDockTile()
         }
-        LayoutThemeId.PRISM -> onFocusFirstQuickInput()
       }
     }
   }
@@ -1074,7 +1085,10 @@ fun HomeDashboardContent(
               activeCameraIndex = state.activeCameraIndex,
               selectedCameraCount = state.selectedCameras.size,
               hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-              suppressStream = state.isCameraSelectionOpen || state.isCameraFullscreen,
+              suppressStream =
+                state.isCameraSelectionOpen ||
+                  state.isCameraReorderOpen ||
+                  state.isCameraFullscreen,
               enterCarouselTick = enterCarouselTick,
               restoreCarouselTick = restoreCarouselTick,
               onOpenFullscreen = onOpenCameraFullscreen,
@@ -1179,13 +1193,13 @@ fun HomeDashboardContent(
           quickInputsSlot()
         }
         LayoutThemeId.PRISM -> {
-          quickInputsSlot()
-          Spacer(modifier = Modifier.height(8.dp))
-          headerSlot()
-          Spacer(modifier = Modifier.height(4.dp))
-          heroSlot(Modifier.weight(1f))
-          Spacer(modifier = Modifier.height(8.dp))
           dockSlot()
+          Spacer(modifier = Modifier.height(10.dp))
+          headerSlot()
+          Spacer(modifier = Modifier.height(6.dp))
+          heroSlot(Modifier.weight(1f))
+          Spacer(modifier = Modifier.height(10.dp))
+          quickInputsSlot()
         }
         LayoutThemeId.HORIZON -> {
           headerSlot()
@@ -1221,15 +1235,30 @@ private fun HeaderClockWeatherRow(
   isCompact: Boolean,
 ) {
   val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
+  val isPsStyle = layoutTheme.isPlayStationStyle
   val tempSign = if (weather.temperatureCelsius > 0) "+" else ""
   val weatherSummary = "${weather.city} $tempSign${weather.temperatureCelsius}° ${weather.conditionText}"
   val sourceLabel =
     activePreviewSources.firstOrNull { it.id == activePreviewSourceId }?.label
+  val headlineText =
+    when {
+      isCameraMode && isPsStyle -> activeCameraTitle?.takeIf { it.isNotBlank() } ?: "Камеры"
+      isCameraMode -> "Camera"
+      isPsStyle -> focusedApp?.title ?: "PlayStatoon"
+      else -> "Для тебя"
+    }
   val subtitle =
     when {
-      isCameraMode && !activeCameraTitle.isNullOrBlank() -> "Видеонаблюдение • $activeCameraTitle"
-      isCameraMode -> "Видеонаблюдение в реальном времени"
-      focusedApp == null -> ""
+      isCameraMode && !activeCameraTitle.isNullOrBlank() ->
+        if (isPsStyle) "PLAYSTATOON • Видеонаблюдение" else "Видеонаблюдение • $activeCameraTitle"
+      isCameraMode ->
+        if (isPsStyle) "PLAYSTATOON • Прямой эфир" else "Видеонаблюдение в реальном времени"
+      focusedApp == null -> if (isPsStyle) "PLAYSTATOON" else ""
+      isPsStyle -> {
+        val tail = sourceLabel?.takeIf { it.isNotBlank() } ?: focusedApp.categoryLabel
+        if (tail.isNotBlank()) "PLAYSTATOON • $tail" else "PLAYSTATOON"
+      }
       focusedApp.isCamera -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
       !sourceLabel.isNullOrBlank() -> "${focusedApp.title} • $sourceLabel"
       else -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
@@ -1242,17 +1271,21 @@ private fun HeaderClockWeatherRow(
   ) {
     Column(modifier = Modifier.weight(1f)) {
       Text(
-        text = if (isCameraMode) "Camera" else "Для тебя",
+        text = headlineText,
         color = colors.textPrimary,
         style =
           if (isCompact) MaterialTheme.typography.headlineMedium
           else MaterialTheme.typography.headlineLarge,
+        fontWeight = if (isPsStyle) FontWeight.Bold else FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
       if (subtitle.isNotBlank()) {
         Text(
           text = subtitle,
-          color = colors.textSecondary,
+          color = if (isPsStyle) Color(0xFFBFDBFE) else colors.textSecondary,
           style = MaterialTheme.typography.bodyMedium,
+          letterSpacing = if (isPsStyle) 0.6.sp else 0.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1814,16 +1847,35 @@ private fun FavoriteAppTile(
         if (instantFocus) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
       label = "dock_tile_focus",
     )
+  val isPsStyle = layoutTheme.isPlayStationStyle
   val isLightArtwork = rememberIsAppArtworkLight(app)
   val baseBorderColor =
-    if (isSelected) {
-      if (isLightArtwork) Color(0xFF0F172A).copy(alpha = 0.72f) else colors.glowAccent.copy(alpha = 0.55f)
-    } else {
-      colors.borderSubtle
+    when {
+      isPsStyle && isSelected -> Color.White.copy(alpha = 0.78f)
+      isPsStyle -> Color.White.copy(alpha = 0.14f)
+      isSelected && isLightArtwork -> Color(0xFF0F172A).copy(alpha = 0.72f)
+      isSelected -> colors.glowAccent.copy(alpha = 0.55f)
+      else -> colors.borderSubtle
     }
-  val focusBorderColor = if (isLightArtwork) Color(0xFF0F172A) else colors.borderFocus
-  val baseBorderDp = if (isSelected) 1.5.dp else 1.dp
-  val sheenAccent = if (isLightArtwork) Color.White else colors.glowAccent
+  val focusBorderColor =
+    when {
+      isPsStyle -> Color.White
+      isLightArtwork -> Color(0xFF0F172A)
+      else -> colors.borderFocus
+    }
+  val baseBorderDp =
+    when {
+      isPsStyle && isSelected -> 2.dp
+      isSelected -> 1.5.dp
+      else -> 1.dp
+    }
+  val sheenAccent =
+    when {
+      isPsStyle -> Color(0xFFDBEAFE)
+      isLightArtwork -> Color.White
+      else -> colors.glowAccent
+    }
+  val focusScaleDelta = if (isPsStyle) 0.06f else 0.048f
 
   Box(
     modifier =
@@ -1831,7 +1883,7 @@ private fun FavoriteAppTile(
         .zIndex(if (directlyFocused) 1f else 0f)
         .graphicsLayer {
           val p = focusProgressState.value
-          val s = 1f + 0.048f * p
+          val s = 1f + focusScaleDelta * p
           scaleX = s
           scaleY = s
           translationY = -3.dp.toPx() * p
@@ -1928,9 +1980,19 @@ private fun FavoriteAppTile(
       smallCornerRadius = tileSmallCorner,
       accentColor = sheenAccent,
       borderColor = focusBorderColor,
-      borderWidth = if (isLightArtwork) 3.5.dp else layoutTheme.focusBorderWidth,
+      borderWidth =
+        when {
+          isPsStyle -> 3.dp
+          isLightArtwork -> 3.5.dp
+          else -> layoutTheme.focusBorderWidth
+        },
       focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
-      outerHaloColor = if (isLightArtwork) colors.glowAccent.copy(alpha = 0.9f) else null,
+      outerHaloColor =
+        when {
+          isPsStyle -> Color(0x8893C5FD)
+          isLightArtwork -> colors.glowAccent.copy(alpha = 0.9f)
+          else -> null
+        },
     )
   }
 }
@@ -2271,9 +2333,19 @@ private fun VolumeQuickPillItem(
       else -> Icons.AutoMirrored.Rounded.VolumeUp
     }
 
-  val pillBg = if (isVolumeEditMode || active) colors.surfaceGlassStrong else colors.surfaceGlass
+  val isPsStyle = layoutTheme.isPlayStationStyle
+  val pillBg =
+    when {
+      isPsStyle && (isVolumeEditMode || active) -> Color(0xDC15264A)
+      isPsStyle -> Color(0xB80E1A35)
+      isVolumeEditMode || active -> colors.surfaceGlassStrong
+      else -> colors.surfaceGlass
+    }
   val pillBorderColor =
     when {
+      isPsStyle && isVolumeEditMode -> Color(0xFF93C5FD)
+      isPsStyle && active -> Color.White
+      isPsStyle -> Color.White.copy(alpha = 0.14f)
       isVolumeEditMode -> colors.glowAccent
       active -> colors.borderFocus
       else -> colors.borderSubtle
@@ -2501,10 +2573,11 @@ private fun QuickPillItem(
       animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
       label = "quick_pill_focus",
     )
-  val glassBg = colors.surfaceGlass
-  val glassStrongBg = colors.surfaceGlassStrong
-  val subtleBorder = colors.borderSubtle
-  val focusBorder = colors.borderFocus
+  val isPsStyle = layoutTheme.isPlayStationStyle
+  val glassBg = if (isPsStyle) Color(0xB80E1A35) else colors.surfaceGlass
+  val glassStrongBg = if (isPsStyle) Color(0xDC16274B) else colors.surfaceGlassStrong
+  val subtleBorder = if (isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+  val focusBorder = if (isPsStyle) Color.White else colors.borderFocus
 
   Box(
     modifier =
@@ -2600,10 +2673,11 @@ private fun QuickPillItem(
         focusProgressState = focusProgressState,
         cornerRadius = pillCorner,
         smallCornerRadius = pillSmallCorner,
-        accentColor = colors.glowAccent,
+        accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
         borderColor = focusBorder,
-        borderWidth = layoutTheme.focusBorderWidth,
+        borderWidth = if (isPsStyle) 2.5.dp else layoutTheme.focusBorderWidth,
         focusFillColor = glassStrongBg.copy(alpha = 0.65f),
+        outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
       )
 
       Row(

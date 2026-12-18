@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,6 +21,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -65,6 +68,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +101,7 @@ import com.example.ui.components.AppContextMenuDialog
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppearanceDialog
 import com.example.ui.components.AppsLibraryScreen
+import com.example.ui.components.CameraReorderDialog
 import com.example.ui.components.CameraSelectionDialog
 import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.FullscreenCameraOverlay
@@ -296,63 +313,116 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  val rootBgBrush =
-    remember(colors) {
-      Brush.verticalGradient(
-        listOf(colors.backgroundDeep, colors.backgroundMid, colors.backgroundDeep)
-      )
-    }
+  val pendingInstallerPath by viewModel.pendingInstallerPath.collectAsStateWithLifecycle()
 
-  val glowModifier =
-    remember(colors) {
-      Modifier.drawWithCache {
-        val topGlow =
-          Brush.radialGradient(
-            colors =
-              listOf(
-                colors.backgroundGlow.copy(alpha = 0.72f),
-                colors.glowAccent.copy(alpha = 0.12f),
-                Color.Transparent,
-              ),
-            center = Offset(size.width * 0.25f, size.height * 0.14f),
-            radius = size.maxDimension * 0.65f,
-          )
-        val bottomGlow =
-          Brush.radialGradient(
-            colors = listOf(colors.bottomGlow, Color.Transparent),
-            center = Offset(size.width * 0.52f, size.height * 0.92f),
-            radius = size.maxDimension * 0.50f,
-          )
-        onDrawBehind {
-          drawCircle(
-            brush = topGlow,
-            center = Offset(size.width * 0.25f, size.height * 0.14f),
-            radius = size.maxDimension * 0.65f,
-          )
-          drawCircle(
-            brush = bottomGlow,
-            center = Offset(size.width * 0.52f, size.height * 0.92f),
-            radius = size.maxDimension * 0.50f,
-          )
+  LaunchedEffect(pendingInstallerPath) {
+    val path = pendingInstallerPath ?: return@LaunchedEffect
+    viewModel.consumePendingInstallerPath()
+    val apkFile = File(path)
+    if (!apkFile.exists()) {
+      viewModel.reportInstallerLaunchFailed(path)
+      return@LaunchedEffect
+    }
+    val launched =
+      runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        val intent =
+          Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            clipData = ClipData.newRawUri("Vitur TV Update", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        @Suppress("DEPRECATION")
+        val resolved =
+          context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        for (info in resolved) {
+          val pkg = info.activityInfo?.packageName ?: continue
+          runCatching {
+            context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
         }
-      }
+        context.startActivity(intent)
+        true
+      }.getOrDefault(false)
+    if (launched) {
+      viewModel.markInstallerLaunchSucceeded()
+    } else {
+      viewModel.reportInstallerLaunchFailed(path)
     }
+  }
 
-  val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
   val activeLayoutTheme = remember(state.settings.layoutThemeId) {
     layoutThemeForId(state.settings.layoutThemeId)
   }
+  val isPsStyle = activeLayoutTheme.isPlayStationStyle
+
+  val bakedBackground =
+    remember(colors, isPsStyle) {
+      val bw = 192
+      val bh = 108
+      val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+      val canvas = AndroidCanvas(bmp)
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+
+      val bgTop = if (isPsStyle) Color(0xFF040814) else colors.backgroundDeep
+      val bgMid = if (isPsStyle) Color(0xFF0A1B42) else colors.backgroundMid
+      val bgBot = if (isPsStyle) Color(0xFF030712) else colors.backgroundDeep
+      paint.shader =
+        LinearGradient(
+          0f,
+          0f,
+          0f,
+          bh.toFloat(),
+          intArrayOf(bgTop.toArgb(), bgMid.toArgb(), bgBot.toArgb()),
+          floatArrayOf(0f, 0.5f, 1f),
+          Shader.TileMode.CLAMP,
+        )
+      canvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), paint)
+
+      val maxDim = bw.toFloat()
+      val topCx = bw * 0.25f
+      val topCy = bh * 0.14f
+      val topRadius = maxDim * 0.65f
+      val topColors =
+        if (isPsStyle) {
+          intArrayOf(Color(0x523B82F6).toArgb(), Color(0x1CDBEAFE).toArgb(), 0)
+        } else {
+          intArrayOf(
+            colors.backgroundGlow.copy(alpha = 0.72f).toArgb(),
+            colors.glowAccent.copy(alpha = 0.12f).toArgb(),
+            0,
+          )
+        }
+      paint.shader =
+        RadialGradient(topCx, topCy, topRadius, topColors, floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+      canvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), paint)
+
+      val botCx = bw * 0.52f
+      val botCy = bh * 0.92f
+      val botRadius = maxDim * 0.50f
+      val botColor = if (isPsStyle) Color(0x2E1D4ED8).toArgb() else colors.bottomGlow.toArgb()
+      paint.shader =
+        RadialGradient(botCx, botCy, botRadius, intArrayOf(botColor, 0), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+      canvas.drawRect(0f, 0f, bw.toFloat(), bh.toFloat(), paint)
+
+      bmp.asImageBitmap()
+    }
+
+  val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
   CompositionLocalProvider(
     LocalNewYearMode provides state.settings.newYearMode,
     LocalOnHomeKey provides returnHomeCallback,
     LocalViturLayoutTheme provides activeLayoutTheme,
   ) {
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .background(rootBgBrush)
-          .then(glowModifier)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
+        drawImage(
+          image = bakedBackground,
+          dstOffset = IntOffset.Zero,
+          dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+          filterQuality = FilterQuality.Low,
+        )
+      }
       val activeWeatherOverlayEffect: WeatherEffectType? =
         when {
           state.activeTab == LauncherTab.WEATHER && state.weatherDemoActive ->
@@ -618,6 +688,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           totalCameraCount = state.cameraPlaylist.size,
           hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
           onOpenCameraSelection = viewModel::openCameraSelection,
+          onOpenCameraReorder = viewModel::openCameraReorder,
           onSave = viewModel::saveCameraSettings,
           onDismiss = viewModel::closeCameraSettings,
         )
@@ -638,6 +709,16 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onToggleCamera = viewModel::toggleCameraSelection,
           onRefresh = viewModel::refreshCameraPlaylist,
           onDismiss = viewModel::closeCameraSelection,
+        )
+      }
+
+      if (state.isCameraReorderOpen) {
+        CameraReorderDialog(
+          cameras = state.selectedCameras,
+          isLoading = state.isCameraPlaylistLoading,
+          onMoveCamera = viewModel::moveSelectedCamera,
+          onRefresh = viewModel::refreshCameraPlaylist,
+          onDismiss = viewModel::closeCameraReorder,
         )
       }
 

@@ -732,14 +732,23 @@ fun CameraSnapshotProbePlayer(
       if (settledResult) break
       val tv = findTextureViewInHierarchy(playerViewRef)
       if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
-        val captured = runCatching { tv.getBitmap(480, 270) }.getOrNull()
-        if (captured != null && (isBitmapLikelyPopulated(captured) || attempt >= 2)) {
+        val rawCaptured = runCatching { tv.getBitmap(384, 216) }.getOrNull()
+        if (rawCaptured != null && (isBitmapLikelyPopulated(rawCaptured) || attempt >= 2)) {
+          val compact =
+            runCatching { rawCaptured.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+          val finalBmp =
+            if (compact != null) {
+              rawCaptured.recycle()
+              compact
+            } else {
+              rawCaptured
+            }
           settledResult = true
           runCatching { exoPlayer.pause() }
-          latestOnCaptured(captured.asImageBitmap())
+          latestOnCaptured(finalBmp.asImageBitmap())
           break
         }
-        captured?.recycle()
+        rawCaptured?.recycle()
       }
       delay(150L)
     }

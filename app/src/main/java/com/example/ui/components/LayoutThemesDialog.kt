@@ -373,14 +373,18 @@ private fun ThemeMiniPreview(
 
   val bgBrush =
     remember(colors.backgroundDeep, colors.backgroundMid, colors.glowAccent, theme.layoutId) {
-      val accentTint =
-        when (theme.layoutId) {
-          LayoutThemeId.STANDARD -> colors.backgroundGlow.copy(alpha = 0.45f)
-          LayoutThemeId.CINEMA -> colors.glowAccent.copy(alpha = 0.22f)
-          LayoutThemeId.PRISM -> colors.pillGradientEnd.copy(alpha = 0.28f)
-          LayoutThemeId.HORIZON -> colors.pillGradientStart.copy(alpha = 0.30f)
-        }
-      Brush.verticalGradient(listOf(colors.backgroundDeep, accentTint, colors.backgroundMid))
+      when (theme.layoutId) {
+        LayoutThemeId.PRISM ->
+          Brush.verticalGradient(
+            listOf(Color(0xFF0A1B42), Color(0xFF07112B), Color(0xFF03060F))
+          )
+        LayoutThemeId.STANDARD ->
+          Brush.verticalGradient(listOf(colors.backgroundDeep, colors.backgroundGlow.copy(alpha = 0.45f), colors.backgroundMid))
+        LayoutThemeId.CINEMA ->
+          Brush.verticalGradient(listOf(colors.backgroundDeep, colors.glowAccent.copy(alpha = 0.22f), colors.backgroundMid))
+        LayoutThemeId.HORIZON ->
+          Brush.verticalGradient(listOf(colors.backgroundDeep, colors.pillGradientStart.copy(alpha = 0.30f), colors.backgroundMid))
+      }
     }
 
   Box(
@@ -465,21 +469,21 @@ private fun ThemeMiniPreview(
           MiniQuickInputsRow(pillShape = miniPillShape, accent = colors.glowAccent)
         }
         LayoutThemeId.PRISM -> {
-          MiniQuickInputsRow(pillShape = miniPillShape, accent = colors.glowAccent)
-          MiniHeaderStrip(colors.textPrimary, colors.glowAccent, compact = true)
-          MiniCarouselRow(
-            shape = miniCardShape,
-            accent = colors.glowAccent,
-            surface = colors.surfaceGlassStrong,
-            modifier = Modifier.fillMaxWidth().weight(1.1f),
-          )
           MiniDockRow(
             showContainer = false,
-            tileShape = miniTileShape,
-            containerShape = RoundedCornerShape(2.dp),
-            accent = colors.glowAccent,
-            surface = colors.surfaceGlass,
+            tileShape = RoundedCornerShape(4.dp),
+            containerShape = RoundedCornerShape(8.dp),
+            accent = Color.White,
+            surface = Color(0xFF1A2A4A),
           )
+          MiniHeaderStrip(Color.White, Color(0xFF93C5FD), compact = true)
+          MiniCarouselRow(
+            shape = RoundedCornerShape(5.dp),
+            accent = Color.White,
+            surface = Color(0xFF132240),
+            modifier = Modifier.fillMaxWidth().weight(1.2f),
+          )
+          MiniQuickInputsRow(pillShape = RoundedCornerShape(50), accent = Color(0xFF93C5FD))
         }
         LayoutThemeId.HORIZON -> {
           MiniHeaderStrip(colors.textPrimary, colors.glowAccent, compact = true)
@@ -510,9 +514,9 @@ private fun miniShape(
   capsule: Boolean,
 ): Shape =
   when (theme.layoutId) {
-    LayoutThemeId.STANDARD -> RoundedCornerShape(if (capsule) 4.dp else 4.dp)
+    LayoutThemeId.STANDARD -> RoundedCornerShape(4.dp)
     LayoutThemeId.CINEMA -> RoundedCornerShape(if (capsule) 50 else 65)
-    LayoutThemeId.PRISM -> RoundedCornerShape(1.5.dp)
+    LayoutThemeId.PRISM -> RoundedCornerShape(if (capsule) 50 else 28)
     LayoutThemeId.HORIZON ->
       RoundedCornerShape(topStart = large, topEnd = small, bottomEnd = large, bottomStart = small)
   }

@@ -89,13 +89,13 @@ object ViturImageLoader {
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
-              .maxSizePercent(0.20)
+              .maxSizePercent(0.12)
               .build()
           }
           .diskCache {
             DiskCache.Builder()
               .directory(File(context.applicationContext.cacheDir, "vitur_image_cache"))
-              .maxSizeBytes(250L * 1024L * 1024L)
+              .maxSizeBytes(120L * 1024L * 1024L)
               .build()
           }
           .respectCacheHeaders(false)
@@ -105,21 +105,22 @@ object ViturImageLoader {
     }
   }
 
-  internal fun carouselMemoryCacheKey(url: String): String = "carousel_360x202_$url"
+  internal fun carouselMemoryCacheKey(url: String): String = "carousel_320x180_$url"
 
   internal fun buildPreviewImageRequest(context: Context, url: String): ImageRequest =
     ImageRequest.Builder(context.applicationContext)
       .data(url)
       .memoryCacheKey(carouselMemoryCacheKey(url))
       .diskCacheKey(url)
-      .size(360, 202)
+      .size(320, 180)
       .scale(Scale.FILL)
-      .precision(Precision.INEXACT)
+      .precision(Precision.EXACT)
       .bitmapConfig(Bitmap.Config.RGB_565)
       .diskCachePolicy(CachePolicy.ENABLED)
       .memoryCachePolicy(CachePolicy.ENABLED)
       .crossfade(false)
-      .allowHardware(true)
+      // Software RGB_565 (~115 KB) avoids Android TV gralloc/EGL GraphicBuffer exhaustion when scrolling many cards
+      .allowHardware(false)
       .build()
 
   internal fun getCachedPreviewBitmap(context: Context, url: String?): Bitmap? {
@@ -184,6 +185,17 @@ internal fun computeIsLightArtwork(bitmap: Bitmap): Boolean {
   return overallLight || edgeMostlyLight
 }
 
+private fun toCompactBannerBitmap(bmp: Bitmap): Bitmap {
+  if (bmp.hasAlpha() || bmp.config == Bitmap.Config.RGB_565) return bmp
+  val copy = runCatching { bmp.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+  return if (copy != null) {
+    bmp.recycle()
+    copy
+  } else {
+    bmp
+  }
+}
+
 @Composable
 fun rememberIsAppArtworkLight(app: AppItem): Boolean {
   val context = LocalContext.current
@@ -201,11 +213,13 @@ fun rememberIsAppArtworkLight(app: AppItem): Boolean {
             val pm = context.packageManager
             val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
             if (banner != null) {
-              val bmp = banner.toBitmap(width = 320, height = 180)
+              val rawBmp = banner.toBitmap(width = 320, height = 180)
+              val isLight = computeIsLightArtwork(rawBmp)
+              val bmp = toCompactBannerBitmap(rawBmp)
               CachedAppArtwork(
                 bitmap = bmp.asImageBitmap(),
                 isBanner = true,
-                isLightArtwork = computeIsLightArtwork(bmp),
+                isLightArtwork = isLight,
               )
             } else {
               val icon = pm.getApplicationIcon(pkg)
@@ -236,11 +250,13 @@ suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
         val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
         val art =
           if (banner != null) {
-            val bmp = banner.toBitmap(width = 320, height = 180)
+            val rawBmp = banner.toBitmap(width = 320, height = 180)
+            val isLight = computeIsLightArtwork(rawBmp)
+            val bmp = toCompactBannerBitmap(rawBmp)
             CachedAppArtwork(
               bitmap = bmp.asImageBitmap(),
               isBanner = true,
-              isLightArtwork = computeIsLightArtwork(bmp),
+              isLightArtwork = isLight,
             )
           } else {
             val icon = pm.getApplicationIcon(pkg)
@@ -259,11 +275,11 @@ suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
 suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
   withContext(Dispatchers.IO) {
     if (previews.size <= 3) return@withContext
-    // Let visible cards 0..2 render cleanly at 60 FPS before gently warming upcoming covers
-    delay(650L)
-    previews.drop(3).take(15).forEach { preview ->
+    // Let visible cards 0..2 settle cleanly before gently warming only the next 4 covers
+    delay(1_100L)
+    previews.drop(3).take(4).forEach { preview ->
       ViturImageLoader.preloadSinglePreviewImage(context, preview)
-      delay(150L)
+      delay(320L)
     }
   }
 
@@ -540,11 +556,13 @@ fun InstalledAppTileArt(
                 val pm = context.packageManager
                 val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
                 if (banner != null) {
-                  val bmp = banner.toBitmap(width = 320, height = 180)
+                  val rawBmp = banner.toBitmap(width = 320, height = 180)
+                  val isLight = computeIsLightArtwork(rawBmp)
+                  val bmp = toCompactBannerBitmap(rawBmp)
                   CachedAppArtwork(
                     bitmap = bmp.asImageBitmap(),
                     isBanner = true,
-                    isLightArtwork = computeIsLightArtwork(bmp),
+                    isLightArtwork = isLight,
                   )
                 } else {
                   val icon = pm.getApplicationIcon(pkg)
@@ -695,7 +713,10 @@ fun PreviewCardBackdrop(
       }
     }
 
-  Box(modifier = modifier.background(colors.surfaceGlass)) {
+  Box(
+    modifier =
+      if (cachedImageBitmap != null) modifier else modifier.background(colors.surfaceGlass)
+  ) {
     if (cachedImageBitmap != null) {
       // Synchronous frame-0 draw directly from RAM MemoryCache with zero AsyncImage flicker or allocation
       Image(

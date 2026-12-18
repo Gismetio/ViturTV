@@ -112,6 +112,7 @@ data class LauncherUiState(
   val isWeatherSettingsOpen: Boolean = false,
   val isCameraSettingsOpen: Boolean = false,
   val isCameraSelectionOpen: Boolean = false,
+  val isCameraReorderOpen: Boolean = false,
   val isAboutOpen: Boolean = false,
   val isAppearanceOpen: Boolean = false,
   val isThemesOpen: Boolean = false,
@@ -181,6 +182,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val isWeatherSettingsOpen = MutableStateFlow(false)
   private val isCameraSettingsOpen = MutableStateFlow(false)
   private val isCameraSelectionOpen = MutableStateFlow(false)
+  private val isCameraReorderOpen = MutableStateFlow(false)
   private val isAboutOpen = MutableStateFlow(false)
   private val isAppearanceOpen = MutableStateFlow(false)
   private val isThemesOpen = MutableStateFlow(false)
@@ -196,6 +198,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private var probeJob: Job? = null
   private var focusLoadJob: Job? = null
+  private var carouselPreloadJob: Job? = null
   private var bannerJob: Job? = null
   private var sourceDiscoverJob: Job? = null
   private var weatherDemoJob: Job? = null
@@ -203,6 +206,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var githubCheckJob: Job? = null
   private var snapshotPersistJob: Job? = null
   private var pendingUpdateFilePath: String? = null
+  private val _pendingInstallerPath = MutableStateFlow<String?>(null)
+  val pendingInstallerPath: StateFlow<String?> = _pendingInstallerPath
+  private val isLaunchingInstaller = AtomicBoolean(false)
+  private var lastInstallLaunchMs: Long = 0L
   private var dismissedUpdatePromptBuild: Int? = null
   private var lastGithubCheckMs: Long = 0L
   private var lastCameraSourceUrl: String = ""
@@ -445,6 +452,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           cameraPlaylistError = camSnap.error,
           isCameraSelectionOpen = camSnap.isSelectionOpen,
         )
+      }
+      .combine(isCameraReorderOpen) { state, reorderOpen ->
+        state.copy(isCameraReorderOpen = reorderOpen)
       }
       .combine(resumeFocusTick) { state, focusTick -> state.copy(resumeFocusTick = focusTick) }
       .combine(tvAccessFlow) { state, access ->
@@ -998,10 +1008,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // Update cards only if we had none yet or the set changed cleanly
         if (activePreviews.value.isEmpty() || activePreviews.value.map { it.id } != loaded.third.map { it.id }) {
           activePreviews.value = loaded.third
-          launch { preloadCarouselImages(getApplication(), loaded.third) }
+          scheduleCarouselPreload(loaded.third)
         }
       }
     }
+  }
+
+  private fun scheduleCarouselPreload(previews: List<PreviewItem>) {
+    carouselPreloadJob?.cancel()
+    if (previews.size <= 3) return
+    carouselPreloadJob =
+      viewModelScope.launch {
+        preloadCarouselImages(getApplication(), previews)
+      }
   }
 
   fun onLauncherResumed() {
@@ -1083,6 +1102,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           if (disableCamera) {
             isCameraFullscreen.value = false
             isCameraSelectionOpen.value = false
+            isCameraReorderOpen.value = false
             if (focusedAppId.value == LauncherDefaults.CAMERA_APP_ID ||
               settledAppId.value == LauncherDefaults.CAMERA_APP_ID
             ) {
@@ -1111,8 +1131,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   ): List<CameraEntry> {
     if (playlist.isEmpty()) return emptyList()
     if (!settings.hasCustomCameraSelection) return playlist
-    val selectedSet = settings.selectedCameraIds.toSet()
-    return playlist.filter { it.id in selectedSet }
+    val byId = playlist.associateBy { it.id }
+    return settings.selectedCameraIds.mapNotNull { byId[it] }
   }
 
   private fun streamKindForUrl(url: String): StreamKind =
@@ -1182,6 +1202,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false
     isCameraSelectionOpen.value = false
+    isCameraReorderOpen.value = false
     isAboutOpen.value = false
     isAppearanceOpen.value = false
     isThemesOpen.value = false
@@ -1237,16 +1258,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         focusedPreviewId.value = null
         scheduleSnapshotPersist()
         if (app.isCamera && !settingsFlow.value.disableCamera) {
+          carouselPreloadJob?.cancel()
           isCarouselLoading.value = false
           activePreviewSources.value = emptyList()
           activePreviewSourceId.value = PreviewSourceOption.ID_ALL
           activePreviews.value = emptyList()
           probeCameraStream(force = false)
         } else {
-          // Show empty skeleton cards only if load takes >35ms (avoids 1-frame flash on RAM/disk cache hits)
+          // Cancel any previous app's background preload immediately so IO/CPU stays quiet during swap
+          carouselPreloadJob?.cancel()
+          // Show empty skeleton cards only if load genuinely takes >220ms (avoids tearing down carousel on cache hits)
           val skeletonJob =
             launch {
-              delay(35L)
+              delay(220L)
               if (settledAppId.value == app.id) {
                 isCarouselLoading.value = true
                 activePreviews.value = emptyList()
@@ -1276,7 +1300,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               activePreviewSourceId.value = loaded.second
               activePreviews.value = loaded.third
               isCarouselLoading.value = false
-              launch { preloadCarouselImages(getApplication(), loaded.third) }
+              scheduleCarouselPreload(loaded.third)
               if (currentSettings.randomCarouselVideos) {
                 launch {
                   appRepo.refreshStaleRandomPoolIfNeeded(
@@ -1323,7 +1347,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           activePreviewSources.value = loaded.first
           activePreviewSourceId.value = loaded.second
           activePreviews.value = loaded.third
-          launch { preloadCarouselImages(getApplication(), loaded.third) }
+          scheduleCarouselPreload(loaded.third)
         }
       }
       showBanner("${app.title}: ${source.label}")
@@ -1739,6 +1763,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun openCameraReorder() {
+    isCameraReorderOpen.value = true
+    if (cameraPlaylist.value.isEmpty() || cameraPlaylistError.value != null) {
+      probeCameraStream(force = true)
+    }
+  }
+
+  fun closeCameraReorder() {
+    isCameraReorderOpen.value = false
+  }
+
+  fun moveSelectedCamera(cameraId: String, delta: Int) {
+    val currentSettings = settingsFlow.value
+    val currentList = resolveSelectedCameras(cameraPlaylist.value, currentSettings)
+    if (currentList.size < 2) return
+    val idx = currentList.indexOfFirst { it.id == cameraId }
+    val newIdx = idx + delta
+    if (idx !in currentList.indices || newIdx !in currentList.indices) return
+
+    val activeId = currentList.getOrNull(activeCameraIndex.value.coerceIn(0, currentList.lastIndex))?.id
+    val mutableIds = currentList.map { it.id }.toMutableList()
+    val moved = mutableIds.removeAt(idx)
+    mutableIds.add(newIdx, moved)
+
+    if (activeId != null) {
+      val updatedActiveIdx = mutableIds.indexOf(activeId)
+      if (updatedActiveIdx >= 0) {
+        activeCameraIndex.value = updatedActiveIdx
+      }
+    }
+    viewModelScope.launch {
+      prefsRepo.setSelectedCameraIds(mutableIds)
+    }
+  }
+
   fun openAppearance() {
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
@@ -1828,7 +1887,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             activePreviewSources.value = loaded.first
             activePreviewSourceId.value = loaded.second
             activePreviews.value = loaded.third
-            launch { preloadCarouselImages(getApplication(), loaded.third) }
+            scheduleCarouselPreload(loaded.third)
           }
         }
       }
@@ -1887,6 +1946,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isWeatherSettingsOpen.value ||
       isCameraSettingsOpen.value ||
       isCameraSelectionOpen.value ||
+      isCameraReorderOpen.value ||
       isAppearanceOpen.value ||
       isThemesOpen.value ||
       isAddTileDialogOpen.value ||
@@ -2091,6 +2151,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               partFile.copyTo(finalFile, overwrite = true)
               partFile.delete()
             }
+            val isValidApk =
+              finalFile.length() > 100_000L &&
+                runCatching {
+                  val magic = ByteArray(2)
+                  val readMagic = finalFile.inputStream().use { it.read(magic) }
+                  readMagic == 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()
+                }.getOrDefault(false) &&
+                runCatching {
+                  @Suppress("DEPRECATION")
+                  app.packageManager.getPackageArchiveInfo(finalFile.absolutePath, 0) != null
+                }.getOrDefault(false)
+            if (!isValidApk) {
+              finalFile.delete()
+              appUpdatePhase.value =
+                AppUpdatePhase.Error("Скачанный файл повреждён или не является установочным APK")
+              return@launch
+            }
             triggerInstallForFile(finalFile)
           }
         } catch (ce: CancellationException) {
@@ -2110,24 +2187,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         appUpdatePhase.value = AppUpdatePhase.NeedsInstallPermission(apkFile.absolutePath)
         return@launch
       }
-      val launched =
-        runCatching {
-            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
-            val intent =
-              Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-              }
-            app.startActivity(intent)
-            true
-          }
-          .getOrDefault(false)
-      if (launched) {
-        appUpdatePhase.value = AppUpdatePhase.ReadyToInstall(apkFile.absolutePath)
-      } else {
-        appUpdatePhase.value = AppUpdatePhase.Error("Не удалось запустить установщик Android")
+      val now = SystemClock.elapsedRealtime()
+      if (isLaunchingInstaller.get() || (lastInstallLaunchMs > 0L && now - lastInstallLaunchMs < 1500L)) {
+        return@launch
       }
+      isLaunchingInstaller.set(true)
+      lastInstallLaunchMs = now
+      // Dismiss the modal Compose DialogWindow FIRST so PackageInstaller never collides with a dialog token over a singleTask launcher
+      appUpdatePhase.value = AppUpdatePhase.Idle
+      delay(160L)
+      _pendingInstallerPath.value = apkFile.absolutePath
     }
+  }
+
+  fun consumePendingInstallerPath() {
+    _pendingInstallerPath.value = null
+  }
+
+  fun markInstallerLaunchSucceeded() {
+    isLaunchingInstaller.set(false)
+  }
+
+  fun reportInstallerLaunchFailed(filePath: String) {
+    isLaunchingInstaller.set(false)
+    appUpdatePhase.value = AppUpdatePhase.ReadyToInstall(filePath)
+    showBanner("Не удалось автоматически открыть установщик Android")
   }
 
   fun openInstallUnknownSourcesSettings() {

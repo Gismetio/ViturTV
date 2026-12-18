@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -197,6 +198,7 @@ fun AppVideoPreviewRow(
   val coroutineScope = rememberCoroutineScope()
   var fastScrollSettleJob by remember { mutableStateOf<Job?>(null) }
   var isFastScrolling by remember { mutableStateOf(false) }
+  var lastStepTimeMs by remember { mutableStateOf(0L) }
   var carouselHasFocus by remember { mutableStateOf(false) }
   var hoveredPreviewId by remember(previews) { mutableStateOf<String?>(null) }
   var lastActivePreviewId by remember(previews.firstOrNull()?.appId) { mutableStateOf<String?>(null) }
@@ -317,21 +319,19 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // Gently warm adjacent upcoming covers 1-by-1 in background IO so stepping 3 -> 4 -> 5 -> 6 is instant at 60 FPS
+  // Gently warm only immediate adjacent covers after user pauses so scrolling 10-15 cards never saturates Coil IO/decoder
   LaunchedEffect(windowStart, previews, isFastScrolling) {
     if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(380L)
+    delay(500L)
     val adjacentCandidates =
       listOfNotNull(
         previews.getOrNull(windowStart + visibleCount),
-        previews.getOrNull(windowStart + visibleCount + 1),
         previews.getOrNull(windowStart - 1),
-        previews.getOrNull(windowStart + visibleCount + 2),
       )
     for (candidate in adjacentCandidates) {
       if (isFastScrolling) break
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(180L)
+      delay(250L)
     }
   }
 
@@ -352,7 +352,7 @@ fun AppVideoPreviewRow(
           else -> null
         }
       if (!fastScrolling && targetId != null) {
-        delay(700L)
+        delay(900L)
         if (!isFastScrolling) {
           activeVideoPreviewId = targetId
         }
@@ -373,12 +373,16 @@ fun AppVideoPreviewRow(
       )
     if (next.focusedIndex == localFocusedIndex && next.windowStart == windowStart) return
 
-    if (isRepeat) {
+    val nowMs = SystemClock.uptimeMillis()
+    val isRapidTap = (nowMs - lastStepTimeMs) in 1L..320L
+    lastStepTimeMs = nowMs
+
+    if (isRepeat || isRapidTap) {
       isFastScrolling = true
       fastScrollSettleJob?.cancel()
       fastScrollSettleJob =
         coroutineScope.launch {
-          delay(150L)
+          delay(220L)
           isFastScrolling = false
         }
     } else {
@@ -444,8 +448,14 @@ fun AppVideoPreviewRow(
               val key = keyEvent.key
               if (key == Key.DirectionLeft || key == Key.DirectionRight) {
                 if (keyEvent.type == KeyEventType.KeyUp) {
-                  fastScrollSettleJob?.cancel()
-                  isFastScrolling = false
+                  if (isFastScrolling) {
+                    fastScrollSettleJob?.cancel()
+                    fastScrollSettleJob =
+                      coroutineScope.launch {
+                        delay(220L)
+                        isFastScrolling = false
+                      }
+                  }
                   return@onPreviewKeyEvent carouselHasFocus
                 }
                 if (keyEvent.type == KeyEventType.KeyDown && carouselHasFocus) {
@@ -711,10 +721,12 @@ private fun PreviewVideoCard(
           )
         }
 
-        NewYearSnowCap(
-          cornerRadius = cardCorner,
-          modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
-        )
+        if (!deferNetworkLoad) {
+          NewYearSnowCap(
+            cornerRadius = cardCorner,
+            modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
+          )
+        }
 
         if (!item.badge.isNullOrBlank()) {
           val isLive = item.badge.contains("LIVE", ignoreCase = true)
@@ -760,9 +772,10 @@ private fun PreviewVideoCard(
         focusProgressState = focusProgressState,
         cornerRadius = cardCorner,
         smallCornerRadius = cardSmallCorner,
-        accentColor = glowAccent,
-        borderColor = focusBorder,
+        accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
+        borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
         borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
+        outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
       )
     }
 
