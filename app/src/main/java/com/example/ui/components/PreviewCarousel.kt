@@ -734,12 +734,10 @@ private fun PreviewVideoCard(
       if (everFocused) {
         FocusHighlightOverlay(
           focusProgressState = focusProgressState,
-          sheenProgressState = sheenProgress.asState(),
           cornerRadius = 14.dp,
           accentColor = glowAccent,
           borderColor = focusBorder,
           borderWidth = 3.dp,
-          maxSheenAlpha = 0.16f,
         )
       }
     }

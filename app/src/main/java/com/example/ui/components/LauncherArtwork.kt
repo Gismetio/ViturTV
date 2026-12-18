@@ -790,101 +790,59 @@ fun PreviewCardBackdrop(
 @Composable
 internal fun FocusHighlightOverlay(
   focusProgressState: State<Float>,
-  sheenProgressState: State<Float>,
   cornerRadius: Dp,
   accentColor: Color,
   borderColor: Color,
   borderWidth: Dp,
   focusFillColor: Color = Color.Transparent,
   outerHaloColor: Color? = null,
-  maxSheenAlpha: Float = 0.22f,
   modifier: Modifier = Modifier,
 ) {
-  Box(modifier = modifier.fillMaxSize()) {
-    // 1) Diagonal glass sheen sweep — recorded ONCE, translated purely on RenderThread
-    Spacer(
-      modifier =
-        Modifier.fillMaxSize()
-          .graphicsLayer {
-            val p = sheenProgressState.value
-            if (p <= 0.005f || p >= 0.995f) {
-              alpha = 0f
-              translationX = -size.width
-            } else {
-              // Smooth bell curve 0 -> 1 -> 0 with zero trigonometry overhead
-              alpha = (4f * p * (1f - p)).coerceIn(0f, 1f)
-              translationX = -size.width * 0.85f + size.width * 1.70f * p
-            }
-          }
-          .drawWithCache {
-            val bandHalf = (size.width * 0.28f).coerceAtLeast(16f)
-            val cx = size.width * 0.5f
-            val sheenBrush =
-              Brush.linearGradient(
-                colors =
-                  listOf(
-                    Color.Transparent,
-                    Color.White.copy(alpha = maxSheenAlpha * 0.62f),
-                    accentColor.copy(alpha = maxSheenAlpha * 0.88f),
-                    Color.White.copy(alpha = maxSheenAlpha * 0.62f),
-                    Color.Transparent,
-                  ),
-                start = Offset(cx - bandHalf, 0f),
-                end = Offset(cx + bandHalf, size.height),
-              )
-            onDrawBehind {
-              drawRect(brush = sheenBrush)
-            }
-          }
-    )
-
-    // 2) Focus rim glow, optional tint, and crisp border — recorded ONCE, faded purely via alpha
-    Spacer(
-      modifier =
-        Modifier.fillMaxSize()
-          .graphicsLayer {
-            alpha = focusProgressState.value
-          }
-          .drawWithCache {
-            val cornerPx = cornerRadius.toPx()
-            val strokePx = borderWidth.toPx()
-            val haloStrokePx = strokePx + 2.5.dp.toPx()
-            val topRimHeightPx = 2.5.dp.toPx()
-            val rimBrush =
-              Brush.horizontalGradient(
-                colors =
-                  listOf(
-                    Color.Transparent,
-                    accentColor.copy(alpha = 0.44f),
-                    Color.White.copy(alpha = 0.36f),
-                    accentColor.copy(alpha = 0.44f),
-                    Color.Transparent,
-                  )
-              )
-            onDrawBehind {
-              if (focusFillColor.alpha > 0.001f) {
-                drawRect(color = focusFillColor)
-              }
-              drawRect(
-                brush = rimBrush,
-                topLeft = Offset.Zero,
-                size = Size(size.width, topRimHeightPx),
-              )
-              if (outerHaloColor != null) {
-                drawRoundRect(
-                  color = outerHaloColor,
-                  cornerRadius = CornerRadius(cornerPx, cornerPx),
-                  style = Stroke(width = haloStrokePx),
+  Spacer(
+    modifier =
+      modifier.fillMaxSize()
+        .graphicsLayer {
+          alpha = focusProgressState.value
+        }
+        .drawWithCache {
+          val cornerPx = cornerRadius.toPx()
+          val strokePx = borderWidth.toPx()
+          val haloStrokePx = strokePx + 2.5.dp.toPx()
+          val topRimHeightPx = 2.5.dp.toPx()
+          val rimBrush =
+            Brush.horizontalGradient(
+              colors =
+                listOf(
+                  Color.Transparent,
+                  accentColor.copy(alpha = 0.48f),
+                  Color.White.copy(alpha = 0.40f),
+                  accentColor.copy(alpha = 0.48f),
+                  Color.Transparent,
                 )
-              }
+            )
+          onDrawBehind {
+            if (focusFillColor.alpha > 0.001f) {
+              drawRect(color = focusFillColor)
+            }
+            drawRect(
+              brush = rimBrush,
+              topLeft = Offset.Zero,
+              size = Size(size.width, topRimHeightPx),
+            )
+            if (outerHaloColor != null) {
               drawRoundRect(
-                color = borderColor,
+                color = outerHaloColor,
                 cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(width = strokePx),
+                style = Stroke(width = haloStrokePx),
               )
             }
+            drawRoundRect(
+              color = borderColor,
+              cornerRadius = CornerRadius(cornerPx, cornerPx),
+              style = Stroke(width = strokePx),
+            )
           }
-    )
-  }
+        }
+  )
 }
 

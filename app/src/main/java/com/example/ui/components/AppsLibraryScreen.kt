@@ -592,13 +592,11 @@ private fun AppLibraryCard(
     if (everFocused) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
-        sheenProgressState = sheenProgress.asState(),
         cornerRadius = 14.dp,
         accentColor = glowAccent,
         borderColor = focusBorder,
         borderWidth = 2.5.dp,
         focusFillColor = glassStrongBg.copy(alpha = 0.28f),
-        maxSheenAlpha = 0.22f,
       )
     }
   }

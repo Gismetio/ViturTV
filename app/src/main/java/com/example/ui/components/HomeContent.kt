@@ -1503,14 +1503,12 @@ private fun FavoriteAppTile(
     if (everFocused) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
-        sheenProgressState = sheenProgress.asState(),
         cornerRadius = 13.dp,
         accentColor = sheenAccent,
         borderColor = focusBorderColor,
         borderWidth = if (isLightArtwork) 3.5.dp else 2.5.dp,
         focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
         outerHaloColor = if (isLightArtwork) colors.glowAccent.copy(alpha = 0.9f) else null,
-        maxSheenAlpha = if (isLightArtwork) 0.24f else 0.22f,
       )
     }
   }
