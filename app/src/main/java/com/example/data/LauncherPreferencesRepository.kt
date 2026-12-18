@@ -75,6 +75,7 @@ data class LauncherSettings(
   val hasCustomCameraSelection: Boolean = false,
   val appPreviewSources: Map<String, String> = emptyMap(),
   val hdmiOverrides: Map<String, HdmiInputOverride> = emptyMap(),
+  val cachedGithubBuild: Int? = null,
 )
 
 class LauncherPreferencesRepository(private val context: Context) {
@@ -100,6 +101,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     val MAX_PREVIEWS = intPreferencesKey("max_preview_count")
     val APP_PREVIEW_SOURCES_JSON = stringPreferencesKey("app_preview_sources_json")
     val HDMI_OVERRIDES_JSON = stringPreferencesKey("hdmi_overrides_json")
+    val CACHED_GITHUB_BUILD = intPreferencesKey("cached_github_build")
   }
 
   val settingsFlow: Flow<LauncherSettings> =
@@ -143,6 +145,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         hasCustomCameraSelection = hasCustomCameraSelection,
         appPreviewSources = sources,
         hdmiOverrides = hdmiMap,
+        cachedGithubBuild = prefs[Keys.CACHED_GITHUB_BUILD]?.takeIf { it > 0 },
       )
     }
 
@@ -338,6 +341,11 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.SELECTED_CAMERA_IDS_JSON] = encodeStringList(cleaned)
       prefs[Keys.HAS_CUSTOM_CAMERA_SELECTION] = true
     }
+  }
+
+  suspend fun updateCachedGithubBuild(buildNumber: Int) {
+    if (buildNumber <= 0) return
+    context.launcherDataStore.edit { prefs -> prefs[Keys.CACHED_GITHUB_BUILD] = buildNumber }
   }
 
   suspend fun resetDefaults(installedApps: List<AppItem> = emptyList()) {

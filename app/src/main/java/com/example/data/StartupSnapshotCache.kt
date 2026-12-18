@@ -1,0 +1,308 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.AppItem
+import com.example.model.HdmiInputItem
+import com.example.model.HdmiInputOverride
+import com.example.model.InputIconType
+import com.example.model.QuickActionKind
+import com.example.model.WeatherInfo
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class StartupSnapshot(
+  val allApps: List<AppItem> = emptyList(),
+  val favoriteIds: List<String> = emptyList(),
+  val hasCustomFavorites: Boolean = false,
+  val hdmiInputs: List<HdmiInputItem> = emptyList(),
+  val hdmiOverrides: Map<String, HdmiInputOverride> = emptyMap(),
+  val appPreviewSources: Map<String, String> = emptyMap(),
+  val themeId: String = "standard",
+  val weatherCity: String = LauncherDefaults.DEFAULT_WEATHER_CITY,
+  val autoplayVideoPreviews: Boolean = true,
+  val showTrailers: Boolean = true,
+  val randomCarouselVideos: Boolean = true,
+  val maxPreviews: Int = 15,
+  val showWeatherTab: Boolean = true,
+  val disableCamera: Boolean = false,
+  val cameraInsteadOfCarousel: Boolean = false,
+  val lastSettledAppId: String? = null,
+  val weather: WeatherInfo? = null,
+  val cachedGithubBuild: Int? = null,
+) {
+  fun toInitialLauncherSettings(): LauncherSettings =
+    LauncherSettings(
+      favoriteIds =
+        if (favoriteIds.isNotEmpty()) favoriteIds else LauncherDefaults.DEFAULT_FAVORITE_IDS,
+      hasCustomFavorites = hasCustomFavorites,
+      weatherCity = weatherCity.ifBlank { LauncherDefaults.DEFAULT_WEATHER_CITY },
+      autoplayVideoPreviews = autoplayVideoPreviews,
+      showTrailers = showTrailers,
+      randomCarouselVideos = randomCarouselVideos,
+      maxPreviews = maxPreviews.coerceIn(10, 25),
+      themeId = themeId.ifBlank { "standard" },
+      showWeatherTab = showWeatherTab,
+      disableCamera = disableCamera,
+      cameraInsteadOfCarousel = cameraInsteadOfCarousel,
+      appPreviewSources = appPreviewSources,
+      hdmiOverrides = hdmiOverrides,
+      cachedGithubBuild = cachedGithubBuild,
+    )
+}
+
+class StartupSnapshotCache(context: Context) {
+  private val prefs =
+    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  fun read(): StartupSnapshot? {
+    val raw = prefs.getString(KEY_SNAPSHOT_JSON, null) ?: return null
+    return runCatching {
+        val root = JSONObject(raw)
+        val apps =
+          buildList {
+            val arr = root.optJSONArray("allApps") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+              val o = arr.optJSONObject(i) ?: continue
+              val id = o.optString("id")
+              val title = o.optString("title")
+              if (id.isBlank() || title.isBlank()) continue
+              add(
+                AppItem(
+                  id = id,
+                  title = title,
+                  packageName = o.optString("packageName").takeIf { it.isNotBlank() },
+                  isCamera = o.optBoolean("isCamera", false),
+                  isInstalled = o.optBoolean("isInstalled", false),
+                  isSystemApp = o.optBoolean("isSystemApp", false),
+                  presetKey = o.optString("presetKey").takeIf { it.isNotBlank() },
+                  categoryLabel = o.optString("categoryLabel", "Приложение"),
+                )
+              )
+            }
+          }
+
+        val favoriteIds =
+          buildList {
+            val arr = root.optJSONArray("favoriteIds") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+              val id = arr.optString(i)
+              if (id.isNotBlank() && !LauncherDefaults.isLegacyPresetId(id)) add(id)
+            }
+          }
+
+        val hdmiInputs =
+          buildList {
+            val arr = root.optJSONArray("hdmiInputs") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+              val o = arr.optJSONObject(i) ?: continue
+              val id = o.optString("id")
+              val title = o.optString("title")
+              if (id.isBlank() || title.isBlank()) continue
+              val actionKind =
+                runCatching { QuickActionKind.valueOf(o.optString("actionKind")) }
+                  .getOrDefault(QuickActionKind.TV_INPUT)
+              val iconType =
+                runCatching { InputIconType.valueOf(o.optString("iconType")) }
+                  .getOrDefault(InputIconType.HDMI)
+              add(
+                HdmiInputItem(
+                  id = id,
+                  title = title,
+                  subtitle = o.optString("subtitle", ""),
+                  tvInputId = o.optString("tvInputId").takeIf { it.isNotBlank() },
+                  actionKind = actionKind,
+                  isConnected = o.optBoolean("isConnected", false),
+                  iconType = iconType,
+                )
+              )
+            }
+          }
+
+        val hdmiOverrides =
+          buildMap {
+            val obj = root.optJSONObject("hdmiOverrides") ?: JSONObject()
+            obj.keys().forEach { key ->
+              val inner = obj.optJSONObject(key) ?: return@forEach
+              val iconType =
+                runCatching { InputIconType.valueOf(inner.optString("icon", InputIconType.HDMI.name)) }
+                  .getOrDefault(InputIconType.HDMI)
+              put(
+                key,
+                HdmiInputOverride(
+                  customTitle = inner.optString("title", ""),
+                  iconType = iconType,
+                ),
+              )
+            }
+          }
+
+        val appPreviewSources =
+          buildMap {
+            val obj = root.optJSONObject("appPreviewSources") ?: JSONObject()
+            obj.keys().forEach { key ->
+              val v = obj.optString(key)
+              if (v.isNotBlank()) put(key, v)
+            }
+          }
+
+        val weather =
+          root.optJSONObject("weather")?.let { w ->
+            val city = w.optString("city")
+            if (city.isBlank()) null
+            else {
+              WeatherInfo(
+                city = city,
+                temperatureCelsius = w.optInt("temp", -2),
+                conditionText = w.optString("condition", "Облачно"),
+                isLive = w.optBoolean("isLive", false),
+                apparentCelsius = w.optInt("apparent", w.optInt("temp", -2)),
+                windSpeedMs = w.optInt("windMs", 4),
+                humidityPercent = w.optInt("humidity", 78),
+              )
+            }
+          }
+
+        val ghBuild =
+          if (root.has("cachedGithubBuild") && !root.isNull("cachedGithubBuild")) {
+            root.optInt("cachedGithubBuild", -1).takeIf { it > 0 }
+          } else {
+            null
+          }
+
+        StartupSnapshot(
+          allApps = apps,
+          favoriteIds = favoriteIds,
+          hasCustomFavorites = root.optBoolean("hasCustomFavorites", false),
+          hdmiInputs = hdmiInputs,
+          hdmiOverrides = hdmiOverrides,
+          appPreviewSources = appPreviewSources,
+          themeId = root.optString("themeId", "standard").ifBlank { "standard" },
+          weatherCity =
+            root.optString("weatherCity", LauncherDefaults.DEFAULT_WEATHER_CITY)
+              .ifBlank { LauncherDefaults.DEFAULT_WEATHER_CITY },
+          autoplayVideoPreviews = root.optBoolean("autoplayVideoPreviews", true),
+          showTrailers = root.optBoolean("showTrailers", true),
+          randomCarouselVideos = root.optBoolean("randomCarouselVideos", true),
+          maxPreviews = root.optInt("maxPreviews", 15).coerceIn(10, 25),
+          showWeatherTab = root.optBoolean("showWeatherTab", true),
+          disableCamera = root.optBoolean("disableCamera", false),
+          cameraInsteadOfCarousel = root.optBoolean("cameraInsteadOfCarousel", false),
+          lastSettledAppId = root.optString("lastSettledAppId").takeIf { it.isNotBlank() },
+          weather = weather,
+          cachedGithubBuild = ghBuild,
+        )
+      }
+      .getOrNull()
+  }
+
+  fun write(snapshot: StartupSnapshot) {
+    runCatching {
+      val root =
+        JSONObject().apply {
+          put(
+            "allApps",
+            JSONArray().apply {
+              snapshot.allApps.forEach { app ->
+                put(
+                  JSONObject().apply {
+                    put("id", app.id)
+                    put("title", app.title)
+                    if (!app.packageName.isNullOrBlank()) put("packageName", app.packageName)
+                    put("isCamera", app.isCamera)
+                    put("isInstalled", app.isInstalled)
+                    put("isSystemApp", app.isSystemApp)
+                    if (!app.presetKey.isNullOrBlank()) put("presetKey", app.presetKey)
+                    put("categoryLabel", app.categoryLabel)
+                  }
+                )
+              }
+            },
+          )
+          put(
+            "favoriteIds",
+            JSONArray().apply {
+              snapshot.favoriteIds.forEach { put(it) }
+            },
+          )
+          put("hasCustomFavorites", snapshot.hasCustomFavorites)
+          put(
+            "hdmiInputs",
+            JSONArray().apply {
+              snapshot.hdmiInputs.forEach { input ->
+                put(
+                  JSONObject().apply {
+                    put("id", input.id)
+                    put("title", input.title)
+                    put("subtitle", input.subtitle)
+                    if (!input.tvInputId.isNullOrBlank()) put("tvInputId", input.tvInputId)
+                    put("actionKind", input.actionKind.name)
+                    put("isConnected", input.isConnected)
+                    put("iconType", input.iconType.name)
+                  }
+                )
+              }
+            },
+          )
+          put(
+            "hdmiOverrides",
+            JSONObject().apply {
+              snapshot.hdmiOverrides.forEach { (k, ov) ->
+                put(
+                  k,
+                  JSONObject().apply {
+                    put("title", ov.customTitle)
+                    put("icon", ov.iconType.name)
+                  },
+                )
+              }
+            },
+          )
+          put(
+            "appPreviewSources",
+            JSONObject().apply {
+              snapshot.appPreviewSources.forEach { (k, v) -> put(k, v) }
+            },
+          )
+          put("themeId", snapshot.themeId)
+          put("weatherCity", snapshot.weatherCity)
+          put("autoplayVideoPreviews", snapshot.autoplayVideoPreviews)
+          put("showTrailers", snapshot.showTrailers)
+          put("randomCarouselVideos", snapshot.randomCarouselVideos)
+          put("maxPreviews", snapshot.maxPreviews)
+          put("showWeatherTab", snapshot.showWeatherTab)
+          put("disableCamera", snapshot.disableCamera)
+          put("cameraInsteadOfCarousel", snapshot.cameraInsteadOfCarousel)
+          if (!snapshot.lastSettledAppId.isNullOrBlank()) {
+            put("lastSettledAppId", snapshot.lastSettledAppId)
+          }
+          snapshot.weather?.let { w ->
+            put(
+              "weather",
+              JSONObject().apply {
+                put("city", w.city)
+                put("temp", w.temperatureCelsius)
+                put("condition", w.conditionText)
+                put("isLive", w.isLive)
+                put("apparent", w.apparentCelsius)
+                put("windMs", w.windSpeedMs)
+                put("humidity", w.humidityPercent)
+              },
+            )
+          }
+          if (snapshot.cachedGithubBuild != null && snapshot.cachedGithubBuild > 0) {
+            put("cachedGithubBuild", snapshot.cachedGithubBuild)
+          }
+        }
+      prefs.edit().putString(KEY_SNAPSHOT_JSON, root.toString()).apply()
+    }
+  }
+
+  fun clear() {
+    prefs.edit().clear().apply()
+  }
+
+  companion object {
+    private const val PREFS_NAME = "vitur_startup_snapshot"
+    private const val KEY_SNAPSHOT_JSON = "snapshot_json"
+  }
+}

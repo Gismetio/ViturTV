@@ -2271,6 +2271,8 @@ private fun HdmiPresetChip(
 
 @Composable
 fun AboutAppDialog(
+  githubBuildNumber: Int? = null,
+  isCheckingGithubBuild: Boolean = false,
   onForceUpdate: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
@@ -2403,7 +2405,15 @@ fun AboutAppDialog(
           ) {
             AboutMetaStat(label = "Версия", value = BuildConfig.VERSION_NAME)
             AboutMetaStat(label = "Сборка", value = "#${BuildConfig.VERSION_CODE}")
-            AboutMetaStat(label = "Интерфейс", value = "Android TV / D-Pad")
+            AboutMetaStat(
+              label = "Сборка с GitHub",
+              value =
+                when {
+                  isCheckingGithubBuild -> "Проверка…"
+                  githubBuildNumber != null -> "#$githubBuildNumber"
+                  else -> "—"
+                },
+            )
           }
         }
 
@@ -2437,6 +2447,9 @@ fun AboutAppDialog(
 fun AppUpdateDialog(
   phase: AppUpdatePhase,
   onRetryDownload: () -> Unit,
+  onDownloadUpdate: () -> Unit = onRetryDownload,
+  onRetryVersionCheck: () -> Unit = onRetryDownload,
+  onPostponeUpdate: () -> Unit = {},
   onOpenInstallPermission: () -> Unit,
   onInstallPendingApk: () -> Unit,
   onCancelDownload: () -> Unit,
@@ -2453,10 +2466,11 @@ fun AppUpdateDialog(
 
   ViturDialog(
     onDismissRequest = {
-      if (phase is AppUpdatePhase.Downloading) {
-        onCancelDownload()
-      } else {
-        onDismiss()
+      when (phase) {
+        is AppUpdatePhase.Downloading -> onCancelDownload()
+        is AppUpdatePhase.Checking -> onCancelDownload()
+        is AppUpdatePhase.UpdateAvailablePrompt -> onPostponeUpdate()
+        else -> onDismiss()
       }
     },
     properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2502,6 +2516,70 @@ fun AppUpdateDialog(
         }
 
         when (phase) {
+          is AppUpdatePhase.Checking -> {
+            Text(
+              text = "Проверка актуальной сборки на GitHub…",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            LinearProgressIndicator(
+              color = colors.glowAccent,
+              trackColor = colors.surfaceGlass,
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+            )
+            DialogPillButton(
+              label = "Отмена",
+              onClick = onCancelDownload,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .focusRequester(actionFocusRequester)
+                  .testTag("update_check_cancel_button"),
+            )
+          }
+          is AppUpdatePhase.UpdateAvailablePrompt -> {
+            Text(
+              text =
+                "Доступна новая сборка на GitHub: #${phase.remoteBuild} (установлена сборка #${phase.currentBuild}). Скачать и установить обновление?",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              DialogPillButton(
+                label = "Скачать",
+                icon = Icons.Rounded.CloudDownload,
+                primary = true,
+                onClick = onDownloadUpdate,
+                modifier =
+                  Modifier.weight(1f)
+                    .focusRequester(actionFocusRequester)
+                    .testTag("update_download_now_button"),
+              )
+              DialogPillButton(
+                label = "Позже",
+                onClick = onPostponeUpdate,
+                modifier =
+                  Modifier.weight(1f)
+                    .testTag("update_later_button"),
+              )
+            }
+          }
+          is AppUpdatePhase.UpToDate -> {
+            Text(
+              text =
+                "Установлена актуальная сборка #${phase.currentBuild} (на GitHub: #${phase.remoteBuild}). Обновление не требуется.",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            DialogPillButton(
+              label = "Закрыть",
+              primary = true,
+              onClick = onDismiss,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .focusRequester(actionFocusRequester)
+                  .testTag("update_uptodate_close_button"),
+            )
+          }
           is AppUpdatePhase.Downloading -> {
             val mbDown = phase.downloadedBytes / (1024f * 1024f)
             val mbTotal = phase.totalBytes / (1024f * 1024f)
@@ -2598,7 +2676,9 @@ fun AppUpdateDialog(
                 label = "Повторить",
                 icon = Icons.Rounded.Refresh,
                 primary = true,
-                onClick = onRetryDownload,
+                onClick = {
+                  if (phase.fromVersionCheck) onRetryVersionCheck() else onRetryDownload()
+                },
                 modifier =
                   Modifier.weight(1f)
                     .focusRequester(actionFocusRequester)

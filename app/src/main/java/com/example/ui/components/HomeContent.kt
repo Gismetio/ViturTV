@@ -498,6 +498,7 @@ fun HomeDashboardContent(
   onAppActivated: (AppItem) -> Unit,
   onOpenTileConfig: (AppItem) -> Unit,
   onOpenAddTile: () -> Unit,
+  onCarouselEntered: () -> Unit = {},
   onPreviewFocused: (String?) -> Unit,
   onPreviewActivated: (PreviewItem) -> Unit,
   onOpenCameraFullscreen: () -> Unit,
@@ -522,6 +523,9 @@ fun HomeDashboardContent(
   var lastHandledTopBarReturnTick by remember { mutableIntStateOf(returnFromTopBarTick) }
   var lastHandledResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
   var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
+  val carouselBridgeFocusRequester = remember { FocusRequester() }
+  var allowCarouselBridgeFocus by remember { mutableStateOf(false) }
+  var pendingCarouselFocusAfterLoad by remember { mutableStateOf(false) }
   val dockFocusRef =
     remember {
       DockFocusRef(
@@ -572,6 +576,9 @@ fun HomeDashboardContent(
   val currentPageState by rememberUpdatedState(currentPage)
   val currentQuickInputCount by rememberUpdatedState(quickInputCount)
   val currentOnAppFocused by rememberUpdatedState(onAppFocused)
+  val currentOnCarouselEntered by rememberUpdatedState(onCarouselEntered)
+  val currentSettledAppId by rememberUpdatedState(state.settledApp?.id)
+  val currentIsCarouselLoading by rememberUpdatedState(state.isCarouselLoading)
   val currentOnHomeBack by rememberUpdatedState(onHomeBack)
 
   val triggerHomeBackReset = remember {
@@ -649,6 +656,8 @@ fun HomeDashboardContent(
 
   val returnToSelectedDockTile = remember {
     {
+      allowCarouselBridgeFocus = false
+      pendingCarouselFocusAfterLoad = false
       val list = currentPageItems
       if (list.isNotEmpty()) {
         val idx = list.indexOfFirst { it.id == dockFocusRef.appId }.takeIf { it >= 0 } ?: 0
@@ -660,6 +669,8 @@ fun HomeDashboardContent(
 
   val navigateUpToAppsTab = remember {
     {
+      allowCarouselBridgeFocus = false
+      pendingCarouselFocusAfterLoad = false
       dockFocusRef.zone = HomeFocusZone.TOP_BAR
       runCatching { appsTabFocusRequester.requestFocus() }
       Unit
@@ -701,7 +712,13 @@ fun HomeDashboardContent(
 
   val onFocusCarouselFromDock = remember {
     {
+      val willSwitchApp = dockFocusRef.appId != null && dockFocusRef.appId != currentSettledAppId
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      if (willSwitchApp || currentIsCarouselLoading) {
+        allowCarouselBridgeFocus = true
+        pendingCarouselFocusAfterLoad = true
+      }
+      currentOnCarouselEntered()
       enterCarouselTick++
       Unit
     }
@@ -796,6 +813,46 @@ fun HomeDashboardContent(
     }
   }
 
+  // Keep carousel focus anchored inside the carousel area whenever loading/switching apps
+  LaunchedEffect(enterCarouselTick) {
+    if (enterCarouselTick > 0 && (pendingCarouselFocusAfterLoad || state.isCarouselLoading)) {
+      withFrameNanos {}
+      runCatching { carouselBridgeFocusRequester.requestFocus() }
+    }
+  }
+
+  LaunchedEffect(state.isCarouselLoading, isCameraMode, state.settledApp?.id, state.activePreviews.size) {
+    if (isOverlayOpen || state.activeTab != LauncherTab.HOME) return@LaunchedEffect
+    if (state.isCarouselLoading) {
+      if (dockFocusRef.zone == HomeFocusZone.CAROUSEL) {
+        allowCarouselBridgeFocus = true
+        pendingCarouselFocusAfterLoad = true
+        withFrameNanos {}
+        runCatching { carouselBridgeFocusRequester.requestFocus() }
+      }
+    } else if (dockFocusRef.zone == HomeFocusZone.CAROUSEL) {
+      if (isCameraMode || state.activePreviews.isNotEmpty()) {
+        withFrameNanos {}
+        if (pendingCarouselFocusAfterLoad) {
+          enterCarouselTick++
+          pendingCarouselFocusAfterLoad = false
+        } else {
+          restoreCarouselTick++
+        }
+        withFrameNanos {}
+        allowCarouselBridgeFocus = false
+      } else {
+        allowCarouselBridgeFocus = false
+        pendingCarouselFocusAfterLoad = false
+        dockFocusRef.zone = HomeFocusZone.DOCK
+        returnToSelectedDockTile()
+      }
+    } else {
+      allowCarouselBridgeFocus = false
+      pendingCarouselFocusAfterLoad = false
+    }
+  }
+
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isCompact = maxWidth < 680.dp
 
@@ -820,6 +877,42 @@ fun HomeDashboardContent(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         contentAlignment = Alignment.Center,
       ) {
+        Box(
+          modifier =
+            Modifier.size(1.dp)
+              .focusProperties {
+                canFocus =
+                  allowCarouselBridgeFocus ||
+                    (state.isCarouselLoading && dockFocusRef.zone == HomeFocusZone.CAROUSEL)
+              }
+              .focusRequester(carouselBridgeFocusRequester)
+              .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                  when (keyEvent.key) {
+                    Key.DirectionUp -> {
+                      navigateUpToAppsTab()
+                      true
+                    }
+                    Key.DirectionDown -> {
+                      onReturnToDockFromCarousel()
+                      true
+                    }
+                    Key.Back -> {
+                      allowCarouselBridgeFocus = false
+                      pendingCarouselFocusAfterLoad = false
+                      triggerHomeBackReset()
+                      true
+                    }
+                    Key.DirectionLeft, Key.DirectionRight -> true
+                    else -> false
+                  }
+                } else {
+                  false
+                }
+              }
+              .focusable()
+        )
+
         when {
           isCameraMode -> {
             CameraPreviewHero(
@@ -873,7 +966,7 @@ fun HomeDashboardContent(
         currentPage = currentPage,
         totalPages = totalPages,
         showAddTileButton = currentPage == totalPages - 1 && pageItems.size < pageSize,
-        canEnterCarousel = isCameraMode || state.activePreviews.isNotEmpty(),
+        canEnterCarousel = isCameraMode || state.activePreviews.isNotEmpty() || state.isCarouselLoading,
         dockFocusRequesters = dockFocusRequesters,
         dockBridgeFocusRequester = dockBridgeFocusRequester,
         allowDockBridgeFocus = allowDockBridgeFocus,

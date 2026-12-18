@@ -295,6 +295,34 @@ fun AppVideoPreviewRow(
     }
   }
 
+  // If the carousel swaps to a different app's previews or shrinks while already focused,
+  // re-seat focus onto an active visible card so Compose never evicts focus up to TopBar.
+  val currentAppKey = previews.firstOrNull()?.appId
+  var prevAppKey by remember { mutableStateOf(currentAppKey) }
+  LaunchedEffect(currentAppKey, previews.size) {
+    val appSwitched = prevAppKey != null && currentAppKey != prevAppKey
+    prevAppKey = currentAppKey
+    if (carouselHasFocus && previews.isNotEmpty()) {
+      if (appSwitched) {
+        windowStart = 0
+        localFocusedIndex = 0
+        lastActivePreviewId = previews.first().id
+        withFrameNanos {}
+        runCatching { slotFocusRequesters[0].requestFocus() }
+      } else {
+        val visibleLimit = minOf(visibleCount, previews.size)
+        val slot = (localFocusedIndex - windowStart)
+        if (slot !in 0 until visibleLimit) {
+          val clampedSlot = slot.coerceIn(0, visibleLimit - 1)
+          localFocusedIndex = (windowStart + clampedSlot).coerceIn(0, previews.lastIndex)
+          lastActivePreviewId = previews[localFocusedIndex].id
+          withFrameNanos {}
+          runCatching { slotFocusRequesters[clampedSlot].requestFocus() }
+        }
+      }
+    }
+  }
+
   // Gently warm adjacent upcoming covers 1-by-1 in background IO so stepping 3 -> 4 -> 5 -> 6 is instant at 60 FPS
   LaunchedEffect(windowStart, previews, isFastScrolling) {
     if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect

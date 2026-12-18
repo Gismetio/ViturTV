@@ -1474,6 +1474,51 @@ class TvAppRepository(private val context: Context) {
     return sources.first().id
   }
 
+  fun readCachedPreviewsFast(
+    app: AppItem,
+    requestedSourceId: String?,
+    maxCount: Int = 15,
+    showTrailers: Boolean = true,
+    randomVideos: Boolean = false,
+  ): Triple<List<PreviewSourceOption>, String, List<PreviewItem>>? {
+    if (app.isCamera) return null
+    val targetCount = maxCount.coerceIn(10, 25)
+    val now = System.currentTimeMillis()
+    val defaultDiskKey = "${app.id}:__default__:st_$showTrailers"
+    val candidateKeys =
+      buildList {
+        if (!requestedSourceId.isNullOrBlank()) {
+          add("${app.id}:$requestedSourceId:st_$showTrailers")
+        }
+        add(defaultDiskKey)
+      }
+
+    for (key in candidateKeys) {
+      val mem = previewPoolCache[key]
+      if (mem != null && mem.items.isNotEmpty()) {
+        seedTrailerCacheFromItems(mem.items)
+        val effId = requestedSourceId?.takeIf { it.isNotBlank() } ?: PreviewSourceOption.ID_ALL
+        return Triple(
+          mem.sources,
+          effId,
+          selectDisplayItems(mem.items, app.id, app.presetKey, targetCount, randomVideos),
+        )
+      }
+      val disk = diskCache.readIfValid(key, now)
+      if (disk != null && disk.items.isNotEmpty()) {
+        seedTrailerCacheFromItems(disk.items)
+        val resolvedKey = "${app.id}:${disk.effectiveSourceId}:st_$showTrailers"
+        previewPoolCache[resolvedKey] = CachedPool(disk.sources, disk.items, disk.updatedAtMs)
+        return Triple(
+          disk.sources,
+          disk.effectiveSourceId,
+          selectDisplayItems(disk.items, app.id, app.presetKey, targetCount, randomVideos),
+        )
+      }
+    }
+    return null
+  }
+
   suspend fun loadPreviewsForApp(
     app: AppItem,
     requestedSourceId: String?,
@@ -1492,28 +1537,43 @@ class TvAppRepository(private val context: Context) {
         val now = System.currentTimeMillis()
         val defaultDiskKey = "${app.id}:__default__:st_$showTrailers"
 
-        // Fast-path cache lookup when a specific source is requested so UI never stalls on ContentResolver
-        if (!forceRefresh && !requestedSourceId.isNullOrBlank()) {
-          val fastKey = "${app.id}:$requestedSourceId:st_$showTrailers"
-          val fastMem = previewPoolCache[fastKey]
-          if (fastMem != null && (now - fastMem.timestampMs) < cacheTtlMs && fastMem.items.isNotEmpty()) {
-            seedTrailerCacheFromItems(fastMem.items)
-            val resolvedSources = if (fastMem.sources.isNotEmpty()) fastMem.sources else discoverSourcesForApp(app)
-            return@withContext Triple(
-              resolvedSources,
-              requestedSourceId,
-              selectDisplayItems(fastMem.items, app.id, app.presetKey, targetCount, randomVideos),
-            )
-          }
-          val fastDisk = diskCache.readIfValid(fastKey, now)
-          if (fastDisk != null && fastDisk.items.isNotEmpty()) {
-            seedTrailerCacheFromItems(fastDisk.items)
-            previewPoolCache[fastKey] = CachedPool(fastDisk.sources, fastDisk.items, fastDisk.updatedAtMs)
-            return@withContext Triple(
-              fastDisk.sources,
-              fastDisk.effectiveSourceId,
-              selectDisplayItems(fastDisk.items, app.id, app.presetKey, targetCount, randomVideos),
-            )
+        // Fast-path cache lookup before any ContentResolver or network calls
+        if (!forceRefresh) {
+          if (!requestedSourceId.isNullOrBlank()) {
+            val fastKey = "${app.id}:$requestedSourceId:st_$showTrailers"
+            val fastMem = previewPoolCache[fastKey]
+            if (fastMem != null && (now - fastMem.timestampMs) < cacheTtlMs && fastMem.items.isNotEmpty()) {
+              seedTrailerCacheFromItems(fastMem.items)
+              val resolvedSources = if (fastMem.sources.isNotEmpty()) fastMem.sources else discoverSourcesForApp(app)
+              return@withContext Triple(
+                resolvedSources,
+                requestedSourceId,
+                selectDisplayItems(fastMem.items, app.id, app.presetKey, targetCount, randomVideos),
+              )
+            }
+            val fastDisk = diskCache.readIfValid(fastKey, now)
+            if (fastDisk != null && fastDisk.items.isNotEmpty()) {
+              seedTrailerCacheFromItems(fastDisk.items)
+              previewPoolCache[fastKey] = CachedPool(fastDisk.sources, fastDisk.items, fastDisk.updatedAtMs)
+              return@withContext Triple(
+                fastDisk.sources,
+                fastDisk.effectiveSourceId,
+                selectDisplayItems(fastDisk.items, app.id, app.presetKey, targetCount, randomVideos),
+              )
+            }
+          } else {
+            val defaultDisk = diskCache.readIfValid(defaultDiskKey, now)
+            if (defaultDisk != null && defaultDisk.items.isNotEmpty()) {
+              seedTrailerCacheFromItems(defaultDisk.items)
+              val cacheKey = "${app.id}:${defaultDisk.effectiveSourceId}:st_$showTrailers"
+              previewPoolCache[cacheKey] =
+                CachedPool(defaultDisk.sources, defaultDisk.items, defaultDisk.updatedAtMs)
+              return@withContext Triple(
+                defaultDisk.sources,
+                defaultDisk.effectiveSourceId,
+                selectDisplayItems(defaultDisk.items, app.id, app.presetKey, targetCount, randomVideos),
+              )
+            }
           }
         }
 

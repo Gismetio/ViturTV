@@ -383,6 +383,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                   onAppActivated = viewModel::onAppActivated,
                   onOpenTileConfig = viewModel::openTileConfig,
                   onOpenAddTile = viewModel::openAddTileDialog,
+                  onCarouselEntered = viewModel::settleFocusedAppOnCarouselEnter,
                   onPreviewFocused = viewModel::onPreviewFocused,
                   onPreviewActivated = viewModel::onPreviewActivated,
                   onOpenCameraFullscreen = viewModel::openCameraFullscreen,
@@ -603,7 +604,9 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
       if (state.isAboutOpen) {
         AboutAppDialog(
-          onForceUpdate = viewModel::startForceUpdate,
+          githubBuildNumber = state.githubBuildNumber,
+          isCheckingGithubBuild = state.isCheckingGithubBuild,
+          onForceUpdate = viewModel::checkGithubAndForceUpdate,
           onDismiss = viewModel::closeAbout,
         )
       }
@@ -612,6 +615,9 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         AppUpdateDialog(
           phase = state.appUpdatePhase,
           onRetryDownload = viewModel::startForceUpdate,
+          onDownloadUpdate = viewModel::startForceUpdate,
+          onRetryVersionCheck = viewModel::checkGithubAndForceUpdate,
+          onPostponeUpdate = viewModel::postponeAvailableUpdate,
           onOpenInstallPermission = viewModel::openInstallUnknownSourcesSettings,
           onInstallPendingApk = viewModel::installPendingUpdateApk,
           onCancelDownload = viewModel::cancelForceUpdate,

@@ -193,6 +193,18 @@ data class CameraEntry(
 sealed interface AppUpdatePhase {
   data object Idle : AppUpdatePhase
 
+  data object Checking : AppUpdatePhase
+
+  data class UpdateAvailablePrompt(
+    val currentBuild: Int,
+    val remoteBuild: Int,
+  ) : AppUpdatePhase
+
+  data class UpToDate(
+    val currentBuild: Int,
+    val remoteBuild: Int,
+  ) : AppUpdatePhase
+
   data class Downloading(
     val progressPercent: Int,
     val downloadedBytes: Long,
@@ -203,6 +215,9 @@ sealed interface AppUpdatePhase {
 
   data class NeedsInstallPermission(val filePath: String) : AppUpdatePhase
 
-  data class Error(val message: String) : AppUpdatePhase
+  data class Error(
+    val message: String,
+    val fromVersionCheck: Boolean = false,
+  ) : AppUpdatePhase
 }
 

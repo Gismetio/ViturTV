@@ -21,6 +21,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -841,5 +843,145 @@ class ExampleRobolectricTest {
     assertEquals(com.example.ui.components.CarouselWindowState(3, 3), state)
     state = com.example.ui.components.stepCarouselWindow(state.windowStart, state.focusedIndex, -1, 8, 3)
     assertEquals(com.example.ui.components.CarouselWindowState(2, 2), state)
+  }
+
+  @Test
+  fun `parseGithubBuildNumber extracts build number from plain text markdown and html`() {
+    assertEquals(60, LauncherViewModel.parseGithubBuildNumber("сборка: 60"))
+    assertEquals(61, LauncherViewModel.parseGithubBuildNumber("- Сборка: #61\n- Ветка: main"))
+    assertEquals(62, LauncherViewModel.parseGithubBuildNumber("<div>Сборка: <b>62</b></div>"))
+    assertEquals(63, LauncherViewModel.parseGithubBuildNumber("Актуальная сборка&colon;&nbsp;63"))
+    assertNull(LauncherViewModel.parseGithubBuildNumber(""))
+    assertNull(LauncherViewModel.parseGithubBuildNumber("Версия 1.0.59 без номера"))
+    assertNull(LauncherViewModel.parseGithubBuildNumber("сборка: 0"))
+  }
+
+  @Test
+  fun `startup snapshot cache round-trips apps hdmi weather settings and github build`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val cache = com.example.data.StartupSnapshotCache(app)
+    cache.clear()
+    try {
+      val snapshot =
+        com.example.data.StartupSnapshot(
+          allApps =
+            listOf(
+              com.example.model.AppItem(
+                id = "pkg:com.example.test",
+                title = "Test App",
+                packageName = "com.example.test",
+                isInstalled = true,
+                categoryLabel = "Кино",
+              )
+            ),
+          favoriteIds = listOf("pkg:com.example.test"),
+          hasCustomFavorites = true,
+          hdmiInputs =
+            listOf(
+              com.example.model.HdmiInputItem(
+                id = "hdmi_1",
+                title = "HDMI 1",
+                subtitle = "TV",
+                tvInputId = "tv/hdmi1",
+                actionKind = com.example.model.QuickActionKind.TV_INPUT,
+                isConnected = true,
+                iconType = com.example.model.InputIconType.HDMI,
+              )
+            ),
+          hdmiOverrides =
+            mapOf(
+              "hdmi_1" to
+                com.example.model.HdmiInputOverride(
+                  customTitle = "Приставка",
+                  iconType = com.example.model.InputIconType.CONSOLE,
+                )
+            ),
+          appPreviewSources = mapOf("pkg:com.example.test" to "POPULAR"),
+          themeId = "emerald",
+          weatherCity = "Минск",
+          maxPreviews = 18,
+          lastSettledAppId = "pkg:com.example.test",
+          weather =
+            com.example.model.WeatherInfo(
+              city = "Минск",
+              temperatureCelsius = 14,
+              conditionText = "Ясно",
+              isLive = true,
+            ),
+          cachedGithubBuild = 64,
+        )
+      cache.write(snapshot)
+      val restored = cache.read()
+      assertNotNull(restored)
+      assertEquals(1, restored!!.allApps.size)
+      assertEquals("Test App", restored.allApps.first().title)
+      assertEquals(listOf("pkg:com.example.test"), restored.favoriteIds)
+      assertEquals("Приставка", restored.hdmiOverrides["hdmi_1"]?.customTitle)
+      assertEquals("Минск", restored.weather?.city)
+      assertEquals(14, restored.weather?.temperatureCelsius)
+      assertEquals("emerald", restored.themeId)
+      assertEquals(64, restored.cachedGithubBuild)
+      assertEquals(64, restored.toInitialLauncherSettings().cachedGithubBuild)
+    } finally {
+      cache.clear()
+    }
+  }
+
+  @Test
+  fun `preferences repository persists cachedGithubBuild across reads`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val prefs = LauncherPreferencesRepository(app)
+      prefs.resetDefaults()
+      try {
+        prefs.updateCachedGithubBuild(77)
+        val updated = withTimeout(5000) { prefs.settingsFlow.first { it.cachedGithubBuild == 77 } }
+        assertEquals(77, updated.cachedGithubBuild)
+      } finally {
+        prefs.resetDefaults()
+      }
+    }
+
+  @Test
+  fun `readCachedPreviewsFast hydrates previews synchronously from disk cache`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val repo = TvAppRepository(app)
+    repo.clearPreviewCache()
+    val diskCache = com.example.data.CarouselDiskCache(app)
+    val testApp =
+      com.example.model.AppItem(
+        id = "pkg:com.test.kinopoisk",
+        title = "Кинопоиск",
+        packageName = "com.test.kinopoisk",
+        isInstalled = true,
+      )
+    val item =
+      com.example.model.PreviewItem(
+        id = "preview_1",
+        appId = testApp.id,
+        title = "Фильм из кэша",
+        subtitle = "Кинопоиск",
+        accentStartHex = 0xFF102030,
+        accentEndHex = 0xFF203040,
+      )
+    diskCache.write(
+      cacheKey = "${testApp.id}:__default__:st_true",
+      sources = listOf(com.example.model.PreviewSourceOption.ALL),
+      effectiveSourceId = com.example.model.PreviewSourceOption.ID_ALL,
+      items = listOf(item),
+    )
+
+    val fast =
+      repo.readCachedPreviewsFast(
+        app = testApp,
+        requestedSourceId = null,
+        maxCount = 15,
+        showTrailers = true,
+        randomVideos = false,
+      )
+    assertNotNull(fast)
+    assertEquals(1, fast!!.third.size)
+    assertEquals("Фильм из кэша", fast.third.first().title)
+    repo.clearPreviewCache()
   }
 }

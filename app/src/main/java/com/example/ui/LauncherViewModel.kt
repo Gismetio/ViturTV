@@ -26,9 +26,12 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.LauncherDefaults
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.LauncherSettings
+import com.example.data.StartupSnapshot
+import com.example.data.StartupSnapshotCache
 import com.example.data.TvAppRepository
 import com.example.model.AppItem
 import com.example.model.AppUpdatePhase
@@ -63,8 +66,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 
 @Immutable
 data class LauncherUiState(
@@ -117,24 +122,41 @@ data class LauncherUiState(
   val systemVolumePercent: Int = 70,
   val weatherDemoActive: Boolean = false,
   val weatherDemoEffectIndex: Int = 0,
+  val githubBuildNumber: Int? = null,
+  val isCheckingGithubBuild: Boolean = false,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
   private val prefsRepo = LauncherPreferencesRepository(application)
   private val appRepo = TvAppRepository(application)
+  private val startupCache = StartupSnapshotCache(application)
+  private val initialSnapshot: StartupSnapshot? = startupCache.read()
+
+  private val initialVisibleApps: List<AppItem> =
+    initialSnapshot?.let { snap ->
+      if (snap.disableCamera) snap.allApps.filterNot { it.isCamera } else snap.allApps
+    }.orEmpty()
+  private val initialResolvedSettledId: String? =
+    initialSnapshot?.let { snap ->
+      val appIds = initialVisibleApps.map { it.id }.toSet()
+      val favIds = snap.favoriteIds.filter { appIds.contains(it) }
+      snap.lastSettledAppId?.takeIf { appIds.contains(it) }
+        ?: favIds.firstOrNull()
+        ?: initialVisibleApps.firstOrNull()?.id
+    }
 
   private val activeTab = MutableStateFlow(LauncherTab.HOME)
-  private val allApps = MutableStateFlow<List<AppItem>>(emptyList())
-  private val focusedAppId = MutableStateFlow<String?>(null)
-  private val settledAppId = MutableStateFlow<String?>(null)
+  private val allApps = MutableStateFlow(initialSnapshot?.allApps ?: emptyList())
+  private val focusedAppId = MutableStateFlow(initialResolvedSettledId)
+  private val settledAppId = MutableStateFlow(initialResolvedSettledId)
   private val activePreviewSources = MutableStateFlow<List<PreviewSourceOption>>(emptyList())
   private val activePreviewSourceId = MutableStateFlow(PreviewSourceOption.ID_ALL)
   private val activePreviews = MutableStateFlow<List<PreviewItem>>(emptyList())
   private val isCarouselLoading = MutableStateFlow(false)
   private val focusedPreviewId = MutableStateFlow<String?>(null)
-  private val rawHdmiInputs = MutableStateFlow<List<HdmiInputItem>>(emptyList())
-  private val weather = MutableStateFlow(WeatherInfo())
+  private val rawHdmiInputs = MutableStateFlow(initialSnapshot?.hdmiInputs ?: emptyList())
+  private val weather = MutableStateFlow(initialSnapshot?.weather ?: WeatherInfo())
   private val isWifiConnected = MutableStateFlow(true)
   private val wifiNetworkName = MutableStateFlow<String?>(null)
   private val hasTvListingsPermission = MutableStateFlow(false)
@@ -162,6 +184,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val isAppearanceOpen = MutableStateFlow(false)
   private val isAddTileDialogOpen = MutableStateFlow(false)
   private val appUpdatePhase = MutableStateFlow<AppUpdatePhase>(AppUpdatePhase.Idle)
+  private val cachedGithubBuild = MutableStateFlow(initialSnapshot?.cachedGithubBuild)
+  private val isCheckingGithubBuild = MutableStateFlow(false)
   private val resumeFocusTick = MutableStateFlow(0)
   private val homeResetTick = MutableStateFlow(0)
   private val statusBanner = MutableStateFlow<String?>(null)
@@ -174,7 +198,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var sourceDiscoverJob: Job? = null
   private var weatherDemoJob: Job? = null
   private var updateJob: Job? = null
+  private var githubCheckJob: Job? = null
+  private var snapshotPersistJob: Job? = null
   private var pendingUpdateFilePath: String? = null
+  private var dismissedUpdatePromptBuild: Int? = null
+  private var lastGithubCheckMs: Long = 0L
   private var lastCameraSourceUrl: String = ""
   private var lastCameraProbeTimeMs: Long = 0L
   private var lastFallbackCameraResolution: StreamResolution? = null
@@ -246,7 +274,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     prefsRepo.settingsFlow.stateIn(
       viewModelScope,
       SharingStarted.Eagerly,
-      LauncherSettings(),
+      initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings(),
     )
 
   private val coreDataFlow =
@@ -434,18 +462,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           appUpdatePhase = demo.appUpdatePhase,
         )
       }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LauncherUiState())
+      .combine(cachedGithubBuild.combine(isCheckingGithubBuild) { b, checking -> b to checking }) {
+        state,
+        (ghBuild, checking) ->
+        state.copy(
+          githubBuildNumber = ghBuild ?: state.settings.cachedGithubBuild,
+          isCheckingGithubBuild = checking,
+        )
+      }
+      .stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        LauncherUiState(
+          allApps = initialVisibleApps,
+          weather = initialSnapshot?.weather ?: WeatherInfo(),
+          settings = initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings(),
+          githubBuildNumber = initialSnapshot?.cachedGithubBuild,
+        ),
+      )
 
   init {
-    viewModelScope.launch(Dispatchers.IO) {
-      appRepo.purgeExpiredCarouselCache()
-    }
+    hydrateCarouselFromDiskCache()
     registerTvInputCallback()
     registerWifiMonitor()
     registerVolumeMonitor()
-    refreshAppsAndInputs()
+    refreshAppsAndInputs(deferHeavyScan = initialSnapshot != null)
     observeWeatherCity()
     observeCameraPreferences()
+    observeSnapshotUpdates()
+    checkGithubUpdateOnStartup()
+    viewModelScope.launch(Dispatchers.IO) {
+      delay(4_500L)
+      appRepo.purgeExpiredCarouselCache()
+    }
   }
 
   private fun registerTvInputCallback() {
@@ -498,7 +547,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     wifiNetworkName.value = ssid
     if (!wasConnected && connected) {
       viewModelScope.launch {
-        weather.value = appRepo.fetchWeather(settingsFlow.value.weatherCity)
+        val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
+        if (fetched.isLive || !weather.value.isLive) {
+          weather.value = fetched
+          scheduleSnapshotPersist()
+        }
       }
     }
   }
@@ -783,11 +836,95 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     super.onCleared()
   }
 
-  fun refreshAppsAndInputs() {
+  private fun hydrateCarouselFromDiskCache() {
+    val snap = initialSnapshot ?: return
+    val initialApp =
+      initialResolvedSettledId?.let { id -> initialVisibleApps.find { it.id == id } } ?: return
+    if (initialApp.isCamera && !snap.disableCamera) {
+      return
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      val requested = snap.appPreviewSources[initialApp.id]
+      val cached =
+        appRepo.readCachedPreviewsFast(
+          app = initialApp,
+          requestedSourceId = requested,
+          maxCount = snap.maxPreviews,
+          showTrailers = snap.showTrailers,
+          randomVideos = snap.randomCarouselVideos,
+        )
+      if (cached != null && (settledAppId.value == null || settledAppId.value == initialApp.id)) {
+        activePreviewSources.value = cached.first
+        activePreviewSourceId.value = cached.second
+        activePreviews.value = cached.third
+        isCarouselLoading.value = false
+      }
+    }
+  }
+
+  private fun scheduleSnapshotPersist() {
+    snapshotPersistJob?.cancel()
+    snapshotPersistJob =
+      viewModelScope.launch(Dispatchers.IO) {
+        delay(220L)
+        val apps = allApps.value
+        val s = settingsFlow.value
+        if (apps.isEmpty() && rawHdmiInputs.value.isEmpty() && cachedGithubBuild.value == null) {
+          return@launch
+        }
+        startupCache.write(
+          StartupSnapshot(
+            allApps = apps,
+            favoriteIds = s.favoriteIds,
+            hasCustomFavorites = s.hasCustomFavorites,
+            hdmiInputs = rawHdmiInputs.value,
+            hdmiOverrides = s.hdmiOverrides,
+            appPreviewSources = s.appPreviewSources,
+            themeId = s.themeId,
+            weatherCity = s.weatherCity,
+            autoplayVideoPreviews = s.autoplayVideoPreviews,
+            showTrailers = s.showTrailers,
+            randomCarouselVideos = s.randomCarouselVideos,
+            maxPreviews = s.maxPreviews,
+            showWeatherTab = s.showWeatherTab,
+            disableCamera = s.disableCamera,
+            cameraInsteadOfCarousel = s.cameraInsteadOfCarousel,
+            lastSettledAppId = settledAppId.value ?: focusedAppId.value,
+            weather = weather.value.takeIf { it.isLive },
+            cachedGithubBuild = cachedGithubBuild.value ?: s.cachedGithubBuild,
+          )
+        )
+      }
+  }
+
+  private fun observeSnapshotUpdates() {
     viewModelScope.launch {
+      settingsFlow
+        .map { it.cachedGithubBuild }
+        .distinctUntilChanged()
+        .collect { stored ->
+          if (stored != null && stored > 0 && cachedGithubBuild.value == null) {
+            cachedGithubBuild.value = stored
+          }
+        }
+    }
+    viewModelScope.launch {
+      settingsFlow.collect {
+        if (allApps.value.isNotEmpty() || rawHdmiInputs.value.isNotEmpty()) {
+          scheduleSnapshotPersist()
+        }
+      }
+    }
+  }
+
+  fun refreshAppsAndInputs(deferHeavyScan: Boolean = false) {
+    viewModelScope.launch {
+      if (deferHeavyScan) {
+        // Let initial frames render immediately from StartupSnapshotCache before scanning APKs & Binder IPCs
+        delay(220L)
+      }
       val apps = appRepo.loadAllApps()
       allApps.value = apps
-      launch { preloadAppArtworks(getApplication(), apps) }
 
       val currentSettings = settingsFlow.value
       val visibleApps =
@@ -804,6 +941,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           validStoredFavorites
         }
 
+      // Prioritize page-1 dock icons before scanning all other apps' drawables
+      val favSet = effectiveFavorites.toSet()
+      val artworkOrder = visibleApps.sortedByDescending { favSet.contains(it.id) }
+      launch { preloadAppArtworks(getApplication(), artworkOrder) }
+
       val initialFocusId =
         focusedAppId.value?.takeIf { appIds.contains(it) }
           ?: effectiveFavorites.firstOrNull()
@@ -812,13 +954,48 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       if (settledAppId.value == null || !appIds.contains(settledAppId.value)) {
         settledAppId.value = initialFocusId
       }
-      rawHdmiInputs.value = appRepo.loadHdmiInputs()
+      rawHdmiInputs.value = withContext(Dispatchers.IO) { appRepo.loadHdmiInputs() }
       hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
       isDefaultHome.value = appRepo.isDefaultHomeLauncher()
       if (!currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
         probeCameraStream(force = false)
       } else {
-        visibleApps.find { it.id == initialFocusId }?.let { loadFocusedAppContent(it, immediate = true) }
+        visibleApps.find { it.id == initialFocusId }?.let { targetApp ->
+          if (activePreviews.value.isNotEmpty() && settledAppId.value == targetApp.id) {
+            refreshSettledPreviewsQuietly(targetApp)
+          } else {
+            loadFocusedAppContent(targetApp, immediate = true)
+          }
+        }
+      }
+      scheduleSnapshotPersist()
+    }
+  }
+
+  private fun refreshSettledPreviewsQuietly(app: AppItem) {
+    if (app.isCamera) return
+    viewModelScope.launch(Dispatchers.IO) {
+      val s = settingsFlow.value
+      val requested = s.appPreviewSources[app.id]
+      val loaded =
+        runCatching {
+          appRepo.loadPreviewsForApp(
+            app = app,
+            requestedSourceId = requested,
+            maxCount = s.maxPreviews,
+            forceRefresh = true,
+            showTrailers = s.showTrailers,
+            randomVideos = s.randomCarouselVideos,
+          )
+        }.getOrNull() ?: return@launch
+      if (settledAppId.value == app.id && loaded.third.isNotEmpty()) {
+        activePreviewSources.value = loaded.first
+        activePreviewSourceId.value = loaded.second
+        // Update cards only if we had none yet or the set changed cleanly
+        if (activePreviews.value.isEmpty() || activePreviews.value.map { it.id } != loaded.third.map { it.id }) {
+          activePreviews.value = loaded.third
+          launch { preloadCarouselImages(getApplication(), loaded.third) }
+        }
       }
     }
   }
@@ -876,7 +1053,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       settingsFlow
         .map { it.weatherCity }
         .distinctUntilChanged()
-        .collect { city -> weather.value = appRepo.fetchWeather(city) }
+        .collect { city ->
+          val fetched = appRepo.fetchWeather(city)
+          val sameCity = weather.value.city.equals(city, ignoreCase = true)
+          if (fetched.isLive || !sameCity || !weather.value.isLive) {
+            weather.value = fetched
+            scheduleSnapshotPersist()
+          }
+        }
     }
   }
 
@@ -1000,6 +1184,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     loadFocusedAppContent(app, immediate = false)
   }
 
+  fun settleFocusedAppOnCarouselEnter() {
+    val targetId = focusedAppId.value ?: return
+    if (settledAppId.value == targetId) return
+    val targetApp = allApps.value.find { it.id == targetId } ?: return
+    loadFocusedAppContent(targetApp, immediate = true)
+  }
+
   private fun loadFocusedAppContent(app: AppItem, immediate: Boolean) {
     focusLoadJob?.cancel()
     focusLoadJob =
@@ -1009,6 +1200,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
         settledAppId.value = app.id
         focusedPreviewId.value = null
+        scheduleSnapshotPersist()
         if (app.isCamera && !settingsFlow.value.disableCamera) {
           isCarouselLoading.value = false
           activePreviewSources.value = emptyList()
@@ -1407,6 +1599,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun openAbout() {
     isAboutOpen.value = true
+    val now = System.currentTimeMillis()
+    if (cachedGithubBuild.value == null || now - lastGithubCheckMs > 30_000L) {
+      viewModelScope.launch {
+        refreshAndCacheGithubBuild(showSpinner = cachedGithubBuild.value == null)
+      }
+    }
   }
 
   fun closeAbout() {
@@ -1577,6 +1775,175 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
       showBanner("Настройки сохранены")
     }
+  }
+
+  private fun checkGithubUpdateOnStartup() {
+    githubCheckJob?.cancel()
+    githubCheckJob =
+      viewModelScope.launch {
+        // Allow home UI and Wi-Fi monitor to settle first
+        delay(850L)
+        val cached = cachedGithubBuild.value ?: settingsFlow.value.cachedGithubBuild
+        if (cached != null &&
+          cached != BuildConfig.VERSION_CODE &&
+          dismissedUpdatePromptBuild != cached &&
+          appUpdatePhase.value is AppUpdatePhase.Idle &&
+          !hasBlockingDialogOpen()
+        ) {
+          appUpdatePhase.value =
+            AppUpdatePhase.UpdateAvailablePrompt(
+              currentBuild = BuildConfig.VERSION_CODE,
+              remoteBuild = cached,
+            )
+        }
+
+        val live = refreshAndCacheGithubBuild(showSpinner = false)
+        if (live != null) {
+          if (live != BuildConfig.VERSION_CODE) {
+            if (dismissedUpdatePromptBuild != live &&
+              (appUpdatePhase.value is AppUpdatePhase.Idle ||
+                appUpdatePhase.value is AppUpdatePhase.UpdateAvailablePrompt) &&
+              !hasBlockingDialogOpen()
+            ) {
+              appUpdatePhase.value =
+                AppUpdatePhase.UpdateAvailablePrompt(
+                  currentBuild = BuildConfig.VERSION_CODE,
+                  remoteBuild = live,
+                )
+            }
+          } else if (appUpdatePhase.value is AppUpdatePhase.UpdateAvailablePrompt) {
+            appUpdatePhase.value = AppUpdatePhase.Idle
+          }
+        }
+      }
+  }
+
+  private fun hasBlockingDialogOpen(): Boolean =
+    isCameraFullscreen.value ||
+      fullscreenPreview.value != null ||
+      configuringTileApp.value != null ||
+      contextMenuApp.value != null ||
+      configuringHdmiInput.value != null ||
+      isSettingsOpen.value ||
+      isWeatherSettingsOpen.value ||
+      isCameraSettingsOpen.value ||
+      isCameraSelectionOpen.value ||
+      isAppearanceOpen.value ||
+      isAddTileDialogOpen.value ||
+      isAboutOpen.value
+
+  private suspend fun refreshAndCacheGithubBuild(showSpinner: Boolean): Int? {
+    if (showSpinner) isCheckingGithubBuild.value = true
+    val fetched = fetchRemoteGithubBuild()
+    if (showSpinner) isCheckingGithubBuild.value = false
+    lastGithubCheckMs = System.currentTimeMillis()
+    if (fetched != null && fetched > 0) {
+      cachedGithubBuild.value = fetched
+      prefsRepo.updateCachedGithubBuild(fetched)
+      scheduleSnapshotPersist()
+    }
+    return fetched
+  }
+
+  private suspend fun fetchRemoteGithubBuild(): Int? =
+    withContext(Dispatchers.IO) {
+      val client =
+        OkHttpClient.Builder()
+          .connectTimeout(8, TimeUnit.SECONDS)
+          .readTimeout(10, TimeUnit.SECONDS)
+          .followRedirects(true)
+          .followSslRedirects(true)
+          .build()
+
+      // 1) Primary HTML/text check at release page
+      val releasePageBuild =
+        runCatching {
+          val req =
+            Request.Builder()
+              .url(GITHUB_BUILD_INFO_URL)
+              .header("User-Agent", "ViturTV-Updater/1.0")
+              .get()
+              .build()
+          client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val body = resp.body?.string().orEmpty()
+            parseGithubBuildNumber(body)
+          }
+        }.getOrNull()
+      if (releasePageBuild != null) return@withContext releasePageBuild
+
+      // 2) Fallback: GitHub Releases API JSON body
+      val apiBuild =
+        runCatching {
+          val req =
+            Request.Builder()
+              .url(GITHUB_BUILD_API_URL)
+              .header("User-Agent", "ViturTV-Updater/1.0")
+              .header("Accept", "application/vnd.github+json")
+              .get()
+              .build()
+          client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val raw = resp.body?.string().orEmpty()
+            val releaseBody = runCatching { JSONObject(raw).optString("body", raw) }.getOrDefault(raw)
+            parseGithubBuildNumber(releaseBody) ?: parseGithubBuildNumber(raw)
+          }
+        }.getOrNull()
+      if (apiBuild != null) return@withContext apiBuild
+
+      // 3) Fallback: Raw README on main/master
+      for (readmeUrl in listOf(GITHUB_README_MAIN_URL, GITHUB_README_MASTER_URL)) {
+        val readmeBuild =
+          runCatching {
+            val req =
+              Request.Builder()
+                .url(readmeUrl)
+                .header("User-Agent", "ViturTV-Updater/1.0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+              if (!resp.isSuccessful) return@runCatching null
+              parseGithubBuildNumber(resp.body?.string().orEmpty())
+            }
+          }.getOrNull()
+        if (readmeBuild != null) return@withContext readmeBuild
+      }
+      null
+    }
+
+  fun checkGithubAndForceUpdate() {
+    isAboutOpen.value = false
+    updateJob?.cancel()
+    appUpdatePhase.value = AppUpdatePhase.Checking
+    updateJob =
+      viewModelScope.launch {
+        val remote = refreshAndCacheGithubBuild(showSpinner = true)
+        if (remote == null) {
+          appUpdatePhase.value =
+            AppUpdatePhase.Error(
+              message = "Не удалось проверить сборку на GitHub (ожидается формат «Сборка: X»).",
+              fromVersionCheck = true,
+            )
+          return@launch
+        }
+        if (remote == BuildConfig.VERSION_CODE) {
+          appUpdatePhase.value =
+            AppUpdatePhase.UpToDate(
+              currentBuild = BuildConfig.VERSION_CODE,
+              remoteBuild = remote,
+            )
+        } else {
+          startForceUpdate()
+        }
+      }
+  }
+
+  fun postponeAvailableUpdate() {
+    val currentPhase = appUpdatePhase.value
+    if (currentPhase is AppUpdatePhase.UpdateAvailablePrompt) {
+      dismissedUpdatePromptBuild = currentPhase.remoteBuild
+    }
+    appUpdatePhase.value = AppUpdatePhase.Idle
   }
 
   fun startForceUpdate() {
@@ -1760,13 +2127,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun dismissUpdateDialog() {
-    if (appUpdatePhase.value !is AppUpdatePhase.Downloading) {
+    val phase = appUpdatePhase.value
+    if (phase is AppUpdatePhase.UpdateAvailablePrompt) {
+      dismissedUpdatePromptBuild = phase.remoteBuild
+    }
+    if (phase !is AppUpdatePhase.Downloading) {
       appUpdatePhase.value = AppUpdatePhase.Idle
     }
   }
 
   fun resetFavoritesToDefault() {
     viewModelScope.launch {
+      startupCache.clear()
       prefsRepo.resetDefaults(allApps.value)
       showBanner("Настройки и плитки сброшены по умолчанию")
     }
@@ -1850,5 +2222,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   companion object {
     const val FORCE_UPDATE_APK_URL =
       "https://github.com/Gismetio/ViturTV/releases/download/latest/app-debug.apk"
+    const val GITHUB_BUILD_INFO_URL =
+      "https://github.com/Gismetio/ViturTV/releases/tag/latest"
+    const val GITHUB_BUILD_API_URL =
+      "https://api.github.com/repos/Gismetio/ViturTV/releases/tags/latest"
+    const val GITHUB_README_MAIN_URL =
+      "https://raw.githubusercontent.com/Gismetio/ViturTV/main/README.md"
+    const val GITHUB_README_MASTER_URL =
+      "https://raw.githubusercontent.com/Gismetio/ViturTV/master/README.md"
+
+    private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+    private val REMOTE_BUILD_REGEX = Regex("""(?iu)сборка\s*:\s*#?\s*(\d+)""")
+
+    internal fun parseGithubBuildNumber(rawText: String): Int? {
+      if (rawText.isBlank()) return null
+      val cleaned =
+        rawText
+          .replace("\\r", " ")
+          .replace("\\n", " ")
+          .replace("&nbsp;", " ")
+          .replace("&colon;", ":")
+          .replace(HTML_TAG_REGEX, " ")
+      return REMOTE_BUILD_REGEX.find(cleaned)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toIntOrNull()
+        ?.takeIf { it > 0 }
+    }
   }
 }
