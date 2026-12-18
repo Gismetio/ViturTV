@@ -96,6 +96,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -151,12 +152,15 @@ import com.example.ui.theme.ViturTheme
 import com.example.ui.theme.ViturThemes
 import kotlinx.coroutines.delay
 
+val LocalOnHomeKey = compositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 private fun ViturDialog(
   onDismissRequest: () -> Unit,
   properties: DialogProperties = DialogProperties(),
   content: @Composable () -> Unit,
 ) {
+  val onHomeKey = LocalOnHomeKey.current
   Dialog(
     onDismissRequest = onDismissRequest,
     properties = properties,
@@ -165,7 +169,22 @@ private fun ViturDialog(
     LaunchedEffect(view) {
       (view.parent as? DialogWindowProvider)?.window?.lockRefreshRateTo60Fps(view.context)
     }
-    content()
+    Box(
+      modifier =
+        Modifier.onPreviewKeyEvent { keyEvent ->
+          val isHome = keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_HOME
+          if (isHome) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              onHomeKey?.invoke()
+            }
+            onHomeKey != null
+          } else {
+            false
+          }
+        }
+    ) {
+      content()
+    }
   }
 }
 

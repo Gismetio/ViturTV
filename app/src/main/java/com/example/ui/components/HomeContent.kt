@@ -139,6 +139,7 @@ private val DockTileShape = RoundedCornerShape(13.dp)
 fun AeroTopBar(
   activeTab: LauncherTab,
   showWeatherTab: Boolean,
+  homeResetTick: Int = 0,
   homeTabFocusRequester: FocusRequester,
   appsTabFocusRequester: FocusRequester,
   onSelectTab: (LauncherTab) -> Unit,
@@ -153,6 +154,12 @@ fun AeroTopBar(
 ) {
   val colors = ViturTheme.colors
   var showSettingsMenu by remember { mutableStateOf(false) }
+
+  LaunchedEffect(homeResetTick) {
+    if (homeResetTick > 0) {
+      showSettingsMenu = false
+    }
+  }
 
   Row(
     modifier =

@@ -984,4 +984,56 @@ class ExampleRobolectricTest {
     assertEquals("Фильм из кэша", fast.third.first().title)
     repo.clearPreviewCache()
   }
+
+  @Test
+  fun `isHomeNavigationIntent detects CATEGORY_HOME and ACTION_MAIN`() {
+    val homeIntent =
+      android.content.Intent(android.content.Intent.ACTION_MAIN)
+        .addCategory(android.content.Intent.CATEGORY_HOME)
+    val launcherIntent =
+      android.content.Intent(android.content.Intent.ACTION_MAIN)
+        .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+    val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+
+    assertTrue(LauncherViewModel.isHomeNavigationIntent(homeIntent))
+    assertTrue(LauncherViewModel.isHomeNavigationIntent(launcherIntent))
+    assertFalse(LauncherViewModel.isHomeNavigationIntent(viewIntent))
+    assertFalse(LauncherViewModel.isHomeNavigationIntent(null))
+  }
+
+  @Test
+  fun `returnToHomeScreen closes open dialogs and switches back to HOME tab`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val prefs = LauncherPreferencesRepository(app)
+      prefs.resetDefaults()
+      val vm = LauncherViewModel(app)
+      withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
+
+      vm.selectTab(com.example.model.LauncherTab.APPS)
+      vm.openAbout()
+      vm.openSettings()
+      val opened =
+        withTimeout(5000) {
+          vm.uiState.first {
+            it.activeTab == com.example.model.LauncherTab.APPS && it.isAboutOpen && it.isSettingsOpen
+          }
+        }
+      val tickBefore = opened.homeResetTick
+
+      vm.returnToHomeScreen()
+      val returned =
+        withTimeout(5000) {
+          vm.uiState.first {
+            it.activeTab == com.example.model.LauncherTab.HOME &&
+              !it.isAboutOpen &&
+              !it.isSettingsOpen &&
+              it.homeResetTick > tickBefore
+          }
+        }
+      assertEquals(com.example.model.LauncherTab.HOME, returned.activeTab)
+      assertFalse(returned.isAboutOpen)
+      assertFalse(returned.isSettingsOpen)
+      prefs.resetDefaults()
+    }
 }

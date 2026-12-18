@@ -1158,10 +1158,40 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun selectTab(tab: LauncherTab) {
+    if (tab == LauncherTab.HOME && activeTab.value == LauncherTab.HOME) {
+      resetHomeToFirstFavorite()
+      return
+    }
     activeTab.value = tab
     if (tab != LauncherTab.WEATHER && weatherDemoActive.value) {
       stopWeatherDemo()
     }
+  }
+
+  fun returnToHomeScreen() {
+    isCameraFullscreen.value = false
+    fullscreenPreview.value = null
+    configuringTileApp.value = null
+    configuringHdmiInput.value = null
+    contextMenuApp.value = null
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isCameraSelectionOpen.value = false
+    isAboutOpen.value = false
+    isAppearanceOpen.value = false
+    isAddTileDialogOpen.value = false
+    when (val phase = appUpdatePhase.value) {
+      is AppUpdatePhase.UpdateAvailablePrompt -> postponeAvailableUpdate()
+      is AppUpdatePhase.Checking -> cancelForceUpdate()
+      is AppUpdatePhase.Downloading -> Unit
+      else -> if (phase !is AppUpdatePhase.Idle) appUpdatePhase.value = AppUpdatePhase.Idle
+    }
+    if (weatherDemoActive.value) {
+      stopWeatherDemo()
+    }
+    activeTab.value = LauncherTab.HOME
+    resetHomeToFirstFavorite()
   }
 
   fun resetHomeToFirstFavorite() {
@@ -2248,6 +2278,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         ?.getOrNull(1)
         ?.toIntOrNull()
         ?.takeIf { it > 0 }
+    }
+
+    internal fun isHomeNavigationIntent(intent: Intent?): Boolean {
+      if (intent == null) return false
+      return intent.hasCategory(Intent.CATEGORY_HOME) || intent.action == Intent.ACTION_MAIN
     }
   }
 }

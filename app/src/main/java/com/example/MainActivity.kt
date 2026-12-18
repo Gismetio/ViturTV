@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.hardware.display.DisplayManager
@@ -10,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Choreographer
 import android.view.Display
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -69,9 +71,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppUpdatePhase
 import com.example.model.LauncherTab
 import com.example.model.PreviewSourceOption
@@ -90,6 +92,7 @@ import com.example.ui.components.FullscreenPreviewOverlay
 import com.example.ui.components.HdmiInputConfigDialog
 import com.example.ui.components.HomeDashboardContent
 import com.example.ui.components.LocalNewYearMode
+import com.example.ui.components.LocalOnHomeKey
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.TileConfigDialog
 import com.example.ui.components.WeatherAnimatedOverlay
@@ -151,6 +154,7 @@ internal fun Window.lockRefreshRateTo60Fps(context: Context) {
 }
 
 class MainActivity : ComponentActivity() {
+  private var launcherViewModel: LauncherViewModel? = null
   private var displayManager: DisplayManager? = null
   private val displayListener =
     object : DisplayManager.DisplayListener {
@@ -167,6 +171,8 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val vm = ViewModelProvider(this)[LauncherViewModel::class.java]
+    launcherViewModel = vm
     displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
     window.lockRefreshRateTo60Fps(this)
     enableEdgeToEdge(
@@ -174,17 +180,37 @@ class MainActivity : ComponentActivity() {
       navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
     )
     setContent {
-      val launcherViewModel: LauncherViewModel = viewModel()
       val themeId by
-        remember(launcherViewModel) {
-            launcherViewModel.uiState.map { it.settings.themeId }.distinctUntilChanged()
+        remember(vm) {
+            vm.uiState.map { it.settings.themeId }.distinctUntilChanged()
           }
-          .collectAsStateWithLifecycle(initialValue = launcherViewModel.uiState.value.settings.themeId)
+          .collectAsStateWithLifecycle(initialValue = vm.uiState.value.settings.themeId)
       AeroTvTheme(themeId = themeId) {
-        AeroTvLauncherScreen(viewModel = launcherViewModel)
+        AeroTvLauncherScreen(viewModel = vm)
       }
     }
     window.lockRefreshRateTo60Fps(this)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    if (LauncherViewModel.isHomeNavigationIntent(intent)) {
+      launcherViewModel?.returnToHomeScreen()
+    }
+  }
+
+  override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+    if (event.keyCode == AndroidKeyEvent.KEYCODE_HOME) {
+      val vm = launcherViewModel
+      if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        vm?.returnToHomeScreen()
+      }
+      if (vm?.uiState?.value?.isDefaultHome == true) {
+        return true
+      }
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   override fun onAttachedToWindow() {
@@ -309,7 +335,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       }
     }
 
-  CompositionLocalProvider(LocalNewYearMode provides state.settings.newYearMode) {
+  val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
+  CompositionLocalProvider(
+    LocalNewYearMode provides state.settings.newYearMode,
+    LocalOnHomeKey provides returnHomeCallback,
+  ) {
     Box(
       modifier =
         Modifier.fillMaxSize()
@@ -353,6 +383,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         AeroTopBar(
           activeTab = state.activeTab,
           showWeatherTab = state.settings.showWeatherTab,
+          homeResetTick = state.homeResetTick,
           homeTabFocusRequester = homeTabFocusRequester,
           appsTabFocusRequester = appsTabFocusRequester,
           onSelectTab = viewModel::selectTab,
