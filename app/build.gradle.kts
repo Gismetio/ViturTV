@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.aerotv.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 64
+    versionCode = 67
     versionName = "1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

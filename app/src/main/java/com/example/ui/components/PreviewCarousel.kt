@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -59,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -78,7 +76,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -226,21 +223,16 @@ fun AppVideoPreviewRow(
     onHomeBack()
   }
 
-  val density = LocalDensity.current
-  val rowShiftPx = remember { Animatable(0f) }
+  var isBlockRedraw by remember { mutableStateOf(false) }
   var prevWindowStart by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
 
-  LaunchedEffect(windowStart, isFastScrolling) {
-    val delta = windowStart - prevWindowStart
-    prevWindowStart = windowStart
-    if (delta != 0) {
-      if (isFastScrolling) {
-        rowShiftPx.snapTo(0f)
-      } else {
-        val startOffset = with(density) { (if (delta > 0) 44.dp else -44.dp).toPx() }
-        rowShiftPx.snapTo(startOffset)
-        rowShiftPx.animateTo(0f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
-      }
+  LaunchedEffect(windowStart) {
+    if (windowStart != prevWindowStart) {
+      prevWindowStart = windowStart
+      isBlockRedraw = true
+      withFrameNanos {}
+      withFrameNanos {}
+      isBlockRedraw = false
     }
   }
 
@@ -249,7 +241,7 @@ fun AppVideoPreviewRow(
       lastHandledResetTick = homeResetTick
       fastScrollSettleJob?.cancel()
       isFastScrolling = false
-      rowShiftPx.snapTo(0f)
+      isBlockRedraw = false
       prevWindowStart = 0
       windowStart = 0
       localFocusedIndex = 0
@@ -328,7 +320,7 @@ fun AppVideoPreviewRow(
   // Gently warm adjacent upcoming covers 1-by-1 in background IO so stepping 3 -> 4 -> 5 -> 6 is instant at 60 FPS
   LaunchedEffect(windowStart, previews, isFastScrolling) {
     if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(220L)
+    delay(380L)
     val adjacentCandidates =
       listOfNotNull(
         previews.getOrNull(windowStart + visibleCount),
@@ -337,8 +329,9 @@ fun AppVideoPreviewRow(
         previews.getOrNull(windowStart + visibleCount + 2),
       )
     for (candidate in adjacentCandidates) {
+      if (isFastScrolling) break
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(140L)
+      delay(180L)
     }
   }
 
@@ -416,11 +409,10 @@ fun AppVideoPreviewRow(
       (maxHeight - textBlockHeight - verticalPad * 2f).coerceAtLeast(96.dp)
     val mediaHeight = minOf(availableMediaHeight, cardWidth * 9f / 16f)
 
-    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+    Box(modifier = Modifier.fillMaxSize()) {
       Row(
         modifier =
           Modifier.fillMaxSize()
-            .graphicsLayer { translationX = rowShiftPx.value }
             .padding(horizontal = horizontalPad, vertical = verticalPad)
             .focusGroup()
             .onFocusChanged {
@@ -539,7 +531,7 @@ fun AppVideoPreviewRow(
               isVideoActive = isCardVideoActive,
               canAutoplay = canAutoplay,
               deferNetworkLoad = isFastScrolling,
-              instantFocus = isFastScrolling,
+              instantFocus = isFastScrolling || isBlockRedraw,
               focusRequester = slotFocusRequesters[slot],
               onFocused = cardOnFocused,
               onHoverChanged = cardOnHoverChanged,
@@ -617,7 +609,7 @@ private fun PreviewVideoCard(
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
       animationSpec =
-        if (instantFocus) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
+        if (instantFocus) snap() else tween(durationMillis = 55, easing = FastOutSlowInEasing),
       label = "preview_card_focus",
     )
   val subtleBorder = colors.borderSubtle
@@ -637,10 +629,10 @@ private fun PreviewVideoCard(
           .height(mediaHeight)
           .graphicsLayer {
             val p = focusProgressState.value
-            val s = 1f + 0.030f * p
+            val s = 1f + 0.026f * p
             scaleX = s
             scaleY = s
-            translationY = -2.dp.toPx() * p
+            translationY = -1.5.dp.toPx() * p
           }
           .border(width = 1.dp, color = subtleBorder, shape = cardShape)
           .focusRequester(focusRequester)
