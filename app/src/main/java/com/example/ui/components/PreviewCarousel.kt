@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -480,6 +481,26 @@ fun AppVideoPreviewRow(
               }
             val canAutoplay = !isExcludedAutoplay && !item.videoUrl.isNullOrBlank()
             val isCardVideoActive = (item.id == activeVideoPreviewId) && canAutoplay
+            val cardOnFocused =
+              remember(item.id, itemIndex) {
+                {
+                  localFocusedIndex = itemIndex
+                  lastActivePreviewId = item.id
+                }
+              }
+            val cardOnHoverChanged =
+              remember(item.id, itemIndex) {
+                { hovered: Boolean ->
+                  if (hovered) {
+                    hoveredPreviewId = item.id
+                    localFocusedIndex = itemIndex
+                    lastActivePreviewId = item.id
+                  } else if (hoveredPreviewId == item.id) {
+                    hoveredPreviewId = null
+                  }
+                }
+              }
+            val cardOnClick = remember(item) { { onPreviewActivated(item) } }
 
             PreviewVideoCard(
               item = item,
@@ -488,21 +509,11 @@ fun AppVideoPreviewRow(
               isVideoActive = isCardVideoActive,
               canAutoplay = canAutoplay,
               deferNetworkLoad = isFastScrolling,
+              instantFocus = isFastScrolling,
               focusRequester = slotFocusRequesters[slot],
-              onFocused = {
-                localFocusedIndex = itemIndex
-                lastActivePreviewId = item.id
-              },
-              onHoverChanged = { hovered ->
-                if (hovered) {
-                  hoveredPreviewId = item.id
-                  localFocusedIndex = itemIndex
-                  lastActivePreviewId = item.id
-                } else if (hoveredPreviewId == item.id) {
-                  hoveredPreviewId = null
-                }
-              },
-              onClick = { onPreviewActivated(item) },
+              onFocused = cardOnFocused,
+              onHoverChanged = cardOnHoverChanged,
+              onClick = cardOnClick,
               modifier = Modifier.weight(1f).fillMaxHeight(),
             )
           } else {
@@ -555,6 +566,7 @@ private fun PreviewVideoCard(
   isVideoActive: Boolean,
   canAutoplay: Boolean,
   deferNetworkLoad: Boolean,
+  instantFocus: Boolean,
   focusRequester: FocusRequester,
   onFocused: () -> Unit,
   onHoverChanged: (Boolean) -> Unit,
@@ -570,27 +582,14 @@ private fun PreviewVideoCard(
   val latestOnHoverChanged by rememberUpdatedState(onHoverChanged)
   val latestOnClick by rememberUpdatedState(onClick)
   val active = isFocused || isHovered
-  var everFocused by remember { mutableStateOf(false) }
 
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (instantFocus) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
       label = "preview_card_focus",
     )
-  val sheenProgress = remember { Animatable(0f) }
-  LaunchedEffect(active, deferNetworkLoad) {
-    if (active && !deferNetworkLoad) {
-      everFocused = true
-      sheenProgress.snapTo(0f)
-      sheenProgress.animateTo(1f, tween(durationMillis = 200, easing = FastOutSlowInEasing))
-    } else if (active) {
-      everFocused = true
-      sheenProgress.snapTo(0f)
-    } else {
-      sheenProgress.snapTo(0f)
-    }
-  }
   val subtleBorder = colors.borderSubtle
   val focusBorder = colors.borderFocus
   val glowAccent = colors.glowAccent
@@ -608,8 +607,6 @@ private fun PreviewVideoCard(
             scaleX = s
             scaleY = s
             translationY = -2.dp.toPx() * p
-            shape = PreviewMediaShape
-            clip = true
           }
           .border(width = 1.dp, color = subtleBorder, shape = PreviewMediaShape)
           .focusRequester(focusRequester)
@@ -662,84 +659,84 @@ private fun PreviewVideoCard(
           )
           .testTag("preview_card_${item.id}")
     ) {
-      if (showVideo) {
-        Media3VideoBox(
-          videoUrl = item.videoUrl!!,
-          forceHlsMimeType = item.videoUrl.contains(".m3u8", ignoreCase = true),
-          muted = true,
-          autoPlay = true,
-          loop = true,
-          useTextureView = true,
-          modifier = Modifier.fillMaxSize(),
-          onPlaybackReady = { videoReady = true },
-          onPlaybackError = {
-            videoFailed = true
-            videoReady = false
-          },
-        )
-      }
-
-      if (!showVideo || !videoReady) {
-        PreviewCardBackdrop(
-          preview = item,
-          deferNetworkLoad = deferNetworkLoad,
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
-
-      NewYearSnowCap(
-        cornerRadius = 14.dp,
-        modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
-      )
-
-      if (!item.badge.isNullOrBlank()) {
-        val isLive = item.badge.contains("LIVE", ignoreCase = true)
-        Box(
-          modifier =
-            Modifier.align(Alignment.TopEnd)
-              .padding(8.dp)
-              .background(
-                color = if (isLive) colors.liveRed else colors.surfaceElevated.copy(alpha = 0.86f),
-                shape = RoundedCornerShape(6.dp),
-              )
-              .padding(horizontal = 7.dp, vertical = 2.dp)
-        ) {
-          Text(
-            text = item.badge,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
+      Box(modifier = Modifier.fillMaxSize().clip(PreviewMediaShape)) {
+        if (showVideo) {
+          Media3VideoBox(
+            videoUrl = item.videoUrl!!,
+            forceHlsMimeType = item.videoUrl.contains(".m3u8", ignoreCase = true),
+            muted = true,
+            autoPlay = true,
+            loop = true,
+            useTextureView = true,
+            modifier = Modifier.fillMaxSize(),
+            onPlaybackReady = { videoReady = true },
+            onPlaybackError = {
+              videoFailed = true
+              videoReady = false
+            },
           )
         }
-      }
 
-      val hasPlayablePreview = canAutoplay && !item.videoUrl.isNullOrBlank()
-      if (!videoReady && hasPlayablePreview) {
-        Box(
-          modifier =
-            Modifier.align(Alignment.BottomStart)
-              .padding(8.dp)
-              .background(Color.Black.copy(alpha = 0.58f), CircleShape)
-              .padding(5.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.PlayArrow,
-            contentDescription = item.title,
-            tint = Color.White,
-            modifier = Modifier.size(14.dp),
+        if (!showVideo || !videoReady) {
+          PreviewCardBackdrop(
+            preview = item,
+            deferNetworkLoad = deferNetworkLoad,
+            modifier = Modifier.fillMaxSize(),
           )
         }
-      }
 
-      if (everFocused) {
-        FocusHighlightOverlay(
-          focusProgressState = focusProgressState,
+        NewYearSnowCap(
           cornerRadius = 14.dp,
-          accentColor = glowAccent,
-          borderColor = focusBorder,
-          borderWidth = 3.dp,
+          modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
         )
+
+        if (!item.badge.isNullOrBlank()) {
+          val isLive = item.badge.contains("LIVE", ignoreCase = true)
+          Box(
+            modifier =
+              Modifier.align(Alignment.TopEnd)
+                .padding(8.dp)
+                .background(
+                  color = if (isLive) colors.liveRed else colors.surfaceElevated.copy(alpha = 0.86f),
+                  shape = RoundedCornerShape(6.dp),
+                )
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+          ) {
+            Text(
+              text = item.badge,
+              color = Color.White,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+
+        val hasPlayablePreview = canAutoplay && !item.videoUrl.isNullOrBlank()
+        if (!videoReady && hasPlayablePreview) {
+          Box(
+            modifier =
+              Modifier.align(Alignment.BottomStart)
+                .padding(8.dp)
+                .background(Color.Black.copy(alpha = 0.58f), CircleShape)
+                .padding(5.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = item.title,
+              tint = Color.White,
+              modifier = Modifier.size(14.dp),
+            )
+          }
+        }
       }
+
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 14.dp,
+        accentColor = glowAccent,
+        borderColor = focusBorder,
+        borderWidth = 3.dp,
+      )
     }
 
     Spacer(modifier = Modifier.height(5.dp))
@@ -769,6 +766,7 @@ fun CameraPreviewHero(
   activeCameraIndex: Int = 0,
   selectedCameraCount: Int = 0,
   hasCustomCameraSelection: Boolean = false,
+  suppressStream: Boolean = false,
   enterCarouselTick: Int,
   restoreCarouselTick: Int,
   onOpenFullscreen: () -> Unit,
@@ -913,6 +911,18 @@ fun CameraPreviewHero(
               style = MaterialTheme.typography.bodySmall,
             )
           }
+        }
+      } else if (suppressStream) {
+        Box(
+          modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.92f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Videocam,
+            contentDescription = null,
+            tint = colors.cameraAccent.copy(alpha = 0.5f),
+            modifier = Modifier.size(40.dp),
+          )
         }
       } else {
         CameraStreamSurface(

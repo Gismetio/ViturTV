@@ -1,8 +1,11 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.util.LruCache
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -36,11 +39,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -574,5 +580,212 @@ private fun CameraErrorState(message: String) {
       color = colors.textPrimary,
       textAlign = TextAlign.Center,
     )
+  }
+}
+
+internal object CameraSnapshotCache {
+  private val cache = LruCache<String, ImageBitmap>(48)
+
+  fun get(url: String): ImageBitmap? = cache.get(url)
+
+  fun put(url: String, bitmap: ImageBitmap) {
+    if (url.isNotBlank()) {
+      cache.put(url, bitmap)
+    }
+  }
+
+  fun clear() {
+    cache.evictAll()
+  }
+}
+
+private fun findTextureViewInHierarchy(view: View?): TextureView? {
+  if (view == null) return null
+  if (view is TextureView) return view
+  if (view is ViewGroup) {
+    for (i in 0 until view.childCount) {
+      findTextureViewInHierarchy(view.getChildAt(i))?.let { return it }
+    }
+  }
+  return null
+}
+
+private fun isBitmapLikelyPopulated(bitmap: Bitmap): Boolean {
+  val w = bitmap.width
+  val h = bitmap.height
+  if (w <= 0 || h <= 0) return false
+  val steps = 4
+  for (ix in 1..steps) {
+    val x = (w * ix / (steps + 1)).coerceIn(0, w - 1)
+    for (iy in 1..steps) {
+      val y = (h * iy / (steps + 1)).coerceIn(0, h - 1)
+      val px = bitmap.getPixel(x, y)
+      val alpha = (px ushr 24) and 0xFF
+      val r = (px ushr 16) and 0xFF
+      val g = (px ushr 8) and 0xFF
+      val b = px and 0xFF
+      if (alpha > 16 && (r > 3 || g > 3 || b > 3)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun CameraSnapshotProbePlayer(
+  streamUrl: String,
+  onSnapshotCaptured: (ImageBitmap) -> Unit,
+  onProbeFailed: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val latestOnCaptured by rememberUpdatedState(onSnapshotCaptured)
+  val latestOnFailed by rememberUpdatedState(onProbeFailed)
+
+  var playerViewRef by remember(streamUrl) { mutableStateOf<PlayerView?>(null) }
+  var firstFrameReady by remember(streamUrl) { mutableStateOf(false) }
+  var settledResult by remember(streamUrl) { mutableStateOf(false) }
+
+  val exoPlayer =
+    remember(context, streamUrl) {
+      val httpFactory =
+        DefaultHttpDataSource.Factory()
+          .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
+          .setAllowCrossProtocolRedirects(true)
+          .setConnectTimeoutMs(5_500)
+          .setReadTimeoutMs(7_500)
+
+      val loadControl =
+        DefaultLoadControl.Builder()
+          .setBufferDurationsMs(1_000, 3_500, 350, 700)
+          .setPrioritizeTimeOverSizeThresholds(true)
+          .build()
+
+      ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        .setLoadControl(loadControl)
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        .build()
+    }
+
+  LaunchedEffect(exoPlayer, streamUrl) {
+    val itemBuilder = MediaItem.Builder().setUri(streamUrl)
+    if (streamUrl.contains(".m3u8", ignoreCase = true) ||
+      streamUrl.contains("playlist", ignoreCase = true)
+    ) {
+      itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+    }
+    exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
+    exoPlayer.volume = 0f
+    exoPlayer.playWhenReady = true
+    exoPlayer.setMediaItem(itemBuilder.build())
+    exoPlayer.prepare()
+  }
+
+  DisposableEffect(exoPlayer, lifecycleOwner) {
+    val listener =
+      object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+          firstFrameReady = true
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+          if (playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+            firstFrameReady = true
+          }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+          if (!settledResult) {
+            settledResult = true
+            latestOnFailed("Нет сигнала")
+          }
+        }
+      }
+    val lifecycleObserver = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+        Lifecycle.Event.ON_RESUME -> if (!settledResult) exoPlayer.play()
+        else -> Unit
+      }
+    }
+    exoPlayer.addListener(listener)
+    lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+    onDispose {
+      runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
+      runCatching { exoPlayer.removeListener(listener) }
+      runCatching {
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        exoPlayer.release()
+      }
+    }
+  }
+
+  LaunchedEffect(firstFrameReady, streamUrl) {
+    if (!firstFrameReady || settledResult) return@LaunchedEffect
+    delay(180L)
+    for (attempt in 0 until 4) {
+      if (settledResult) break
+      val tv = findTextureViewInHierarchy(playerViewRef)
+      if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+        val captured = runCatching { tv.getBitmap(480, 270) }.getOrNull()
+        if (captured != null && (isBitmapLikelyPopulated(captured) || attempt >= 2)) {
+          settledResult = true
+          runCatching { exoPlayer.pause() }
+          latestOnCaptured(captured.asImageBitmap())
+          break
+        }
+        captured?.recycle()
+      }
+      delay(150L)
+    }
+    if (!settledResult) {
+      settledResult = true
+      latestOnFailed("Нет сигнала")
+    }
+  }
+
+  LaunchedEffect(streamUrl) {
+    delay(7_000L)
+    if (!settledResult) {
+      settledResult = true
+      latestOnFailed("Нет сигнала")
+    }
+  }
+
+  Box(modifier = modifier) {
+    AndroidView(
+      factory = { ctx ->
+        (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null) as PlayerView).apply {
+          layoutParams =
+            ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+          useController = false
+          resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+          setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+          isFocusable = false
+          isFocusableInTouchMode = false
+          descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+          clipToOutline = true
+          player = exoPlayer
+          playerViewRef = this
+        }
+      },
+      update = { view ->
+        playerViewRef = view
+        if (view.player !== exoPlayer) view.player = exoPlayer
+      },
+      modifier = Modifier.fillMaxSize(),
+    )
+
+    if (!firstFrameReady) {
+      CameraConnectingState()
+    }
   }
 }

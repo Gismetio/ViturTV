@@ -101,6 +101,8 @@ import com.example.ui.theme.AeroTvTheme
 import com.example.ui.theme.ViturTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 internal fun Window.lockRefreshRateTo60Fps(context: Context) {
   runCatching {
@@ -173,8 +175,12 @@ class MainActivity : ComponentActivity() {
     )
     setContent {
       val launcherViewModel: LauncherViewModel = viewModel()
-      val state by launcherViewModel.uiState.collectAsStateWithLifecycle()
-      AeroTvTheme(themeId = state.settings.themeId) {
+      val themeId by
+        remember(launcherViewModel) {
+            launcherViewModel.uiState.map { it.settings.themeId }.distinctUntilChanged()
+          }
+          .collectAsStateWithLifecycle(initialValue = launcherViewModel.uiState.value.settings.themeId)
+      AeroTvTheme(themeId = themeId) {
         AeroTvLauncherScreen(viewModel = launcherViewModel)
       }
     }
@@ -214,7 +220,13 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
-  val state by viewModel.uiState.collectAsStateWithLifecycle()
+  // Mask transient focusedApp changes so fast dock D-pad movement causes zero root recompositions;
+  // settledApp still drives header and carousel updates after the user pauses.
+  val state by
+    remember(viewModel) {
+        viewModel.uiState.map { it.copy(focusedApp = null) }.distinctUntilChanged()
+      }
+      .collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.copy(focusedApp = null))
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val colors = ViturTheme.colors

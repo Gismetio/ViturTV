@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -203,16 +204,38 @@ fun AppsLibraryScreen(
     val cardHeight = ((availableGridHeight - rowSpacing * (rows - 1)) / rows).coerceAtLeast(72.dp)
 
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
     val pageShiftPx = remember { Animatable(0f) }
     var prevPage by remember { mutableIntStateOf(currentPage) }
+    var isFastScrolling by remember { mutableStateOf(false) }
+    var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(currentPage) {
+    fun markRepeatActivity(isRepeat: Boolean) {
+      if (isRepeat) {
+        isFastScrolling = true
+        fastScrollResetJob?.cancel()
+        fastScrollResetJob =
+          coroutineScope.launch {
+            delay(150L)
+            isFastScrolling = false
+          }
+      } else {
+        fastScrollResetJob?.cancel()
+        isFastScrolling = false
+      }
+    }
+
+    LaunchedEffect(currentPage, isFastScrolling) {
       val delta = currentPage - prevPage
       prevPage = currentPage
       if (delta != 0) {
-        val startOffset = with(density) { (if (delta > 0) 24.dp else -24.dp).toPx() }
-        pageShiftPx.snapTo(startOffset)
-        pageShiftPx.animateTo(0f, tween(durationMillis = 125, easing = FastOutSlowInEasing))
+        if (isFastScrolling) {
+          pageShiftPx.snapTo(0f)
+        } else {
+          val startOffset = with(density) { (if (delta > 0) 20.dp else -20.dp).toPx() }
+          pageShiftPx.snapTo(startOffset)
+          pageShiftPx.animateTo(0f, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+        }
       }
     }
 
@@ -257,10 +280,14 @@ fun AppsLibraryScreen(
                       val hasItemBelowInColumn = belowSlotIndex < pageApps.size
                       val isBottomInColumnOnPage = !hasItemBelowInColumn
 
+                      val cardOnOpen = remember(item.id) { { onAppClick(item) } }
+                      val cardOnLongPress = remember(item.id) { { onOpenAppMenu(item) } }
+
                       AppLibraryCard(
                         app = item,
-                        onOpen = { onAppClick(item) },
-                        onLongPressMenu = { onOpenAppMenu(item) },
+                        instantFocus = isFastScrolling,
+                        onOpen = cardOnOpen,
+                        onLongPressMenu = cardOnLongPress,
                         modifier =
                           Modifier.weight(1f)
                             .height(cardHeight)
@@ -280,8 +307,21 @@ fun AppsLibraryScreen(
                                 }
                             }
                             .onPreviewKeyEvent { keyEvent ->
+                              val k = keyEvent.key
+                              val isDirectional =
+                                k == Key.DirectionLeft ||
+                                  k == Key.DirectionRight ||
+                                  k == Key.DirectionUp ||
+                                  k == Key.DirectionDown
+                              if (isDirectional && keyEvent.type == KeyEventType.KeyUp) {
+                                markRepeatActivity(false)
+                                return@onPreviewKeyEvent false
+                              }
                               if (keyEvent.type == KeyEventType.KeyDown) {
-                                when (keyEvent.key) {
+                                if (isDirectional) {
+                                  markRepeatActivity(keyEvent.nativeKeyEvent.repeatCount > 0)
+                                }
+                                when (k) {
                                   Key.DirectionUp -> {
                                     if (rowIndex == 0) {
                                       if (currentPage > 0) {
@@ -427,6 +467,7 @@ private fun PageNavChip(
 @Composable
 private fun AppLibraryCard(
   app: AppItem,
+  instantFocus: Boolean,
   onOpen: () -> Unit,
   onLongPressMenu: () -> Unit,
   modifier: Modifier = Modifier,
@@ -439,23 +480,13 @@ private fun AppLibraryCard(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  var everFocused by remember { mutableStateOf(false) }
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (instantFocus) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
       label = "app_card_focus",
     )
-  val sheenProgress = remember { Animatable(0f) }
-  LaunchedEffect(active) {
-    if (active) {
-      everFocused = true
-      sheenProgress.snapTo(0f)
-      sheenProgress.animateTo(1f, tween(durationMillis = 210, easing = FastOutSlowInEasing))
-    } else {
-      sheenProgress.snapTo(0f)
-    }
-  }
   val glassBg = colors.surfaceGlass
   val glassStrongBg = colors.surfaceGlassStrong
   val subtleBorder = colors.borderSubtle
@@ -472,10 +503,8 @@ private fun AppLibraryCard(
           scaleX = s
           scaleY = s
           translationY = -3.dp.toPx() * p
-          shape = AppCardShape
-          clip = true
         }
-        .background(glassBg)
+        .background(glassBg, AppCardShape)
         .border(width = 1.dp, color = subtleBorder, shape = AppCardShape)
         .onFocusChanged {
           isFocused = it.isFocused
@@ -563,10 +592,7 @@ private fun AppLibraryCard(
         modifier =
           Modifier.weight(1f)
             .fillMaxWidth()
-            .graphicsLayer {
-              shape = AppArtShape
-              clip = true
-            },
+            .clip(AppArtShape),
       )
 
       Spacer(modifier = Modifier.height(5.dp))
@@ -589,15 +615,13 @@ private fun AppLibraryCard(
       modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
     )
 
-    if (everFocused) {
-      FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
-        cornerRadius = 14.dp,
-        accentColor = glowAccent,
-        borderColor = focusBorder,
-        borderWidth = 2.5.dp,
-        focusFillColor = glassStrongBg.copy(alpha = 0.28f),
-      )
-    }
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = 14.dp,
+      accentColor = glowAccent,
+      borderColor = focusBorder,
+      borderWidth = 2.5.dp,
+      focusFillColor = glassStrongBg.copy(alpha = 0.28f),
+    )
   }
 }

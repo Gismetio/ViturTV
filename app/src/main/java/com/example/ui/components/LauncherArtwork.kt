@@ -822,12 +822,16 @@ internal fun FocusHighlightOverlay(
             )
           onDrawBehind {
             if (focusFillColor.alpha > 0.001f) {
-              drawRect(color = focusFillColor)
+              drawRoundRect(
+                color = focusFillColor,
+                cornerRadius = CornerRadius(cornerPx, cornerPx),
+              )
             }
+            val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
             drawRect(
               brush = rimBrush,
-              topLeft = Offset.Zero,
-              size = Size(size.width, topRimHeightPx),
+              topLeft = Offset(rimInset, 0f),
+              size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
             )
             if (outerHaloColor != null) {
               drawRoundRect(

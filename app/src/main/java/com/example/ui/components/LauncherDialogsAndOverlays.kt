@@ -17,6 +17,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -98,6 +99,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -108,6 +110,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1575,6 +1580,47 @@ fun CameraSelectionDialog(
   val firstTileFocusRequester = remember(currentPage) { FocusRequester() }
   val doneFocusRequester = remember { FocusRequester() }
 
+  var refreshEpoch by remember { mutableIntStateOf(0) }
+  val snapshots = remember(refreshEpoch) { mutableStateMapOf<String, ImageBitmap>() }
+  val failedCameras = remember(refreshEpoch) { mutableStateMapOf<String, String>() }
+  var activeProbeCameraId by remember(currentPage, refreshEpoch) { mutableStateOf<String?>(null) }
+
+  // Seed page cameras from in-memory snapshot cache immediately so revisiting a page is instant
+  LaunchedEffect(pageCameras, refreshEpoch) {
+    pageCameras.forEach { cam ->
+      if (snapshots[cam.id] == null) {
+        CameraSnapshotCache.get(cam.streamUrl)?.let { cached ->
+          snapshots[cam.id] = cached
+        }
+      }
+    }
+  }
+
+  val nextPendingCamera =
+    pageCameras.firstOrNull { cam ->
+      snapshots[cam.id] == null &&
+        CameraSnapshotCache.get(cam.streamUrl) == null &&
+        failedCameras[cam.id] == null
+    }
+
+  // Probe cameras strictly 1-by-1 with a short teardown gap so low-decoder TV hardware never chokes
+  LaunchedEffect(nextPendingCamera?.id, currentPage, refreshEpoch) {
+    val targetId = nextPendingCamera?.id
+    activeProbeCameraId = null
+    if (targetId != null) {
+      delay(120L)
+      activeProbeCameraId = targetId
+    }
+  }
+
+  val handleRefresh = remember(onRefresh) {
+    {
+      CameraSnapshotCache.clear()
+      refreshEpoch++
+      onRefresh()
+    }
+  }
+
   LaunchedEffect(cameras.isEmpty(), isLoading, currentPage) {
     delay(90L)
     if (pageCameras.isNotEmpty()) {
@@ -1627,7 +1673,7 @@ fun CameraSelectionDialog(
             IconPillButton(
               icon = Icons.Rounded.Refresh,
               label = "Обновить",
-              onClick = onRefresh,
+              onClick = handleRefresh,
               modifier = Modifier.testTag("camera_selection_refresh"),
             )
             IconPillButton(
@@ -1680,14 +1726,14 @@ fun CameraSelectionDialog(
                   label = "Повторить",
                   icon = Icons.Rounded.Refresh,
                   primary = true,
-                  onClick = onRefresh,
+                  onClick = handleRefresh,
                   modifier = Modifier.testTag("camera_selection_retry"),
                 )
               }
             }
           }
           else -> {
-            key(currentPage) {
+            key(currentPage, refreshEpoch) {
               Column(
                 modifier = Modifier.weight(1f).fillMaxWidth().focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1703,10 +1749,28 @@ fun CameraSelectionDialog(
                       if (camera != null) {
                         val globalIndex = startIdx + localIndex
                         val isFirstOnPage = localIndex == 0
+                        val cachedSnapshot =
+                          snapshots[camera.id] ?: CameraSnapshotCache.get(camera.streamUrl)
                         CameraSelectionTile(
                           camera = camera,
                           displayIndex = globalIndex + 1,
                           isSelected = camera.id in selectedSet,
+                          snapshot = cachedSnapshot,
+                          isProbingNow = activeProbeCameraId == camera.id && cachedSnapshot == null,
+                          probeError = failedCameras[camera.id],
+                          onSnapshotCaptured = { bmp ->
+                            CameraSnapshotCache.put(camera.streamUrl, bmp)
+                            snapshots[camera.id] = bmp
+                            if (activeProbeCameraId == camera.id) {
+                              activeProbeCameraId = null
+                            }
+                          },
+                          onProbeFailed = { msg ->
+                            failedCameras[camera.id] = msg
+                            if (activeProbeCameraId == camera.id) {
+                              activeProbeCameraId = null
+                            }
+                          },
                           onClick = { onToggleCamera(camera.id) },
                           modifier =
                             Modifier.weight(1f)
@@ -1765,6 +1829,11 @@ private fun CameraSelectionTile(
   camera: CameraEntry,
   displayIndex: Int,
   isSelected: Boolean,
+  snapshot: ImageBitmap?,
+  isProbingNow: Boolean,
+  probeError: String?,
+  onSnapshotCaptured: (ImageBitmap) -> Unit,
+  onProbeFailed: (String) -> Unit,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -1775,7 +1844,7 @@ private fun CameraSelectionTile(
   val scale by
     animateFloatAsState(
       targetValue = if (active) 1.022f else 1f,
-      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
       label = "cam_select_tile_scale",
     )
   val borderColor =
@@ -1842,19 +1911,87 @@ private fun CameraSelectionTile(
           Modifier.weight(1f)
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
+            .background(colors.backgroundDeep.copy(alpha = 0.85f))
             .border(
               width = if (isSelected) 1.8.dp else 1.dp,
               color = if (isSelected) Color(0xFF22C55E) else colors.borderSubtle,
               shape = RoundedCornerShape(12.dp),
             ),
       ) {
-        CameraStreamSurface(
-          resolution = StreamResolution(url = camera.streamUrl, kind = StreamKind.EXOPLAYER_HLS),
-          isMuted = true,
-          reloadNonce = 0,
-          useTextureView = true,
-          modifier = Modifier.fillMaxSize(),
-        )
+        when {
+          snapshot != null -> {
+            Image(
+              bitmap = snapshot,
+              contentDescription = camera.title,
+              contentScale = ContentScale.Crop,
+              filterQuality = FilterQuality.Low,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+              modifier =
+                Modifier.align(Alignment.TopEnd)
+                  .padding(8.dp)
+                  .clip(RoundedCornerShape(6.dp))
+                  .background(Color.Black.copy(alpha = 0.62f))
+                  .padding(horizontal = 7.dp, vertical = 3.dp),
+            ) {
+              Text(
+                text = "Снимок",
+                color = Color(0xFFCBD5E1),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+          isProbingNow -> {
+            CameraSnapshotProbePlayer(
+              streamUrl = camera.streamUrl,
+              onSnapshotCaptured = onSnapshotCaptured,
+              onProbeFailed = onProbeFailed,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+          probeError != null -> {
+            Column(
+              modifier = Modifier.fillMaxSize().padding(12.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = colors.cameraAccent,
+                modifier = Modifier.size(26.dp),
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              Text(
+                text = probeError,
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+              )
+            }
+          }
+          else -> {
+            Column(
+              modifier = Modifier.fillMaxSize().padding(12.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Videocam,
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(26.dp),
+              )
+              Spacer(modifier = Modifier.height(6.dp))
+              Text(
+                text = "Ожидание кадра…",
+                color = colors.textMuted,
+                style = MaterialTheme.typography.labelMedium,
+              )
+            }
+          }
+        }
 
         if (isSelected) {
           Box(

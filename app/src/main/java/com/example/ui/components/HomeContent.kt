@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -101,6 +102,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -126,6 +128,7 @@ import com.example.ui.theme.ViturTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -389,23 +392,12 @@ private fun TopPillTab(
           val s = 1f + 0.04f * focusProgress
           scaleX = s
           scaleY = s
-          shape = pillShape
-          clip = true
         }
-        .drawBehind {
-          drawRect(color = lerp(idleBg, activeBg, focusProgress))
-        }
-        .drawWithContent {
-          drawContent()
-          if (focusProgress > 0.01f) {
-            val radius = size.height / 2f
-            drawRoundRect(
-              color = focusBorder.copy(alpha = focusProgress),
-              cornerRadius = CornerRadius(radius, radius),
-              style = Stroke(width = (2.5.dp * focusProgress).toPx()),
-            )
-          }
-        }
+        .background(if (active) activeBg else idleBg, pillShape)
+        .then(
+          if (active) Modifier.border(width = 2.dp, color = focusBorder, shape = pillShape)
+          else Modifier
+        )
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -530,7 +522,13 @@ fun HomeDashboardContent(
   var lastHandledTopBarReturnTick by remember { mutableIntStateOf(returnFromTopBarTick) }
   var lastHandledResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
   var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
-  val dockFocusRef = remember { DockFocusRef(appId = state.focusedApp?.id, zone = HomeFocusZone.DOCK) }
+  val dockFocusRef =
+    remember {
+      DockFocusRef(
+        appId = state.settledApp?.id ?: state.favoriteApps.firstOrNull()?.id,
+        zone = HomeFocusZone.DOCK,
+      )
+    }
 
   val isOverlayOpen =
     state.isCameraFullscreen ||
@@ -563,10 +561,16 @@ fun HomeDashboardContent(
   val dockBridgeFocusRequester = remember { FocusRequester() }
   var allowDockBridgeFocus by remember { mutableStateOf(false) }
 
+  val visibleHdmiInputs = remember(state.hdmiInputs) { state.hdmiInputs.take(3) }
+  val quickInputCount = visibleHdmiInputs.size + 2
+  val quickInputFocusRequesters = remember { List(5) { FocusRequester() } }
+  var lastFocusedDockSlot by remember { mutableIntStateOf(0) }
+
   val currentPageItems by rememberUpdatedState(pageItems)
   val currentFavoritePages by rememberUpdatedState(favoritePages)
   val currentTotalPages by rememberUpdatedState(totalPages)
   val currentPageState by rememberUpdatedState(currentPage)
+  val currentQuickInputCount by rememberUpdatedState(quickInputCount)
   val currentOnAppFocused by rememberUpdatedState(onAppFocused)
   val currentOnHomeBack by rememberUpdatedState(onHomeBack)
 
@@ -600,16 +604,22 @@ fun HomeDashboardContent(
     }
   }
 
-  LaunchedEffect(state.focusedApp?.id, state.favoriteApps) {
-    dockFocusRef.appId = state.focusedApp?.id
-    if (pendingDockFocusIndex < 0) {
-      val idx = state.favoriteApps.indexOfFirst { it.id == state.focusedApp?.id }
-      if (idx >= 0) {
-        val targetPage = idx / pageSize
-        if (targetPage != currentPage) {
-          currentPage = targetPage
-        }
+  LaunchedEffect(state.favoriteApps) {
+    val trackedId = dockFocusRef.appId ?: state.settledApp?.id
+    val idx = state.favoriteApps.indexOfFirst { it.id == trackedId }
+    if (idx >= 0) {
+      val targetPage = idx / pageSize
+      if (targetPage != currentPage) {
+        currentPage = targetPage
       }
+    } else {
+      dockFocusRef.appId = state.settledApp?.id ?: state.favoriteApps.firstOrNull()?.id
+    }
+  }
+
+  LaunchedEffect(state.settledApp?.id) {
+    if (dockFocusRef.appId == null) {
+      dockFocusRef.appId = state.settledApp?.id
     }
   }
 
@@ -693,6 +703,16 @@ fun HomeDashboardContent(
     {
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
       enterCarouselTick++
+      Unit
+    }
+  }
+
+  val onFocusQuickInputsFromDock = remember {
+    { dockSlot: Int ->
+      dockFocusRef.zone = HomeFocusZone.DOCK
+      lastFocusedDockSlot = dockSlot.coerceIn(0, pageSize - 1)
+      val targetQuickIdx = mapDockSlotToQuickIndex(lastFocusedDockSlot, currentQuickInputCount)
+      runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
       Unit
     }
   }
@@ -808,6 +828,7 @@ fun HomeDashboardContent(
               activeCameraIndex = state.activeCameraIndex,
               selectedCameraCount = state.selectedCameras.size,
               hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+              suppressStream = state.isCameraSelectionOpen || state.isCameraFullscreen,
               enterCarouselTick = enterCarouselTick,
               restoreCarouselTick = restoreCarouselTick,
               onOpenFullscreen = onOpenCameraFullscreen,
@@ -856,8 +877,12 @@ fun HomeDashboardContent(
         dockFocusRequesters = dockFocusRequesters,
         dockBridgeFocusRequester = dockBridgeFocusRequester,
         allowDockBridgeFocus = allowDockBridgeFocus,
+        quickInputFocusRequesters = quickInputFocusRequesters,
+        quickInputCount = quickInputCount,
         onPageChange = onDockPageChange,
         onFocusCarouselFromDock = onFocusCarouselFromDock,
+        onFocusQuickInputsFromDock = onFocusQuickInputsFromDock,
+        onDockSlotFocused = { lastFocusedDockSlot = it },
         onAppFocused = onDockAppFocused,
         onAppActivated = onAppActivated,
         onOpenTileConfig = onOpenTileConfig,
@@ -868,10 +893,12 @@ fun HomeDashboardContent(
       Spacer(modifier = Modifier.height(8.dp))
 
       QuickInputsBar(
-        hdmiInputs = state.hdmiInputs,
+        hdmiInputs = visibleHdmiInputs,
         volumePercent = state.systemVolumePercent,
         isWifiConnected = state.isWifiConnected,
         wifiNetworkName = state.wifiNetworkName,
+        quickInputFocusRequesters = quickInputFocusRequesters,
+        onNavigateUpToDock = returnToSelectedDockTile,
         onHdmiClick = onHdmiClick,
         onOpenHdmiConfig = onOpenHdmiConfig,
         onAdjustVolume = onAdjustVolume,
@@ -1082,6 +1109,12 @@ private fun LargeWeatherIndicator(
   }
 }
 
+private fun mapDockSlotToQuickIndex(dockSlot: Int, quickInputCount: Int): Int {
+  if (quickInputCount <= 1) return 0
+  val normalized = dockSlot.coerceIn(0, 5) / 5f
+  return (normalized * (quickInputCount - 1)).roundToInt().coerceIn(0, quickInputCount - 1)
+}
+
 @Composable
 private fun FavoritesDockBar(
   pageItems: List<AppItem>,
@@ -1093,8 +1126,12 @@ private fun FavoritesDockBar(
   dockFocusRequesters: List<FocusRequester>,
   dockBridgeFocusRequester: FocusRequester,
   allowDockBridgeFocus: Boolean,
+  quickInputFocusRequesters: List<FocusRequester>,
+  quickInputCount: Int,
   onPageChange: (newPage: Int, focusIndex: Int) -> Unit,
   onFocusCarouselFromDock: () -> Unit,
+  onFocusQuickInputsFromDock: (Int) -> Unit,
+  onDockSlotFocused: (Int) -> Unit,
   onAppFocused: (AppItem) -> Unit,
   onAppActivated: (AppItem) -> Unit,
   onOpenTileConfig: (AppItem) -> Unit,
@@ -1103,18 +1140,41 @@ private fun FavoritesDockBar(
 ) {
   val colors = ViturTheme.colors
   val density = LocalDensity.current
+  val coroutineScope = rememberCoroutineScope()
   var isAddTileFocused by remember(showAddTileButton) { mutableStateOf(false) }
   var dockHasFocus by remember { mutableStateOf(false) }
+  var focusedSlotIndex by remember { mutableIntStateOf(0) }
+  var isFastScrolling by remember { mutableStateOf(false) }
+  var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
   val dockPageShiftPx = remember { Animatable(0f) }
   var prevDockPage by remember { mutableIntStateOf(currentPage) }
 
-  LaunchedEffect(currentPage) {
+  fun markHorizontalScroll(isRepeat: Boolean) {
+    if (isRepeat) {
+      isFastScrolling = true
+      fastScrollResetJob?.cancel()
+      fastScrollResetJob =
+        coroutineScope.launch {
+          delay(150L)
+          isFastScrolling = false
+        }
+    } else {
+      fastScrollResetJob?.cancel()
+      isFastScrolling = false
+    }
+  }
+
+  LaunchedEffect(currentPage, isFastScrolling) {
     val delta = currentPage - prevDockPage
     prevDockPage = currentPage
     if (delta != 0) {
-      val startOffset = with(density) { (if (delta > 0) 34.dp else -34.dp).toPx() }
-      dockPageShiftPx.snapTo(startOffset)
-      dockPageShiftPx.animateTo(0f, tween(durationMillis = 125, easing = FastOutSlowInEasing))
+      if (isFastScrolling) {
+        dockPageShiftPx.snapTo(0f)
+      } else {
+        val startOffset = with(density) { (if (delta > 0) 24.dp else -24.dp).toPx() }
+        dockPageShiftPx.snapTo(startOffset)
+        dockPageShiftPx.animateTo(0f, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+      }
     }
   }
 
@@ -1139,15 +1199,34 @@ private fun FavoritesDockBar(
           Modifier.fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 10.dp)
             .focusGroup()
-            .onFocusChanged { dockHasFocus = it.hasFocus }
+            .onFocusChanged {
+              dockHasFocus = it.hasFocus
+              if (!it.hasFocus) {
+                fastScrollResetJob?.cancel()
+                isFastScrolling = false
+              }
+            }
             .onPreviewKeyEvent { keyEvent ->
-              if (
-                canEnterCarousel &&
-                  keyEvent.type == KeyEventType.KeyDown &&
-                  keyEvent.key == Key.DirectionUp
-              ) {
-                onFocusCarouselFromDock()
-                true
+              val k = keyEvent.key
+              if (k == Key.DirectionLeft || k == Key.DirectionRight) {
+                if (keyEvent.type == KeyEventType.KeyUp) {
+                  markHorizontalScroll(false)
+                } else if (keyEvent.type == KeyEventType.KeyDown) {
+                  markHorizontalScroll(keyEvent.nativeKeyEvent.repeatCount > 0)
+                }
+              }
+              if (keyEvent.type == KeyEventType.KeyDown) {
+                when {
+                  k == Key.DirectionUp && canEnterCarousel -> {
+                    onFocusCarouselFromDock()
+                    true
+                  }
+                  k == Key.DirectionDown -> {
+                    onFocusQuickInputsFromDock(focusedSlotIndex)
+                    true
+                  }
+                  else -> false
+                }
               } else {
                 false
               }
@@ -1172,9 +1251,13 @@ private fun FavoritesDockBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             itemsIndexed(pageItems, key = { _, it -> "${currentPage}_${it.id}" }) { index, app ->
-              val tileOnFocused = remember(app.id) {
+              val downTargetRequester =
+                quickInputFocusRequesters[mapDockSlotToQuickIndex(index, quickInputCount)]
+              val tileOnFocused = remember(app.id, index) {
                 {
                   isAddTileFocused = false
+                  focusedSlotIndex = index
+                  onDockSlotFocused(index)
                   onAppFocused(app)
                 }
               }
@@ -1183,12 +1266,14 @@ private fun FavoritesDockBar(
               FavoriteAppTile(
                 app = app,
                 isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
+                instantFocus = isFastScrolling,
                 onFocused = tileOnFocused,
                 onClick = tileOnClick,
                 onLongClick = tileOnLongClick,
                 modifier =
                   Modifier.width(124.dp)
                     .height(70.dp)
+                    .focusProperties { down = downTargetRequester }
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type == KeyEventType.KeyDown) {
                         when {
@@ -1207,12 +1292,23 @@ private fun FavoritesDockBar(
             }
             if (showAddTileButton) {
               item(key = "add_tile") {
+                val addSlot = pageItems.size
+                val addDownRequester =
+                  quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
                 AddFavoriteTile(
-                  onFocusedChanged = { isAddTileFocused = it },
+                  instantFocus = isFastScrolling,
+                  onFocusedChanged = { focused ->
+                    isAddTileFocused = focused
+                    if (focused) {
+                      focusedSlotIndex = addSlot
+                      onDockSlotFocused(addSlot)
+                    }
+                  },
                   onClick = onOpenAddTile,
                   modifier =
                     Modifier.width(124.dp)
                       .height(70.dp)
+                      .focusProperties { down = addDownRequester }
                       .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type == KeyEventType.KeyDown &&
                           keyEvent.key == Key.DirectionRight &&
@@ -1237,9 +1333,13 @@ private fun FavoritesDockBar(
               // Key by both page and app ID so slot 0 never inherits focus across page flips
               key(currentPage, app.id) {
                 val req = dockFocusRequesters[index]
-                val tileOnFocused = remember(app.id) {
+                val downTargetRequester =
+                  quickInputFocusRequesters[mapDockSlotToQuickIndex(index, quickInputCount)]
+                val tileOnFocused = remember(app.id, index) {
                   {
                     isAddTileFocused = false
+                    focusedSlotIndex = index
+                    onDockSlotFocused(index)
                     onAppFocused(app)
                   }
                 }
@@ -1248,6 +1348,7 @@ private fun FavoritesDockBar(
                 FavoriteAppTile(
                   app = app,
                   isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
+                  instantFocus = isFastScrolling,
                   onFocused = tileOnFocused,
                   onClick = tileOnClick,
                   onLongClick = tileOnLongClick,
@@ -1255,6 +1356,7 @@ private fun FavoritesDockBar(
                     Modifier.weight(1f)
                       .height(74.dp)
                       .focusRequester(req)
+                      .focusProperties { down = downTargetRequester }
                       .onPreviewKeyEvent { keyEvent ->
                         if (keyEvent.type == KeyEventType.KeyDown) {
                           when {
@@ -1285,15 +1387,30 @@ private fun FavoritesDockBar(
             }
 
             if (showAddTileButton) {
+              val addSlot = pageItems.size
+              val addDownRequester =
+                quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
               AddFavoriteTile(
-                onFocusedChanged = { isAddTileFocused = it },
+                instantFocus = isFastScrolling,
+                onFocusedChanged = { focused ->
+                  isAddTileFocused = focused
+                  if (focused) {
+                    focusedSlotIndex = addSlot
+                    onDockSlotFocused(addSlot)
+                  }
+                },
                 onClick = onOpenAddTile,
                 modifier =
                   Modifier.weight(1f)
                     .height(74.dp)
+                    .focusProperties { down = addDownRequester }
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type == KeyEventType.KeyDown) {
                         when {
+                          keyEvent.key == Key.DirectionLeft && pageItems.isEmpty() && currentPage > 0 -> {
+                            onPageChange(currentPage - 1, 5)
+                            true
+                          }
                           keyEvent.key == Key.DirectionRight && currentPage == totalPages - 1 -> true
                           keyEvent.key == Key.DirectionLeft && pageItems.isEmpty() && currentPage == 0 -> true
                           else -> false
@@ -1363,6 +1480,7 @@ private fun DockPageArrow(
 private fun FavoriteAppTile(
   app: AppItem,
   isSelected: Boolean,
+  instantFocus: Boolean = false,
   onFocused: () -> Unit,
   onClick: () -> Unit,
   onLongClick: () -> Unit,
@@ -1376,23 +1494,13 @@ private fun FavoriteAppTile(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val directlyFocused = isFocused || isHovered
-  var everFocused by remember { mutableStateOf(false) }
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (directlyFocused) 1f else 0f,
-      animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (instantFocus) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
       label = "dock_tile_focus",
     )
-  val sheenProgress = remember { Animatable(0f) }
-  LaunchedEffect(directlyFocused) {
-    if (directlyFocused) {
-      everFocused = true
-      sheenProgress.snapTo(0f)
-      sheenProgress.animateTo(1f, tween(durationMillis = 210, easing = FastOutSlowInEasing))
-    } else {
-      sheenProgress.snapTo(0f)
-    }
-  }
   val isLightArtwork = rememberIsAppArtworkLight(app)
   val baseBorderColor =
     if (isSelected) {
@@ -1414,8 +1522,6 @@ private fun FavoriteAppTile(
           scaleX = s
           scaleY = s
           translationY = -3.dp.toPx() * p
-          shape = DockTileShape
-          clip = true
         }
         .border(width = baseBorderDp, color = baseBorderColor, shape = DockTileShape)
         .onFocusChanged {
@@ -1499,23 +1605,25 @@ private fun FavoriteAppTile(
         )
         .testTag("fav_tile_${app.id}")
   ) {
-    AppTileArtwork(app = app, modifier = Modifier.fillMaxSize())
-    if (everFocused) {
-      FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
-        cornerRadius = 13.dp,
-        accentColor = sheenAccent,
-        borderColor = focusBorderColor,
-        borderWidth = if (isLightArtwork) 3.5.dp else 2.5.dp,
-        focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
-        outerHaloColor = if (isLightArtwork) colors.glowAccent.copy(alpha = 0.9f) else null,
-      )
-    }
+    AppTileArtwork(
+      app = app,
+      modifier = Modifier.fillMaxSize().clip(DockTileShape),
+    )
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = 13.dp,
+      accentColor = sheenAccent,
+      borderColor = focusBorderColor,
+      borderWidth = if (isLightArtwork) 3.5.dp else 2.5.dp,
+      focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
+      outerHaloColor = if (isLightArtwork) colors.glowAccent.copy(alpha = 0.9f) else null,
+    )
   }
 }
 
 @Composable
 private fun AddFavoriteTile(
+  instantFocus: Boolean = false,
   onFocusedChanged: (Boolean) -> Unit,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1524,10 +1632,11 @@ private fun AddFavoriteTile(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgress by
+  val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (instantFocus) snap() else tween(durationMillis = 70, easing = FastOutSlowInEasing),
       label = "add_tile_focus",
     )
   val idleBg = colors.surfaceGlass.copy(alpha = 0.55f)
@@ -1539,25 +1648,12 @@ private fun AddFavoriteTile(
     modifier =
       modifier
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgress
+          val s = 1f + 0.04f * focusProgressState.value
           scaleX = s
           scaleY = s
-          shape = DockTileShape
-          clip = true
         }
-        .drawBehind {
-          drawRect(color = lerp(idleBg, activeBg, focusProgress))
-        }
-        .drawWithContent {
-          drawContent()
-          val cornerPx = 13.dp.toPx()
-          val strokePx = (1.dp + 1.5.dp * focusProgress).toPx()
-          drawRoundRect(
-            color = lerp(idleBorder, focusBorder, focusProgress),
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = Stroke(width = strokePx),
-          )
-        }
+        .background(idleBg, DockTileShape)
+        .border(width = 1.dp, color = idleBorder, shape = DockTileShape)
         .onFocusChanged {
           isFocused = it.isFocused
           onFocusedChanged(it.isFocused)
@@ -1579,6 +1675,14 @@ private fun AddFavoriteTile(
         .testTag("add_favorite_tile"),
     contentAlignment = Alignment.Center,
   ) {
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = 13.dp,
+      accentColor = colors.glowAccent,
+      borderColor = focusBorder,
+      borderWidth = 2.5.dp,
+      focusFillColor = activeBg.copy(alpha = 0.65f),
+    )
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Icon(
         imageVector = Icons.Rounded.Add,
@@ -1596,12 +1700,15 @@ private fun AddFavoriteTile(
   }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun QuickInputsBar(
   hdmiInputs: List<HdmiInputItem>,
   volumePercent: Int,
   isWifiConnected: Boolean,
   wifiNetworkName: String?,
+  quickInputFocusRequesters: List<FocusRequester>,
+  onNavigateUpToDock: () -> Unit,
   onHdmiClick: (HdmiInputItem) -> Unit,
   onOpenHdmiConfig: (HdmiInputItem) -> Unit,
   onAdjustVolume: (Int, Boolean) -> Unit,
@@ -1621,6 +1728,7 @@ private fun QuickInputsBar(
     }
 
   val inputs = hdmiInputs.take(3)
+  val totalPills = inputs.size + 2
   val wifiIcon = if (isWifiConnected) Icons.Rounded.Wifi else Icons.Rounded.WifiOff
   val wifiSubtitle =
     when {
@@ -1629,9 +1737,23 @@ private fun QuickInputsBar(
       else -> "Подключено"
     }
 
+  val keyUpBubbleModifier =
+    Modifier.onKeyEvent { keyEvent ->
+      if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionUp) {
+        onNavigateUpToDock()
+        true
+      } else {
+        false
+      }
+    }
+
   if (isCompact) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.focusGroup()) {
-      items(inputs, key = { it.id }) { input ->
+    LazyRow(
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      modifier = Modifier.fillMaxWidth().focusGroup().then(keyUpBubbleModifier),
+    ) {
+      items(inputs.size, key = { inputs[it].id }) { idx ->
+        val input = inputs[idx]
         QuickPillItem(
           icon = iconFor(input.iconType),
           title = input.title,
@@ -1644,34 +1766,53 @@ private fun QuickInputsBar(
             } else {
               null
             },
-          modifier = Modifier.width(150.dp),
+          modifier =
+            Modifier.width(150.dp)
+              .focusRequester(quickInputFocusRequesters[idx])
+              .focusProperties {
+                down = FocusRequester.Cancel
+                if (idx == 0) left = FocusRequester.Cancel
+              },
         )
       }
       item {
+        val volIdx = inputs.size
         VolumeQuickPillItem(
           volumePercent = volumePercent,
           onAdjustVolume = onAdjustVolume,
           onStopVolumeAdjust = onStopVolumeAdjust,
-          modifier = Modifier.width(150.dp).testTag("quick_pill_volume"),
+          modifier =
+            Modifier.width(150.dp)
+              .focusRequester(quickInputFocusRequesters[volIdx])
+              .focusProperties { down = FocusRequester.Cancel }
+              .testTag("quick_pill_volume"),
         )
       }
       item {
+        val wifiIdx = totalPills - 1
         QuickPillItem(
           icon = wifiIcon,
           title = "Wi-Fi",
           subtitle = wifiSubtitle,
           isConnected = isWifiConnected,
           onClick = onOpenWifiSettings,
-          modifier = Modifier.width(150.dp).testTag("quick_pill_wifi"),
+          modifier =
+            Modifier.width(150.dp)
+              .focusRequester(quickInputFocusRequesters[wifiIdx])
+              .focusProperties {
+                down = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+              }
+              .testTag("quick_pill_wifi"),
         )
       }
     }
   } else {
     Row(
-      modifier = Modifier.fillMaxWidth().focusGroup(),
+      modifier = Modifier.fillMaxWidth().focusGroup().then(keyUpBubbleModifier),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      inputs.forEach { input ->
+      inputs.forEachIndexed { idx, input ->
         QuickPillItem(
           icon = iconFor(input.iconType),
           title = input.title,
@@ -1684,24 +1825,44 @@ private fun QuickInputsBar(
             } else {
               null
             },
-          modifier = Modifier.weight(1f).testTag("quick_pill_${input.id}"),
+          modifier =
+            Modifier.weight(1f)
+              .focusRequester(quickInputFocusRequesters[idx])
+              .focusProperties {
+                down = FocusRequester.Cancel
+                if (idx == 0) left = FocusRequester.Cancel
+              }
+              .testTag("quick_pill_${input.id}"),
         )
       }
 
+      val volIdx = inputs.size
       VolumeQuickPillItem(
         volumePercent = volumePercent,
         onAdjustVolume = onAdjustVolume,
         onStopVolumeAdjust = onStopVolumeAdjust,
-        modifier = Modifier.weight(1f).testTag("quick_pill_volume"),
+        modifier =
+          Modifier.weight(1f)
+            .focusRequester(quickInputFocusRequesters[volIdx])
+            .focusProperties { down = FocusRequester.Cancel }
+            .testTag("quick_pill_volume"),
       )
 
+      val wifiIdx = totalPills - 1
       QuickPillItem(
         icon = wifiIcon,
         title = "Wi-Fi",
         subtitle = wifiSubtitle,
         isConnected = isWifiConnected,
         onClick = onOpenWifiSettings,
-        modifier = Modifier.weight(1f).testTag("quick_pill_wifi"),
+        modifier =
+          Modifier.weight(1f)
+            .focusRequester(quickInputFocusRequesters[wifiIdx])
+            .focusProperties {
+              down = FocusRequester.Cancel
+              right = FocusRequester.Cancel
+            }
+            .testTag("quick_pill_wifi"),
       )
     }
   }
@@ -1814,10 +1975,8 @@ private fun VolumeQuickPillItem(
           val s = scaleState.value
           scaleX = s
           scaleY = s
-          shape = DockTileShape
-          clip = true
         }
-        .background(pillBg)
+        .background(pillBg, DockTileShape)
         .border(width = pillBorderDp, color = pillBorderColor, shape = DockTileShape)
         .focusProperties {
           if (isVolumeEditMode) {
@@ -1921,6 +2080,7 @@ private fun VolumeQuickPillItem(
     Spacer(
       modifier =
         Modifier.fillMaxSize()
+          .clip(DockTileShape)
           .graphicsLayer {
             scaleX = fillFractionState.value.coerceIn(0f, 1f)
             transformOrigin = TransformOrigin(0f, 0.5f)
@@ -1991,10 +2151,10 @@ private fun QuickPillItem(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgress by
+  val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
       label = "quick_pill_focus",
     )
   val glassBg = colors.surfaceGlass
@@ -2007,25 +2167,12 @@ private fun QuickPillItem(
       modifier
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.03f * focusProgress
+          val s = 1f + 0.03f * focusProgressState.value
           scaleX = s
           scaleY = s
-          shape = DockTileShape
-          clip = true
         }
-        .drawBehind {
-          drawRect(color = lerp(glassBg, glassStrongBg, focusProgress))
-        }
-        .drawWithContent {
-          drawContent()
-          val cornerPx = 13.dp.toPx()
-          val strokePx = (1.dp + 1.5.dp * focusProgress).toPx()
-          drawRoundRect(
-            color = lerp(subtleBorder, focusBorder, focusProgress),
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = Stroke(width = strokePx),
-          )
-        }
+        .background(glassBg, DockTileShape)
+        .border(width = 1.dp, color = subtleBorder, shape = DockTileShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) {
@@ -2105,6 +2252,15 @@ private fun QuickPillItem(
         ),
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = 13.dp,
+        accentColor = colors.glowAccent,
+        borderColor = focusBorder,
+        borderWidth = 2.5.dp,
+        focusFillColor = glassStrongBg.copy(alpha = 0.65f),
+      )
+
       Row(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
