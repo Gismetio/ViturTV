@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -375,13 +376,23 @@ private fun ThemeMiniPreview(
     remember(colors.backgroundDeep, colors.backgroundMid, colors.glowAccent, theme.layoutId) {
       when (theme.layoutId) {
         LayoutThemeId.PRISM ->
-          Brush.verticalGradient(
-            listOf(Color(0xFF0A1B42), Color(0xFF07112B), Color(0xFF03060F))
+          Brush.horizontalGradient(
+            0f to Color(0xFF0A0D16),
+            0.45f to Color(0xFF10192B),
+            1f to Color(0xFF1F2F4C),
           )
         LayoutThemeId.STANDARD ->
           Brush.verticalGradient(listOf(colors.backgroundDeep, colors.backgroundGlow.copy(alpha = 0.45f), colors.backgroundMid))
         LayoutThemeId.CINEMA ->
-          Brush.verticalGradient(listOf(colors.backgroundDeep, colors.glowAccent.copy(alpha = 0.22f), colors.backgroundMid))
+          Brush.horizontalGradient(
+            listOf(
+              Color(0xFF0B0D14),
+              Color(0xFF20132C),
+              Color(0xFF102438),
+              Color(0xFF28191B),
+              Color(0xFF0B0D14),
+            )
+          )
         LayoutThemeId.HORIZON ->
           Brush.verticalGradient(listOf(colors.backgroundDeep, colors.pillGradientStart.copy(alpha = 0.30f), colors.backgroundMid))
       }
@@ -452,37 +463,157 @@ private fun ThemeMiniPreview(
           MiniQuickInputsRow(pillShape = miniPillShape, accent = colors.glowAccent)
         }
         LayoutThemeId.CINEMA -> {
-          MiniDockRow(
-            showContainer = false,
-            tileShape = miniTileShape,
-            containerShape = RoundedCornerShape(8.dp),
-            accent = colors.glowAccent,
-            surface = colors.surfaceGlass,
-          )
-          MiniHeaderStrip(colors.textPrimary, colors.glowAccent, compact = true)
-          MiniCarouselRow(
-            shape = miniCardShape,
-            accent = colors.glowAccent,
-            surface = colors.surfaceGlassStrong,
-            modifier = Modifier.fillMaxWidth().weight(1.25f),
-          )
-          MiniQuickInputsRow(pillShape = miniPillShape, accent = colors.glowAccent)
+          // Big centered MacOS clock
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Box(Modifier.width(24.dp).height(2.5.dp).background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(2.dp)))
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(Modifier.width(42.dp).height(13.dp).background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(3.dp)))
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(Modifier.width(28.dp).height(2.dp).background(Color.White.copy(alpha = 0.42f), RoundedCornerShape(2.dp)))
+          }
+          // 3 compact spotlight cards with middle one inverted to bright frosted white
+          Row(
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            repeat(3) { idx ->
+              val isWhite = idx == 1
+              Box(
+                modifier =
+                  Modifier.weight(1f)
+                    .fillMaxHeight()
+                    .background(
+                      if (isWhite) Color(0xFFF1F5F9) else Color(0xA6141926),
+                      RoundedCornerShape(4.dp),
+                    )
+                    .border(
+                      width = if (isWhite) 1.dp else 0.5.dp,
+                      color = if (isWhite) Color.White else Color.White.copy(alpha = 0.16f),
+                      shape = RoundedCornerShape(4.dp),
+                    )
+                    .padding(2.dp)
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxSize(),
+                  horizontalArrangement = Arrangement.spacedBy(2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(
+                    Modifier.width(14.dp)
+                      .fillMaxHeight()
+                      .background(
+                        if (idx == 0) Color(0xFF334155) else if (idx == 1) Color(0xFF1D4ED8) else Color(0xFF047857),
+                        RoundedCornerShape(2.dp),
+                      )
+                  )
+                  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Box(
+                      Modifier.width(16.dp).height(2.5.dp)
+                        .background(if (isWhite) Color(0xFF0F172A) else Color.White.copy(alpha = 0.8f), RoundedCornerShape(1.dp))
+                    )
+                    Box(
+                      Modifier.width(11.dp).height(2.dp)
+                        .background(if (isWhite) Color(0xFF64748B) else Color.White.copy(alpha = 0.45f), RoundedCornerShape(1.dp))
+                    )
+                  }
+                }
+              }
+            }
+          }
+          // Centered floating glass dock capsule
+          Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+          ) {
+            Row(
+              modifier =
+                Modifier.background(Color(0x9E141926), RoundedCornerShape(7.dp))
+                  .border(0.6.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(7.dp))
+                  .padding(horizontal = 4.dp, vertical = 2.dp),
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              listOf(Color(0xFFEF4444), Color.White.copy(alpha = 0.9f), Color(0xFF22C55E), Color(0xFFF59E0B), Color(0xFF3B82F6)).forEachIndexed { idx, tint ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Box(
+                    Modifier.size(if (idx == 2) 11.dp else 9.dp)
+                      .background(tint, RoundedCornerShape(3.dp))
+                      .then(
+                        if (idx == 2) Modifier.border(0.9.dp, Color.White, RoundedCornerShape(3.dp))
+                        else Modifier
+                      )
+                  )
+                  if (idx == 2) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Box(Modifier.size(2.dp).background(Color.White, CircleShape))
+                  }
+                }
+              }
+            }
+          }
+          MiniQuickInputsRow(pillShape = RoundedCornerShape(3.dp), accent = Color.White.copy(alpha = 0.4f))
         }
         LayoutThemeId.PRISM -> {
-          MiniDockRow(
-            showContainer = false,
-            tileShape = RoundedCornerShape(4.dp),
-            containerShape = RoundedCornerShape(8.dp),
-            accent = Color.White,
-            surface = Color(0xFF1A2A4A),
-          )
-          MiniHeaderStrip(Color.White, Color(0xFF93C5FD), compact = true)
-          MiniCarouselRow(
-            shape = RoundedCornerShape(5.dp),
-            accent = Color.White,
-            surface = Color(0xFF132240),
-            modifier = Modifier.fillMaxWidth().weight(1.2f),
-          )
+          // Top-left square app icons strip + right clock
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
+              listOf(Color(0xFFEF4444), Color.White.copy(alpha = 0.9f), Color(0xFF22C55E), Color(0xFFF59E0B), Color(0xFF3B82F6)).forEachIndexed { idx, tint ->
+                Box(
+                  Modifier.size(if (idx == 1) 12.dp else 10.dp)
+                    .background(tint, RoundedCornerShape(3.dp))
+                    .then(
+                      if (idx == 1) Modifier.border(1.dp, Color.White, RoundedCornerShape(3.dp))
+                      else Modifier
+                    )
+                )
+              }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+              Box(Modifier.width(14.dp).height(4.dp).background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(1.5.dp)))
+              Spacer(modifier = Modifier.height(1.dp))
+              Box(Modifier.width(10.dp).height(2.dp).background(Color.White.copy(alpha = 0.45f), RoundedCornerShape(1.dp)))
+            }
+          }
+          // Left hero title + pill CTA over faded right artwork backdrop
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Box(Modifier.width(24.dp).height(2.dp).background(Color.White.copy(alpha = 0.5f), RoundedCornerShape(1.dp)))
+            Box(Modifier.width(56.dp).height(6.dp).background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(2.dp)))
+            Box(Modifier.width(40.dp).height(2.5.dp).background(Color.White.copy(alpha = 0.5f), RoundedCornerShape(1.dp)))
+            Box(
+              Modifier.width(26.dp).height(7.dp)
+                .background(Color(0x55141824), RoundedCornerShape(50))
+                .border(0.6.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(50))
+            )
+          }
+          // 3 wide full-bleed cards with white focus border
+          Row(
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 1.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            listOf(Color(0xFF1E3A8A), Color(0xFF7C2D12), Color(0xFF134E4A)).forEachIndexed { idx, tint ->
+              Box(
+                modifier =
+                  Modifier.weight(1f)
+                    .fillMaxSize()
+                    .background(tint, RoundedCornerShape(4.dp))
+                    .border(
+                      width = if (idx == 1) 1.2.dp else 0.5.dp,
+                      color = if (idx == 1) Color.White else Color.White.copy(alpha = 0.16f),
+                      shape = RoundedCornerShape(4.dp),
+                    )
+              )
+            }
+          }
           MiniQuickInputsRow(pillShape = RoundedCornerShape(50), accent = Color(0xFF93C5FD))
         }
         LayoutThemeId.HORIZON -> {
@@ -515,7 +646,7 @@ private fun miniShape(
 ): Shape =
   when (theme.layoutId) {
     LayoutThemeId.STANDARD -> RoundedCornerShape(4.dp)
-    LayoutThemeId.CINEMA -> RoundedCornerShape(if (capsule) 50 else 65)
+    LayoutThemeId.CINEMA -> RoundedCornerShape(if (capsule) 50 else 30)
     LayoutThemeId.PRISM -> RoundedCornerShape(if (capsule) 50 else 28)
     LayoutThemeId.HORIZON ->
       RoundedCornerShape(topStart = large, topEnd = small, bottomEnd = large, bottomStart = small)

@@ -188,10 +188,11 @@ fun AeroTopBar(
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     val isPsStyle = layoutTheme.isPlayStationStyle
+    val isMacOsStyle = layoutTheme.isMacOsStyle
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
         text = "Vitur TV",
-        color = colors.textPrimary,
+        color = if (isMacOsStyle || isPsStyle) Color.White else colors.textPrimary,
         fontSize = 21.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.4).sp,
@@ -207,11 +208,16 @@ fun AeroTopBar(
 
     Surface(
       shape = layoutTheme.topBarContainerShape,
-      color = if (isPsStyle) Color(0x660B1733) else colors.surfaceGlass,
+      color =
+        when {
+          isMacOsStyle -> Color(0x80121622)
+          isPsStyle -> Color(0x660B1733)
+          else -> colors.surfaceGlass
+        },
       border =
         BorderStroke(
           1.dp,
-          if (isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle,
+          if (isMacOsStyle || isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle,
         ),
     ) {
       Row(
@@ -427,11 +433,21 @@ private fun TopPillTab(
       label = "top_pill_focus",
     )
   val isPsStyle = layoutTheme.isPlayStationStyle
+  val isMacOsStyle = layoutTheme.isMacOsStyle
   val idleBg =
     when {
-      selected && isPsStyle -> Color.White.copy(alpha = 0.16f)
+      selected && isMacOsStyle -> Color(0xF2EEF2F7)
+      selected && isPsStyle -> Color.White.copy(alpha = 0.18f)
       selected -> colors.activePill
       else -> Color.Transparent
+    }
+  val textColor =
+    when {
+      selected && isMacOsStyle && !active -> Color(0xFF0F172A)
+      selected && isMacOsStyle && active -> Color(0xFF0F172A)
+      selected || active -> Color.White
+      isMacOsStyle || isPsStyle -> Color.White.copy(alpha = 0.72f)
+      else -> colors.textSecondary
     }
   val pillShape = layoutTheme.topTabShape
   val cornerLarge = layoutTheme.topTabCornerRadius
@@ -480,7 +496,7 @@ private fun TopPillTab(
     )
     Text(
       text = label,
-      color = if (selected || active) Color.White else colors.textSecondary,
+      color = textColor,
       style = MaterialTheme.typography.titleMedium,
       fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
       modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
@@ -593,6 +609,7 @@ fun HomeDashboardContent(
   onOpenWifiSettings: () -> Unit,
   onAdjustVolume: (Int, Boolean) -> Unit = { _, _ -> },
   onStopVolumeAdjust: () -> Unit = {},
+  onAmbientArtworkChanged: (url: String?, fallbackApp: AppItem?, hasPreviews: Boolean) -> Unit = { _, _, _ -> },
   onHomeBack: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -1022,6 +1039,96 @@ fun HomeDashboardContent(
     }
   }
 
+  val activeLayoutIdNow = LocalViturLayoutTheme.current.layoutId
+  if (activeLayoutIdNow == LayoutThemeId.CINEMA) {
+    val isCompactMacOs = false
+    MacOsHomeContent(
+      state = state,
+      appsTabFocusRequester = appsTabFocusRequester,
+      returnFromTopBarTick = returnFromTopBarTick,
+      isOverlayOpen = isOverlayOpen,
+      onAppFocused = onAppFocused,
+      onAppActivated = onAppActivated,
+      onOpenTileConfig = onOpenTileConfig,
+      onOpenAddTile = onOpenAddTile,
+      onCarouselEntered = onCarouselEntered,
+      onPreviewFocused = onPreviewFocused,
+      onPreviewActivated = onPreviewActivated,
+      onOpenCameraFullscreen = onOpenCameraFullscreen,
+      onRetryCamera = onRetryCamera,
+      onPrevCamera = onPrevCamera,
+      onNextCamera = onNextCamera,
+      quickInputsSlot = { onUp, _, _ ->
+        QuickInputsBar(
+          hdmiInputs = visibleHdmiInputs,
+          volumePercent = state.systemVolumePercent,
+          isWifiConnected = state.isWifiConnected,
+          wifiNetworkName = state.wifiNetworkName,
+          quickInputFocusRequesters = quickInputFocusRequesters,
+          onNavigateUp = onUp,
+          onNavigateDown = null,
+          onHdmiClick = onHdmiClick,
+          onOpenHdmiConfig = onOpenHdmiConfig,
+          onAdjustVolume = onAdjustVolume,
+          onStopVolumeAdjust = onStopVolumeAdjust,
+          onOpenWifiSettings = onOpenWifiSettings,
+          isCompact = isCompactMacOs,
+          isMacOsSlim = true,
+        )
+      },
+      quickInputFocusRequesters = quickInputFocusRequesters,
+      quickInputCount = quickInputCount,
+      onAmbientArtworkChanged = { url, app -> onAmbientArtworkChanged(url, app, true) },
+      onHomeBack = triggerHomeBackReset,
+      modifier = modifier,
+    )
+    return
+  }
+
+  if (activeLayoutIdNow == LayoutThemeId.PRISM) {
+    PlayStatoonHomeContent(
+      state = state,
+      appsTabFocusRequester = appsTabFocusRequester,
+      returnFromTopBarTick = returnFromTopBarTick,
+      isOverlayOpen = isOverlayOpen,
+      onAppFocused = onAppFocused,
+      onAppActivated = onAppActivated,
+      onOpenTileConfig = onOpenTileConfig,
+      onOpenAddTile = onOpenAddTile,
+      onCarouselEntered = onCarouselEntered,
+      onPreviewFocused = onPreviewFocused,
+      onPreviewActivated = onPreviewActivated,
+      onOpenCameraFullscreen = onOpenCameraFullscreen,
+      onRetryCamera = onRetryCamera,
+      onPrevCamera = onPrevCamera,
+      onNextCamera = onNextCamera,
+      quickInputsSlot = { onUp, expandAsCards ->
+        QuickInputsBar(
+          hdmiInputs = visibleHdmiInputs,
+          volumePercent = state.systemVolumePercent,
+          isWifiConnected = state.isWifiConnected,
+          wifiNetworkName = state.wifiNetworkName,
+          quickInputFocusRequesters = quickInputFocusRequesters,
+          onNavigateUp = onUp,
+          onNavigateDown = null,
+          onHdmiClick = onHdmiClick,
+          onOpenHdmiConfig = onOpenHdmiConfig,
+          onAdjustVolume = onAdjustVolume,
+          onStopVolumeAdjust = onStopVolumeAdjust,
+          onOpenWifiSettings = onOpenWifiSettings,
+          isCompact = false,
+          isPsTallCard = expandAsCards,
+        )
+      },
+      quickInputFocusRequesters = quickInputFocusRequesters,
+      quickInputCount = quickInputCount,
+      onAmbientArtworkChanged = onAmbientArtworkChanged,
+      onHomeBack = triggerHomeBackReset,
+      modifier = modifier,
+    )
+    return
+  }
+
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isCompact = maxWidth < 680.dp
     val headerSlot: @Composable () -> Unit = {
@@ -1433,7 +1540,7 @@ private fun LargeWeatherIndicator(
   }
 }
 
-private fun mapDockSlotToQuickIndex(dockSlot: Int, quickInputCount: Int): Int {
+internal fun mapDockSlotToQuickIndex(dockSlot: Int, quickInputCount: Int): Int {
   if (quickInputCount <= 1) return 0
   val normalized = dockSlot.coerceIn(0, 5) / 5f
   return (normalized * (quickInputCount - 1)).roundToInt().coerceIn(0, quickInputCount - 1)
@@ -2097,6 +2204,8 @@ private fun QuickInputsBar(
   onStopVolumeAdjust: () -> Unit = {},
   onOpenWifiSettings: () -> Unit,
   isCompact: Boolean,
+  isMacOsSlim: Boolean = false,
+  isPsTallCard: Boolean = false,
 ) {
   fun iconFor(type: InputIconType): ImageVector =
     when (type) {
@@ -2222,6 +2331,8 @@ private fun QuickInputsBar(
             } else {
               null
             },
+          isMacOsSlim = isMacOsSlim,
+          isPsTallCard = isPsTallCard,
           modifier =
             Modifier.weight(1f)
               .focusRequester(quickInputFocusRequesters[idx])
@@ -2238,6 +2349,8 @@ private fun QuickInputsBar(
         volumePercent = volumePercent,
         onAdjustVolume = onAdjustVolume,
         onStopVolumeAdjust = onStopVolumeAdjust,
+        isMacOsSlim = isMacOsSlim,
+        isPsTallCard = isPsTallCard,
         modifier =
           Modifier.weight(1f)
             .focusRequester(quickInputFocusRequesters[volIdx])
@@ -2254,6 +2367,8 @@ private fun QuickInputsBar(
         subtitle = wifiSubtitle,
         isConnected = isWifiConnected,
         onClick = onOpenWifiSettings,
+        isMacOsSlim = isMacOsSlim,
+        isPsTallCard = isPsTallCard,
         modifier =
           Modifier.weight(1f)
             .focusRequester(quickInputFocusRequesters[wifiIdx])
@@ -2273,6 +2388,8 @@ private fun VolumeQuickPillItem(
   volumePercent: Int,
   onAdjustVolume: (Int, Boolean) -> Unit,
   onStopVolumeAdjust: () -> Unit = {},
+  isMacOsSlim: Boolean = false,
+  isPsTallCard: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -2382,7 +2499,13 @@ private fun VolumeQuickPillItem(
   Box(
     modifier =
       modifier
-        .height(layoutTheme.pillHeight)
+        .height(
+          when {
+            isPsTallCard -> 76.dp
+            isMacOsSlim -> 40.dp
+            else -> layoutTheme.pillHeight
+          }
+        )
         .graphicsLayer {
           val s = scaleState.value
           scaleX = s
@@ -2553,13 +2676,19 @@ private fun QuickPillItem(
   isConnected: Boolean,
   onClick: () -> Unit,
   onLongClick: (() -> Unit)? = null,
+  isMacOsSlim: Boolean = false,
+  isPsTallCard: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
   val layoutTheme = LocalViturLayoutTheme.current
-  val pillShape = layoutTheme.pillShape
-  val pillCorner = layoutTheme.pillCornerRadius
-  val pillSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else pillCorner
+  val pillCorner =
+    when {
+      isPsTallCard -> 16.dp
+      isMacOsSlim -> 12.dp
+      else -> layoutTheme.pillCornerRadius
+    }
+  val pillSmallCorner = if (layoutTheme.asymmetricShapes && !isPsTallCard && !isMacOsSlim) 6.dp else pillCorner
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val coroutineScope = rememberCoroutineScope()
@@ -2573,16 +2702,40 @@ private fun QuickPillItem(
       animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
       label = "quick_pill_focus",
     )
+  val pillShape =
+    when {
+      isPsTallCard -> RoundedCornerShape(16.dp)
+      isMacOsSlim -> RoundedCornerShape(12.dp)
+      else -> layoutTheme.pillShape
+    }
   val isPsStyle = layoutTheme.isPlayStationStyle
-  val glassBg = if (isPsStyle) Color(0xB80E1A35) else colors.surfaceGlass
-  val glassStrongBg = if (isPsStyle) Color(0xDC16274B) else colors.surfaceGlassStrong
-  val subtleBorder = if (isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
-  val focusBorder = if (isPsStyle) Color.White else colors.borderFocus
+  val isMacOsStyle = layoutTheme.isMacOsStyle
+  val glassBg =
+    when {
+      isMacOsStyle -> Color(0x8C121622)
+      isPsStyle -> Color(0xA6111B2E)
+      else -> colors.surfaceGlass
+    }
+  val glassStrongBg =
+    when {
+      isMacOsStyle -> Color(0xCC1E2434)
+      isPsStyle -> Color(0xDC192948)
+      else -> colors.surfaceGlassStrong
+    }
+  val subtleBorder =
+    if (isPsStyle || isMacOsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+  val focusBorder = if (isPsStyle || isMacOsStyle) Color.White else colors.borderFocus
 
   Box(
     modifier =
       modifier
-        .height(layoutTheme.pillHeight)
+        .height(
+          when {
+            isPsTallCard -> 76.dp
+            isMacOsSlim -> 40.dp
+            else -> layoutTheme.pillHeight
+          }
+        )
         .graphicsLayer {
           val s = 1f + 0.03f * focusProgressState.value
           scaleX = s
@@ -2680,33 +2833,67 @@ private fun QuickPillItem(
         outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
       )
 
-      Row(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = title,
-          tint = if (isConnected) colors.glowAccent else colors.textSecondary,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Column {
-          Text(
-            text = title,
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+      if (isPsTallCard) {
+        Column(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.SpaceBetween,
+          horizontalAlignment = Alignment.Start,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (isConnected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.size(22.dp),
           )
-          Text(
-            text = subtitle,
-            color = if (isConnected) colors.glowAccent else colors.textMuted,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+          Column {
+            Text(
+              text = title,
+              color = Color.White,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = subtitle,
+              color = if (isConnected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.58f),
+              style = MaterialTheme.typography.labelSmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (isConnected) colors.glowAccent else colors.textSecondary,
+            modifier = Modifier.size(if (isMacOsSlim) 16.dp else 18.dp),
           )
+          Spacer(modifier = Modifier.width(8.dp))
+          Column {
+            Text(
+              text = title,
+              color = colors.textPrimary,
+              style = if (isMacOsSlim) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (!isMacOsSlim) {
+              Text(
+                text = subtitle,
+                color = if (isConnected) colors.glowAccent else colors.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
         }
       }
 

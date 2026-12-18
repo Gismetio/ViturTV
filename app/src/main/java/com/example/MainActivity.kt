@@ -57,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -103,6 +104,8 @@ import com.example.ui.components.AppearanceDialog
 import com.example.ui.components.AppsLibraryScreen
 import com.example.ui.components.CameraReorderDialog
 import com.example.ui.components.CameraSelectionDialog
+import com.example.ui.components.MacOsStreakBackdrop
+import com.example.ui.components.PlayStatoonHeroBackdrop
 import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.FullscreenCameraOverlay
 import com.example.ui.components.FullscreenPreviewOverlay
@@ -408,6 +411,18 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       bmp.asImageBitmap()
     }
 
+  var ambientArtworkUrl by remember { mutableStateOf<String?>(null) }
+  var ambientFallbackApp by remember { mutableStateOf<com.example.model.AppItem?>(null) }
+  var ambientHasPreviews by remember { mutableStateOf(true) }
+
+  val onAmbientArtworkChanged = remember {
+    { url: String?, app: com.example.model.AppItem?, hasPreviews: Boolean ->
+      ambientArtworkUrl = url
+      ambientFallbackApp = app
+      ambientHasPreviews = hasPreviews
+    }
+  }
+
   val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
   CompositionLocalProvider(
     LocalNewYearMode provides state.settings.newYearMode,
@@ -415,13 +430,32 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     LocalViturLayoutTheme provides activeLayoutTheme,
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
-      Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
-        drawImage(
-          image = bakedBackground,
-          dstOffset = IntOffset.Zero,
-          dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-          filterQuality = FilterQuality.Low,
-        )
+      when {
+        state.activeTab == LauncherTab.HOME && activeLayoutTheme.isMacOsStyle -> {
+          MacOsStreakBackdrop(
+            artworkUrl = ambientArtworkUrl,
+            fallbackApp = ambientFallbackApp,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        state.activeTab == LauncherTab.HOME && activeLayoutTheme.isPlayStationStyle -> {
+          PlayStatoonHeroBackdrop(
+            artworkUrl = ambientArtworkUrl,
+            fallbackApp = ambientFallbackApp,
+            hasPreviews = ambientHasPreviews,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        else -> {
+          Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
+            drawImage(
+              image = bakedBackground,
+              dstOffset = IntOffset.Zero,
+              dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+              filterQuality = FilterQuality.Low,
+            )
+          }
+        }
       }
       val activeWeatherOverlayEffect: WeatherEffectType? =
         when {
@@ -504,6 +538,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                   onOpenWifiSettings = viewModel::openWifiSettings,
                   onAdjustVolume = viewModel::adjustVolume,
                   onStopVolumeAdjust = viewModel::cancelPendingVolumeAdjust,
+                  onAmbientArtworkChanged = onAmbientArtworkChanged,
                   onHomeBack = viewModel::resetHomeToFirstFavorite,
                 )
               }

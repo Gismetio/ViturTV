@@ -1,0 +1,2212 @@
+package com.example.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.util.LruCache
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.core.graphics.drawable.toBitmap
+import coil.request.SuccessResult
+import com.example.model.AppItem
+import com.example.model.PreviewItem
+import com.example.model.WeatherInfo
+import com.example.ui.LauncherUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private object SquareIconBitmapCache {
+  val cache = LruCache<String, Bitmap>(96)
+}
+
+private object StreakBackdropCache {
+  val cache = LruCache<String, ImageBitmap>(48)
+}
+
+private fun buildVerticalStreakBitmap(source: Bitmap): ImageBitmap {
+  val outW = 64
+  val outH = 4
+  val srcW = source.width.coerceAtLeast(1)
+  val srcH = source.height.coerceAtLeast(1)
+  val ySamples = 6
+  val pixels = IntArray(outW * outH)
+  val colColors = IntArray(outW)
+
+  for (x in 0 until outW) {
+    val sx = ((x + 0.5f) * srcW / outW).toInt().coerceIn(0, srcW - 1)
+    var rSum = 0
+    var gSum = 0
+    var bSum = 0
+    for (yi in 0 until ySamples) {
+      val sy = ((yi + 0.5f) * srcH / ySamples).toInt().coerceIn(0, srcH - 1)
+      val c = source.getPixel(sx, sy)
+      rSum += AndroidColor.red(c)
+      gSum += AndroidColor.green(c)
+      bSum += AndroidColor.blue(c)
+    }
+    var r = rSum / ySamples
+    var g = gSum / ySamples
+    var b = bSum / ySamples
+
+    // Slightly boost chroma & soften luminance so vertical streaks glow cinematically behind white text
+    val avg = (r + g + b) / 3f
+    r = ((avg + (r - avg) * 1.45f) * 0.58f).toInt().coerceIn(8, 175)
+    g = ((avg + (g - avg) * 1.45f) * 0.58f).toInt().coerceIn(8, 175)
+    b = ((avg + (b - avg) * 1.45f) * 0.58f).toInt().coerceIn(10, 185)
+    colColors[x] = AndroidColor.argb(255, r, g, b)
+  }
+
+  for (y in 0 until outH) {
+    val rowOffset = y * outW
+    for (x in 0 until outW) {
+      pixels[rowOffset + x] = colColors[x]
+    }
+  }
+  val bmp = Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
+  return bmp.asImageBitmap()
+}
+
+private suspend fun loadPreviewSoftwareBitmap(context: Context, url: String): Bitmap? {
+  ViturImageLoader.getCachedPreviewBitmap(context, url)?.let { return it }
+  return withContext(Dispatchers.IO) {
+    runCatching {
+      val result = ViturImageLoader.get(context).execute(ViturImageLoader.buildPreviewImageRequest(context, url))
+      if (result is SuccessResult) {
+        result.drawable.toBitmap(width = 160, height = 90, config = Bitmap.Config.RGB_565)
+      } else {
+        null
+      }
+    }.getOrNull()
+  }
+}
+
+private suspend fun loadSquareIconBitmap(context: Context, packageName: String): Bitmap? {
+  SquareIconBitmapCache.cache.get(packageName)?.takeIf { !it.isRecycled }?.let { return it }
+  return withContext(Dispatchers.IO) {
+    runCatching {
+      val bmp = context.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
+      SquareIconBitmapCache.cache.put(packageName, bmp)
+      bmp
+    }.getOrNull()
+  }
+}
+
+/**
+ * Full-screen MacOS ambient vertical-streak backdrop (sampled into a tiny 64×4 ImageBitmap,
+ * stretched smoothly on GPU with FilterQuality.Low so 4K TVs stay locked at smooth FPS).
+ */
+@Composable
+fun MacOsStreakBackdrop(
+  artworkUrl: String?,
+  fallbackApp: AppItem?,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val cacheKey = artworkUrl?.takeIf { it.isNotBlank() } ?: fallbackApp?.packageName ?: fallbackApp?.id ?: "default"
+
+  val streakBitmap by produceState<ImageBitmap?>(
+    initialValue = StreakBackdropCache.cache.get(cacheKey),
+    key1 = cacheKey,
+    key2 = artworkUrl,
+    key3 = fallbackApp?.packageName,
+  ) {
+    StreakBackdropCache.cache.get(cacheKey)?.let {
+      value = it
+      return@produceState
+    }
+    val built =
+      withContext(Dispatchers.IO) {
+        val srcBmp: Bitmap? =
+          if (!artworkUrl.isNullOrBlank()) {
+            loadPreviewSoftwareBitmap(context, artworkUrl)
+          } else {
+            fallbackApp?.packageName?.let { loadSquareIconBitmap(context, it) }
+          }
+        srcBmp?.takeIf { !it.isRecycled }?.let { buildVerticalStreakBitmap(it) }
+      }
+    if (built != null) {
+      StreakBackdropCache.cache.put(cacheKey, built)
+      value = built
+    } else {
+      value = null
+    }
+  }
+
+  val fallbackBrush = remember {
+    Brush.horizontalGradient(
+      listOf(
+        Color(0xFF0A0C12),
+        Color(0xFF171324),
+        Color(0xFF111C2E),
+        Color(0xFF1F161D),
+        Color(0xFF0A0C12),
+      )
+    )
+  }
+  val vignetteVertical = remember {
+    Brush.verticalGradient(
+      0f to Color(0x9906080E),
+      0.34f to Color(0x5A06080E),
+      0.66f to Color(0x7806080E),
+      1f to Color(0xCC05070C),
+    )
+  }
+  val vignetteSides = remember {
+    Brush.horizontalGradient(
+      0f to Color(0x8805070C),
+      0.20f to Color(0x2805070C),
+      0.80f to Color(0x2805070C),
+      1f to Color(0x8805070C),
+    )
+  }
+
+  Box(modifier = modifier.fillMaxSize().background(Color(0xFF07090F))) {
+    Crossfade(
+      targetState = streakBitmap,
+      animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+      label = "macos_streak_crossfade",
+      modifier = Modifier.fillMaxSize(),
+    ) { bmp ->
+      if (bmp != null) {
+        Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
+          drawImage(
+            image = bmp,
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.Low,
+          )
+        }
+      } else {
+        Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+      }
+    }
+    Box(modifier = Modifier.fillMaxSize().background(vignetteVertical))
+    Box(modifier = Modifier.fillMaxSize().background(vignetteSides))
+  }
+}
+
+/**
+ * Full-screen PlayStatoon right-side hero artwork backdrop with soft horizontal/vertical fade scrims
+ * (modeled directly on Reference Video 2). Uses cached software RGB_565 bitmaps for zero 4K stutter.
+ */
+@Composable
+fun PlayStatoonHeroBackdrop(
+  artworkUrl: String?,
+  fallbackApp: AppItem?,
+  hasPreviews: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val baseColor = Color(0xFF0B101B)
+
+  val heroBitmap by produceState<ImageBitmap?>(
+    initialValue = artworkUrl?.let { ViturImageLoader.getCachedPreviewBitmap(context, it)?.asImageBitmap() },
+    key1 = artworkUrl,
+  ) {
+    if (artworkUrl.isNullOrBlank()) {
+      value = null
+      return@produceState
+    }
+    ViturImageLoader.getCachedPreviewBitmap(context, artworkUrl)?.let {
+      value = it.asImageBitmap()
+      return@produceState
+    }
+    val bmp = loadPreviewSoftwareBitmap(context, artworkUrl)
+    value = bmp?.asImageBitmap()
+  }
+
+  val leftFadeScrim = remember {
+    Brush.horizontalGradient(
+      0f to baseColor,
+      0.30f to baseColor.copy(alpha = 0.94f),
+      0.56f to baseColor.copy(alpha = 0.42f),
+      0.86f to baseColor.copy(alpha = 0.14f),
+      1f to baseColor.copy(alpha = 0.34f),
+    )
+  }
+  val bottomFadeScrim = remember {
+    Brush.verticalGradient(
+      0f to baseColor.copy(alpha = 0.48f),
+      0.18f to Color.Transparent,
+      0.60f to baseColor.copy(alpha = 0.16f),
+      0.86f to baseColor.copy(alpha = 0.86f),
+      1f to baseColor,
+    )
+  }
+
+  Box(modifier = modifier.fillMaxSize().background(baseColor)) {
+    val activeState = Pair(heroBitmap, if (!hasPreviews && heroBitmap == null) fallbackApp?.id else null)
+    Crossfade(
+      targetState = activeState,
+      animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+      label = "ps_hero_crossfade",
+      modifier = Modifier.fillMaxSize(),
+    ) { (bmp, fallbackId) ->
+      when {
+        bmp != null -> {
+          Box(modifier = Modifier.fillMaxSize()) {
+            Image(
+              bitmap = bmp,
+              contentDescription = null,
+              contentScale = ContentScale.Crop,
+              filterQuality = FilterQuality.Low,
+              modifier =
+                Modifier.fillMaxWidth(0.76f)
+                  .fillMaxHeight(0.88f)
+                  .align(Alignment.TopEnd)
+                  .graphicsLayer { alpha = 0.92f },
+            )
+            Box(modifier = Modifier.fillMaxSize().background(leftFadeScrim))
+            Box(modifier = Modifier.fillMaxSize().background(bottomFadeScrim))
+          }
+        }
+        fallbackId != null && fallbackApp != null -> {
+          // Subtle glowing icon showcase on the right when an app has no previews (e.g. Vitur TV in Video 2)
+          Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+              modifier =
+                Modifier.align(Alignment.CenterEnd)
+                  .padding(end = 130.dp, bottom = 36.dp)
+                  .size(164.dp)
+                  .background(
+                    Brush.radialGradient(listOf(Color(0x383B82F6), Color.Transparent)),
+                    CircleShape,
+                  ),
+              contentAlignment = Alignment.Center,
+            ) {
+              SquareAppIconArtwork(
+                app = fallbackApp,
+                cornerRadius = 26.dp,
+                modifier =
+                  Modifier.size(116.dp)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp)),
+              )
+            }
+            Box(modifier = Modifier.fillMaxSize().background(bottomFadeScrim))
+          }
+        }
+        else -> {
+          Box(
+            modifier =
+              Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                  0f to baseColor,
+                  0.65f to Color(0xFF10192D),
+                  1f to Color(0xFF162442),
+                )
+              )
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Crisp square app icon artwork tailored for the floating MacOS Dock and PlayStatoon top-left strip.
+ * Uses cached launcher icon bitmaps for installed apps and authentic square badges for presets.
+ */
+@Composable
+fun SquareAppIconArtwork(
+  app: AppItem,
+  cornerRadius: Dp = 14.dp,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val shape = RoundedCornerShape(cornerRadius)
+  val pkg = app.packageName
+
+  val iconBitmap by produceState<ImageBitmap?>(
+    initialValue = pkg?.let { SquareIconBitmapCache.cache.get(it)?.takeIf { b -> !b.isRecycled }?.asImageBitmap() },
+    key1 = pkg,
+  ) {
+    if (pkg == null) {
+      value = null
+      return@produceState
+    }
+    SquareIconBitmapCache.cache.get(pkg)?.takeIf { !it.isRecycled }?.let {
+      value = it.asImageBitmap()
+      return@produceState
+    }
+    value = loadSquareIconBitmap(context, pkg)?.asImageBitmap()
+  }
+
+  Box(modifier = modifier.clip(shape), contentAlignment = Alignment.Center) {
+    when {
+      app.isCamera -> {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A5F)))),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Videocam,
+            contentDescription = app.title,
+            tint = Color(0xFF38BDF8),
+            modifier = Modifier.fillMaxSize(0.54f),
+          )
+        }
+      }
+      iconBitmap != null -> {
+        Image(
+          bitmap = iconBitmap!!,
+          contentDescription = app.title,
+          contentScale = ContentScale.Crop,
+          filterQuality = FilterQuality.Low,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+      app.presetKey == "smarttube" -> {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Brush.verticalGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("S", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+        }
+      }
+      app.presetKey == "lampa" -> {
+        Box(
+          modifier = Modifier.fillMaxSize().background(Color(0xFF0B0E14)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Canvas(modifier = Modifier.fillMaxSize(0.68f)) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(Color.White, radius = size.minDimension * 0.45f, center = c, style = Stroke(4.5.dp.toPx()))
+            drawCircle(Color.White, radius = size.minDimension * 0.25f, center = c, style = Stroke(3.dp.toPx()))
+            drawCircle(Color.White, radius = size.minDimension * 0.11f, center = c)
+          }
+        }
+      }
+      app.presetKey == "kinopoisk" -> {
+        Box(
+          modifier = Modifier.fillMaxSize().background(Color(0xFF0C0C0C)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("K", color = Color(0xFFFF6600), fontSize = 26.sp, fontWeight = FontWeight.Black)
+        }
+      }
+      app.presetKey == "tv_bro" -> {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)))),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text("TV\nBRO", color = Color.White, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.ExtraBold)
+        }
+      }
+      else -> {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = app.title.take(2).uppercase(Locale.getDefault()),
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+  }
+}
+
+private enum class ThemedZone {
+  DOCK,
+  PREVIEW,
+  QUICK,
+}
+
+private fun formatAppRange(windowStart: Int, visibleCount: Int, total: Int): String {
+  if (total <= 0) return ""
+  if (total == 1) return "1 / 1"
+  val start = (windowStart + 1).coerceIn(1, total)
+  val end = (windowStart + visibleCount).coerceIn(start, total)
+  return "$start–$end / $total"
+}
+
+private fun appHeroSubtitle(app: AppItem?): String =
+  when {
+    app == null -> ""
+    app.presetKey == "lampa" || app.title.contains("lampa", ignoreCase = true) ->
+      "Фильмы и сериалы — выбирай, что посмотреть"
+    app.isCamera -> "Прямой эфир с камер наблюдения"
+    else -> "Всё любимое в «${app.title}» — на большом экране"
+  }
+
+@Composable
+private fun rememberLiveClockStrings(): Triple<String, String, Long> {
+  var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      nowMillis = System.currentTimeMillis()
+      delay(15_000L)
+    }
+  }
+  val ruLocale = remember { Locale.forLanguageTag("ru-RU") }
+  val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
+  val dateFormatter = remember(ruLocale) { SimpleDateFormat("EEE, d MMMM", ruLocale) }
+  val timeText = remember(nowMillis) { timeFormatter.format(Date(nowMillis)) }
+  val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)).lowercase(ruLocale) }
+  return Triple(timeText, dateText, nowMillis)
+}
+
+private fun weatherCompactLine(weather: WeatherInfo): String {
+  val sign = if (weather.temperatureCelsius > 0) "+" else ""
+  return "${weather.city} $sign${weather.temperatureCelsius}° ${weather.conditionText}"
+}
+
+/**
+ * Reference Video 1 — MacOS Theme Home Screen.
+ */
+@Composable
+fun MacOsHomeContent(
+  state: LauncherUiState,
+  appsTabFocusRequester: FocusRequester,
+  returnFromTopBarTick: Int,
+  isOverlayOpen: Boolean,
+  onAppFocused: (AppItem) -> Unit,
+  onAppActivated: (AppItem) -> Unit,
+  onOpenTileConfig: (AppItem) -> Unit,
+  onOpenAddTile: () -> Unit,
+  onCarouselEntered: () -> Unit,
+  onPreviewFocused: (String?) -> Unit,
+  onPreviewActivated: (PreviewItem) -> Unit,
+  onOpenCameraFullscreen: () -> Unit,
+  onRetryCamera: () -> Unit,
+  onPrevCamera: () -> Unit,
+  onNextCamera: () -> Unit,
+  quickInputsSlot: @Composable (onNavigateUp: () -> Unit, dockRequesters: List<FocusRequester>, targetIdx: Int) -> Unit,
+  quickInputFocusRequesters: List<FocusRequester>,
+  quickInputCount: Int,
+  onAmbientArtworkChanged: (String?, AppItem?) -> Unit,
+  onHomeBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val isCompact = maxWidth < 680.dp
+    val maxDockPerPage = if (isCompact) 5 else 6
+    val visibleCardCount = if (isCompact) 2 else 3
+    val (timeText, dateText) = rememberLiveClockStrings()
+    val weatherLine = remember(state.weather) { weatherCompactLine(state.weather) }
+
+    val favoritePages = remember(state.favoriteApps, maxDockPerPage) {
+      val chunks = state.favoriteApps.chunked(maxDockPerPage)
+      if (chunks.isEmpty()) listOf(emptyList()) else chunks
+    }
+    var currentPage by remember { mutableIntStateOf(0) }
+    val totalPages = favoritePages.size.coerceAtLeast(1)
+    if (currentPage >= totalPages) currentPage = (totalPages - 1).coerceAtLeast(0)
+    val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
+
+    val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+    val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+    val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
+    val previews = state.activePreviews
+    val hasPreviewArea = isCameraMode || previews.isNotEmpty() || state.isCarouselLoading
+
+    var focusedZone by remember { mutableStateOf(ThemedZone.DOCK) }
+    var lastDockAppId by remember { mutableStateOf(settledApp?.id) }
+    var lastDockSlot by remember { mutableIntStateOf(0) }
+    var previewFocusedIndex by remember { mutableIntStateOf(0) }
+    var previewWindowStart by remember { mutableIntStateOf(0) }
+    var initialFocusDone by remember { mutableStateOf(false) }
+    var pendingDockFocusSlot by remember { mutableIntStateOf(-1) }
+    var dockFocusTick by remember { mutableIntStateOf(0) }
+    var pendingPreviewFocusSlot by remember { mutableIntStateOf(-1) }
+    var previewFocusTick by remember { mutableIntStateOf(0) }
+    var wasOverlayOpen by remember { mutableStateOf(isOverlayOpen) }
+    var lastTopBarTick by remember { mutableIntStateOf(returnFromTopBarTick) }
+    var lastResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
+    var lastHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
+
+    val dockRequesters = remember(maxDockPerPage) { List(maxDockPerPage) { FocusRequester() } }
+    val previewRequesters = remember(visibleCardCount) { List(visibleCardCount) { FocusRequester() } }
+    val cameraRestoreTick = remember { mutableIntStateOf(0) }
+    val cameraEnterTick = remember { mutableIntStateOf(0) }
+
+    // Reset preview window when settled app changes
+    LaunchedEffect(settledApp?.id, previews.size) {
+      previewFocusedIndex = 0
+      previewWindowStart = 0
+    }
+
+    // Drive full-screen MacOS vertical streak backdrop from focused/first preview cover (or app icon)
+    val activeBackdropUrl =
+      if (isCameraMode) null
+      else {
+        val activePreview =
+          if (focusedZone == ThemedZone.PREVIEW) {
+            previews.getOrNull(previewFocusedIndex)
+          } else {
+            previews.firstOrNull()
+          }
+        activePreview?.imageUrl?.takeIf { it.isNotBlank() }
+          ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
+      }
+    LaunchedEffect(activeBackdropUrl, settledApp?.id) {
+      onAmbientArtworkChanged(activeBackdropUrl, settledApp)
+    }
+
+    val currentPageItems by rememberUpdatedState(pageItems)
+    val currentPreviews by rememberUpdatedState(previews)
+
+    val focusDockByAppId = {
+      focusedZone = ThemedZone.DOCK
+      val list = currentPageItems
+      if (list.isNotEmpty()) {
+        val idx = list.indexOfFirst { it.id == lastDockAppId }.takeIf { it >= 0 } ?: 0
+        runCatching { dockRequesters[idx.coerceIn(0, list.lastIndex)].requestFocus() }
+      }
+    }
+
+    val focusPreviewArea = {
+      if (isCameraMode) {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        cameraEnterTick.intValue++
+      } else if (currentPreviews.isNotEmpty()) {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        val slot = (previewFocusedIndex - previewWindowStart).coerceIn(0, (visibleCardCount - 1).coerceAtMost(currentPreviews.lastIndex))
+        pendingPreviewFocusSlot = slot
+        previewFocusTick++
+      } else {
+        Unit
+      }
+    }
+
+    val focusQuickInputsFromDock = { slot: Int ->
+      lastDockSlot = slot.coerceIn(0, maxDockPerPage - 1)
+      focusedZone = ThemedZone.QUICK
+      val targetQuickIdx = mapDockSlotToQuickIndex(lastDockSlot, quickInputCount)
+      runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
+      Unit
+    }
+
+    LaunchedEffect(pageItems.size) {
+      if (!initialFocusDone && pageItems.isNotEmpty()) {
+        initialFocusDone = true
+        withFrameNanos {}
+        runCatching { dockRequesters[0].requestFocus() }
+      }
+    }
+
+    LaunchedEffect(dockFocusTick) {
+      if (dockFocusTick > 0 && pendingDockFocusSlot >= 0) {
+        withFrameNanos {}
+        val list = currentPageItems
+        if (list.isNotEmpty()) {
+          val clamped = pendingDockFocusSlot.coerceIn(0, list.lastIndex)
+          runCatching { dockRequesters[clamped].requestFocus() }
+        }
+        pendingDockFocusSlot = -1
+      }
+    }
+
+    LaunchedEffect(previewFocusTick) {
+      if (previewFocusTick > 0 && pendingPreviewFocusSlot >= 0) {
+        withFrameNanos {}
+        val visibleSize = (currentPreviews.size - previewWindowStart).coerceIn(0, visibleCardCount)
+        if (visibleSize > 0) {
+          val clamped = pendingPreviewFocusSlot.coerceIn(0, visibleSize - 1)
+          runCatching { previewRequesters[clamped].requestFocus() }
+        }
+        pendingPreviewFocusSlot = -1
+      }
+    }
+
+    LaunchedEffect(returnFromTopBarTick) {
+      if (returnFromTopBarTick > lastTopBarTick) {
+        lastTopBarTick = returnFromTopBarTick
+        if (hasPreviewArea) focusPreviewArea() else focusDockByAppId()
+      }
+    }
+
+    LaunchedEffect(state.homeResetTick) {
+      if (state.homeResetTick > lastHomeResetTick) {
+        lastHomeResetTick = state.homeResetTick
+        currentPage = 0
+        lastDockAppId = state.favoriteApps.firstOrNull()?.id
+        focusedZone = ThemedZone.DOCK
+        pendingDockFocusSlot = 0
+        dockFocusTick++
+      }
+    }
+
+    LaunchedEffect(isOverlayOpen) {
+      val closed = wasOverlayOpen && !isOverlayOpen
+      wasOverlayOpen = isOverlayOpen
+      if (closed) {
+        delay(60L)
+        if (focusedZone == ThemedZone.PREVIEW && hasPreviewArea) {
+          focusPreviewArea()
+        } else {
+          focusDockByAppId()
+        }
+      }
+    }
+
+    LaunchedEffect(state.resumeFocusTick) {
+      if (state.resumeFocusTick > lastResumeTick) {
+        lastResumeTick = state.resumeFocusTick
+        if (!isOverlayOpen) {
+          delay(80L)
+          if (focusedZone == ThemedZone.PREVIEW && hasPreviewArea) focusPreviewArea()
+          else focusDockByAppId()
+        }
+      }
+    }
+
+    Column(
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.SpaceBetween,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      // 1. Giant Centered Clock + Date + Weather (Reference Video 1)
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.padding(top = if (isCompact) 4.dp else 10.dp),
+      ) {
+        Text(
+          text = dateText,
+          color = Color.White.copy(alpha = 0.85f),
+          fontSize = if (isCompact) 14.sp else 18.sp,
+          fontWeight = FontWeight.Medium,
+        )
+        Text(
+          text = timeText,
+          color = Color.White,
+          fontSize = if (isCompact) 58.sp else 92.sp,
+          lineHeight = if (isCompact) 62.sp else 96.sp,
+          fontWeight = FontWeight.Light,
+          letterSpacing = (-2.5).sp,
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          if (!state.isWifiConnected) {
+            Icon(
+              imageVector = Icons.Rounded.WifiOff,
+              contentDescription = "Нет подключения по Wi-Fi",
+              tint = Color(0xFFEF4444),
+              modifier = Modifier.size(14.dp),
+            )
+          }
+          Text(
+            text = weatherLine,
+            color = Color.White.copy(alpha = 0.76f),
+            fontSize = if (isCompact) 12.sp else 14.sp,
+            fontWeight = FontWeight.Normal,
+          )
+        }
+      }
+
+      // 2. Preview Header + 3-Card Spotlight Row with dark→white focus inversion
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = if (isCameraMode) state.activeCameraEntry?.title?.takeIf { it.isNotBlank() } ?: "Камеры" else settledApp?.title ?: "",
+            color = Color.White,
+            fontSize = if (isCompact) 14.sp else 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (!isCameraMode && previews.isNotEmpty()) {
+            val visibleNow = (previews.size - previewWindowStart).coerceIn(1, visibleCardCount)
+            Text(
+              text = formatAppRange(previewWindowStart, visibleNow, previews.size),
+              color = Color.White.copy(alpha = 0.65f),
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
+
+        when {
+          isCameraMode -> {
+            CameraPreviewHero(
+              cameraResolution = state.cameraResolution,
+              activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+              activeCameraIndex = state.activeCameraIndex,
+              selectedCameraCount = state.selectedCameras.size,
+              hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+              suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+              enterCarouselTick = cameraEnterTick.intValue,
+              restoreCarouselTick = cameraRestoreTick.intValue,
+              onOpenFullscreen = onOpenCameraFullscreen,
+              onRetry = onRetryCamera,
+              onPrevCamera = onPrevCamera,
+              onNextCamera = onNextCamera,
+              onNavigateUpToTopBar = {
+                runCatching { appsTabFocusRequester.requestFocus() }
+              },
+              onReturnToDock = { focusDockByAppId() },
+              onHomeBack = onHomeBack,
+              onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+              isCompact = isCompact,
+            )
+          }
+          state.isCarouselLoading -> {
+            Row(
+              modifier = Modifier.fillMaxWidth().height(if (isCompact) 90.dp else 112.dp),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              repeat(visibleCardCount) {
+                Box(
+                  modifier =
+                    Modifier.weight(1f)
+                      .fillMaxHeight()
+                      .background(Color(0x66161B29), RoundedCornerShape(16.dp))
+                      .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                )
+              }
+            }
+          }
+          previews.isNotEmpty() -> {
+            val windowSlice = previews.drop(previewWindowStart).take(visibleCardCount)
+            val appBadge = (settledApp?.title ?: "").uppercase(Locale.getDefault())
+            Row(
+              modifier = Modifier.fillMaxWidth().focusGroup(),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              windowSlice.forEachIndexed { slot, preview ->
+                val globalIndex = previewWindowStart + slot
+                key(slot) {
+                  MacOsSpotlightCard(
+                    preview = preview,
+                    appBadge = preview.badge?.takeIf { it.isNotBlank() } ?: appBadge,
+                    isCompact = isCompact,
+                    onFocused = {
+                      focusedZone = ThemedZone.PREVIEW
+                      previewFocusedIndex = globalIndex
+                      onPreviewFocused(preview.id)
+                    },
+                    onClick = { onPreviewActivated(preview) },
+                    modifier =
+                      Modifier.weight(1f)
+                        .focusRequester(previewRequesters[slot])
+                        .onPreviewKeyEvent { keyEvent ->
+                          if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                          when (keyEvent.key) {
+                            Key.DirectionUp -> {
+                              runCatching { appsTabFocusRequester.requestFocus() }
+                              true
+                            }
+                            Key.DirectionDown -> {
+                              focusDockByAppId()
+                              true
+                            }
+                            Key.DirectionRight -> {
+                              if (globalIndex < previews.lastIndex) {
+                                val nextGlobal = globalIndex + 1
+                                previewFocusedIndex = nextGlobal
+                                if (slot == visibleCardCount - 1 && previewWindowStart + visibleCardCount < previews.size) {
+                                  previewWindowStart++
+                                  pendingPreviewFocusSlot = slot
+                                  previewFocusTick++
+                                } else {
+                                  pendingPreviewFocusSlot = (slot + 1).coerceAtMost(windowSlice.lastIndex)
+                                  previewFocusTick++
+                                }
+                              }
+                              true
+                            }
+                            Key.DirectionLeft -> {
+                              if (globalIndex > 0) {
+                                val prevGlobal = globalIndex - 1
+                                previewFocusedIndex = prevGlobal
+                                if (slot == 0 && previewWindowStart > 0) {
+                                  previewWindowStart--
+                                  pendingPreviewFocusSlot = 0
+                                  previewFocusTick++
+                                } else {
+                                  pendingPreviewFocusSlot = (slot - 1).coerceAtLeast(0)
+                                  previewFocusTick++
+                                }
+                              }
+                              true
+                            }
+                            else -> false
+                          }
+                        }
+                        .testTag("macos_preview_card_$slot"),
+                  )
+                }
+              }
+              repeat((visibleCardCount - windowSlice.size).coerceAtLeast(0)) {
+                Spacer(modifier = Modifier.weight(1f))
+              }
+            }
+          }
+          else -> {
+            Spacer(modifier = Modifier.height(if (isCompact) 76.dp else 104.dp))
+          }
+        }
+      }
+
+      // 3. Centered Floating macOS Glass Dock Capsule
+      val dockIconSize = if (isCompact) 48.dp else 58.dp
+      val showAddInDock = currentPage == totalPages - 1 && pageItems.size < maxDockPerPage
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(vertical = if (isCompact) 2.dp else 4.dp),
+      ) {
+        if (totalPages > 1) {
+          DockNavMiniArrow(
+            icon = Icons.Rounded.ChevronLeft,
+            enabled = currentPage > 0,
+            onClick = {
+              currentPage = (currentPage - 1).coerceAtLeast(0)
+              pendingDockFocusSlot = 0
+              dockFocusTick++
+            },
+          )
+        }
+
+        Box(
+          modifier =
+            Modifier.background(Color(0x9C121622), RoundedCornerShape(24.dp))
+              .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+              .padding(horizontal = 16.dp, vertical = 10.dp)
+              .focusGroup(),
+        ) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            pageItems.forEachIndexed { slot, app ->
+              key(app.id) {
+                MacOsDockIconTile(
+                  app = app,
+                  isActiveApp = app.id == settledApp?.id,
+                  iconSize = dockIconSize,
+                  onFocused = {
+                    focusedZone = ThemedZone.DOCK
+                    lastDockAppId = app.id
+                    lastDockSlot = slot
+                    onAppFocused(app)
+                  },
+                  onClick = { onAppActivated(app) },
+                  onLongClick = { onOpenTileConfig(app) },
+                  modifier =
+                    Modifier.focusRequester(dockRequesters[slot])
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                          Key.DirectionUp -> {
+                            if (hasPreviewArea) focusPreviewArea()
+                            else runCatching { appsTabFocusRequester.requestFocus() }
+                            true
+                          }
+                          Key.DirectionDown -> {
+                            focusQuickInputsFromDock(slot)
+                            true
+                          }
+                          Key.DirectionLeft -> {
+                            if (slot == 0 && currentPage > 0) {
+                              currentPage--
+                              pendingDockFocusSlot = favoritePages[currentPage].lastIndex
+                              dockFocusTick++
+                              true
+                            } else {
+                              false
+                            }
+                          }
+                          Key.DirectionRight -> {
+                            if (slot == pageItems.lastIndex && currentPage < totalPages - 1 && !showAddInDock) {
+                              currentPage++
+                              pendingDockFocusSlot = 0
+                              dockFocusTick++
+                              true
+                            } else {
+                              false
+                            }
+                          }
+                          else -> false
+                        }
+                      }
+                      .testTag("macos_dock_${app.id}"),
+                )
+              }
+            }
+
+            if (showAddInDock) {
+              MacOsDockAddTile(
+                iconSize = dockIconSize,
+                onClick = onOpenAddTile,
+                modifier =
+                  Modifier.onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (keyEvent.key) {
+                      Key.DirectionUp -> {
+                        if (hasPreviewArea) focusPreviewArea()
+                        else runCatching { appsTabFocusRequester.requestFocus() }
+                        true
+                      }
+                      Key.DirectionDown -> {
+                        focusQuickInputsFromDock(pageItems.size)
+                        true
+                      }
+                      else -> false
+                    }
+                  },
+              )
+            }
+          }
+        }
+
+        if (totalPages > 1) {
+          DockNavMiniArrow(
+            icon = Icons.Rounded.ChevronRight,
+            enabled = currentPage < totalPages - 1,
+            onClick = {
+              currentPage = (currentPage + 1).coerceAtMost(totalPages - 1)
+              pendingDockFocusSlot = 0
+              dockFocusTick++
+            },
+          )
+        }
+      }
+
+      // 4. Slim Bottom Control Bar (real HDMI/Volume/Wi-Fi quick inputs)
+      quickInputsSlot({ focusDockByAppId() }, dockRequesters, lastDockSlot)
+    }
+  }
+}
+
+@Composable
+private fun MacOsSpotlightCard(
+  preview: PreviewItem,
+  appBadge: String,
+  isCompact: Boolean,
+  onFocused: () -> Unit,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+
+  val scale by animateFloatAsState(
+    targetValue = if (active) 1.035f else 1f,
+    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+    label = "macos_card_scale",
+  )
+  val cardBg by animateColorAsState(
+    targetValue = if (active) Color(0xF5EEF2F7) else Color(0xA6131722),
+    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+    label = "macos_card_bg",
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (active) Color.White else Color.White.copy(alpha = 0.14f),
+    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+    label = "macos_card_border",
+  )
+  val titleColor = if (active) Color(0xFF0F172A) else Color.White
+  val subColor = if (active) Color(0xFF475569) else Color.White.copy(alpha = 0.68f)
+  val badgeColor = if (active) Color(0xFF64748B) else Color.White.copy(alpha = 0.56f)
+
+  val cardShape = RoundedCornerShape(16.dp)
+  val cardHeight = if (isCompact) 88.dp else 110.dp
+  val thumbWidth = if (isCompact) 114.dp else 142.dp
+
+  Row(
+    modifier =
+      modifier
+        .height(cardHeight)
+        .zIndex(if (active) 2f else 0f)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .clip(cardShape)
+        .background(cardBg)
+        .border(width = if (active) 2.dp else 1.dp, color = borderColor, shape = cardShape)
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (it.isFocused) onFocused()
+        }
+        .pointerInput(preview.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> {
+                  isHovered = true
+                  onFocused()
+                }
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .padding(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    PreviewCardBackdrop(
+      preview = preview,
+      modifier =
+        Modifier.width(thumbWidth)
+          .fillMaxHeight()
+          .clip(RoundedCornerShape(10.dp)),
+    )
+    Column(
+      modifier = Modifier.weight(1f).fillMaxHeight().padding(vertical = 2.dp),
+      verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text = appBadge.uppercase(Locale.getDefault()),
+          color = badgeColor,
+          fontSize = 9.sp,
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 0.6.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = preview.title,
+          color = titleColor,
+          fontSize = if (isCompact) 12.sp else 13.5.sp,
+          lineHeight = if (isCompact) 15.sp else 17.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Text(
+        text = preview.subtitle,
+        color = subColor,
+        fontSize = 11.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MacOsDockIconTile(
+  app: AppItem,
+  isActiveApp: Boolean,
+  iconSize: Dp,
+  onFocused: () -> Unit,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val coroutineScope = rememberCoroutineScope()
+  var longPressJob by remember { mutableStateOf<Job?>(null) }
+  var longPressTriggered by remember { mutableStateOf(false) }
+  var sawSelectDown by remember { mutableStateOf(false) }
+
+  val scale by animateFloatAsState(
+    targetValue = if (active) 1.18f else 1f,
+    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+    label = "macos_dock_scale",
+  )
+  val liftY by animateDpAsState(
+    targetValue = if (active) (-7).dp else 0.dp,
+    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+    label = "macos_dock_lift",
+  )
+  val shape = RoundedCornerShape(14.dp)
+
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = modifier.zIndex(if (active) 3f else 0f),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(iconSize)
+          .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationY = liftY.toPx()
+          }
+          .clip(shape)
+          .border(
+            width = if (active) 2.5.dp else 1.dp,
+            color = if (active) Color.White else Color.White.copy(alpha = 0.14f),
+            shape = shape,
+          )
+          .onFocusChanged {
+            isFocused = it.isFocused
+            if (it.isFocused) {
+              onFocused()
+            } else {
+              longPressJob?.cancel()
+              longPressTriggered = false
+              sawSelectDown = false
+            }
+          }
+          .pointerInput(app.id) {
+            awaitPointerEventScope {
+              while (true) {
+                val event = awaitPointerEvent()
+                when (event.type) {
+                  PointerEventType.Enter -> {
+                    isHovered = true
+                    onFocused()
+                  }
+                  PointerEventType.Exit -> isHovered = false
+                  else -> Unit
+                }
+              }
+            }
+          }
+          .onPreviewKeyEvent { keyEvent ->
+            val key = keyEvent.key
+            val isSelect =
+              key == Key.DirectionCenter ||
+                key == Key.Enter ||
+                key == Key.NumPadEnter ||
+                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+            when {
+              isSelect && keyEvent.type == KeyEventType.KeyDown -> {
+                if (!sawSelectDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  sawSelectDown = true
+                  longPressTriggered = false
+                  longPressJob?.cancel()
+                  longPressJob = coroutineScope.launch {
+                    delay(480L)
+                    if (!longPressTriggered) {
+                      longPressTriggered = true
+                      onLongClick()
+                    }
+                  }
+                } else if (keyEvent.nativeKeyEvent.repeatCount >= 4 && !longPressTriggered) {
+                  longPressJob?.cancel()
+                  longPressTriggered = true
+                  onLongClick()
+                }
+                true
+              }
+              isSelect && keyEvent.type == KeyEventType.KeyUp -> {
+                longPressJob?.cancel()
+                val wasDown = sawSelectDown
+                sawSelectDown = false
+                if (longPressTriggered) {
+                  longPressTriggered = false
+                } else if (wasDown) {
+                  onClick()
+                }
+                true
+              }
+              keyEvent.type == KeyEventType.KeyDown &&
+                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU -> {
+                longPressJob?.cancel()
+                onLongClick()
+                true
+              }
+              else -> false
+            }
+          }
+          .combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+          ),
+    ) {
+      SquareAppIconArtwork(app = app, cornerRadius = 14.dp, modifier = Modifier.fillMaxSize())
+    }
+    Spacer(modifier = Modifier.height(5.dp))
+    Box(
+      modifier =
+        Modifier.size(4.5.dp)
+          .clip(CircleShape)
+          .background(if (isActiveApp) Color.White else Color.Transparent)
+    )
+  }
+}
+
+@Composable
+private fun MacOsDockAddTile(
+  iconSize: Dp,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var isFocused by remember { mutableStateOf(false) }
+  val shape = RoundedCornerShape(14.dp)
+  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(
+      modifier =
+        modifier
+          .size(iconSize)
+          .clip(shape)
+          .background(Color.White.copy(alpha = if (isFocused) 0.22f else 0.08f))
+          .border(
+            width = if (isFocused) 2.5.dp else 1.dp,
+            color = if (isFocused) Color.White else Color.White.copy(alpha = 0.20f),
+            shape = shape,
+          )
+          .onFocusChanged { isFocused = it.isFocused }
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Add,
+        contentDescription = "Добавить приложение",
+        tint = Color.White,
+        modifier = Modifier.size(22.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(9.5.dp))
+  }
+}
+
+@Composable
+private fun DockNavMiniArrow(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  Box(
+    modifier =
+      Modifier.size(32.dp)
+        .clip(CircleShape)
+        .background(Color.White.copy(alpha = if (enabled) 0.14f else 0.05f))
+        .clickable(enabled = enabled, onClick = onClick)
+        .focusProperties { canFocus = false },
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = Color.White.copy(alpha = if (enabled) 0.9f else 0.3f),
+      modifier = Modifier.size(18.dp),
+    )
+  }
+}
+
+/**
+ * Reference Video 2 — PlayStatoon Theme Home Screen (authentic PS5 dashboard layout).
+ */
+@Composable
+fun PlayStatoonHomeContent(
+  state: LauncherUiState,
+  appsTabFocusRequester: FocusRequester,
+  returnFromTopBarTick: Int,
+  isOverlayOpen: Boolean,
+  onAppFocused: (AppItem) -> Unit,
+  onAppActivated: (AppItem) -> Unit,
+  onOpenTileConfig: (AppItem) -> Unit,
+  onOpenAddTile: () -> Unit,
+  onCarouselEntered: () -> Unit,
+  onPreviewFocused: (String?) -> Unit,
+  onPreviewActivated: (PreviewItem) -> Unit,
+  onOpenCameraFullscreen: () -> Unit,
+  onRetryCamera: () -> Unit,
+  onPrevCamera: () -> Unit,
+  onNextCamera: () -> Unit,
+  quickInputsSlot: @Composable (onNavigateUp: () -> Unit, expandAsCards: Boolean) -> Unit,
+  quickInputFocusRequesters: List<FocusRequester>,
+  quickInputCount: Int,
+  onAmbientArtworkChanged: (String?, AppItem?, Boolean) -> Unit,
+  onHomeBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val isCompact = maxWidth < 680.dp
+    val maxDockPerPage = if (isCompact) 5 else 7
+    val visibleCardCount = if (isCompact) 2 else 3
+    val (timeText) = rememberLiveClockStrings()
+    val weatherLine = remember(state.weather) { weatherCompactLine(state.weather) }
+
+    val favoritePages = remember(state.favoriteApps, maxDockPerPage) {
+      val chunks = state.favoriteApps.chunked(maxDockPerPage)
+      if (chunks.isEmpty()) listOf(emptyList()) else chunks
+    }
+    var currentPage by remember { mutableIntStateOf(0) }
+    val totalPages = favoritePages.size.coerceAtLeast(1)
+    if (currentPage >= totalPages) currentPage = (totalPages - 1).coerceAtLeast(0)
+    val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
+
+    val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+    val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+    val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
+    val previews = state.activePreviews
+    val hasPreviews = previews.isNotEmpty() || isCameraMode || state.isCarouselLoading
+
+    var focusedZone by remember { mutableStateOf(ThemedZone.DOCK) }
+    var lastDockAppId by remember { mutableStateOf(settledApp?.id) }
+    var lastDockSlot by remember { mutableIntStateOf(0) }
+    var previewFocusedIndex by remember { mutableIntStateOf(0) }
+    var previewWindowStart by remember { mutableIntStateOf(0) }
+    var initialFocusDone by remember { mutableStateOf(false) }
+    var pendingDockFocusSlot by remember { mutableIntStateOf(-1) }
+    var dockFocusTick by remember { mutableIntStateOf(0) }
+    var pendingPreviewFocusSlot by remember { mutableIntStateOf(-1) }
+    var previewFocusTick by remember { mutableIntStateOf(0) }
+    var wasOverlayOpen by remember { mutableStateOf(isOverlayOpen) }
+    var lastTopBarTick by remember { mutableIntStateOf(returnFromTopBarTick) }
+    var lastResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
+    var lastHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
+
+    val dockRequesters = remember(maxDockPerPage) { List(maxDockPerPage) { FocusRequester() } }
+    val previewRequesters = remember(visibleCardCount) { List(visibleCardCount) { FocusRequester() } }
+    val cameraEnterTick = remember { mutableIntStateOf(0) }
+    val cameraRestoreTick = remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(settledApp?.id, previews.size) {
+      previewFocusedIndex = 0
+      previewWindowStart = 0
+    }
+
+    val activePreview =
+      if (!isCameraMode && previews.isNotEmpty()) {
+        if (focusedZone == ThemedZone.PREVIEW) previews.getOrNull(previewFocusedIndex) ?: previews.first()
+        else previews.first()
+      } else {
+        null
+      }
+
+    // Update full-screen PlayStatoon right-side poster backdrop
+    val activeBackdropUrl =
+      activePreview?.imageUrl?.takeIf { it.isNotBlank() }
+        ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
+    LaunchedEffect(activeBackdropUrl, settledApp?.id, hasPreviews) {
+      onAmbientArtworkChanged(activeBackdropUrl, settledApp, hasPreviews)
+    }
+
+    val currentPageItems by rememberUpdatedState(pageItems)
+    val currentPreviews by rememberUpdatedState(previews)
+
+    val focusDockByAppId = {
+      focusedZone = ThemedZone.DOCK
+      val list = currentPageItems
+      if (list.isNotEmpty()) {
+        val idx = list.indexOfFirst { it.id == lastDockAppId }.takeIf { it >= 0 } ?: 0
+        runCatching { dockRequesters[idx.coerceIn(0, list.lastIndex)].requestFocus() }
+      }
+    }
+
+    val focusPreviewArea = {
+      if (isCameraMode) {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        cameraEnterTick.intValue++
+      } else if (currentPreviews.isNotEmpty()) {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        val slot = (previewFocusedIndex - previewWindowStart).coerceIn(0, (visibleCardCount - 1).coerceAtMost(currentPreviews.lastIndex))
+        pendingPreviewFocusSlot = slot
+        previewFocusTick++
+      } else {
+        Unit
+      }
+    }
+
+    val focusQuickInputs = { slot: Int ->
+      lastDockSlot = slot.coerceIn(0, maxDockPerPage - 1)
+      focusedZone = ThemedZone.QUICK
+      val idx = mapDockSlotToQuickIndex(lastDockSlot, quickInputCount)
+      runCatching { quickInputFocusRequesters[idx].requestFocus() }
+      Unit
+    }
+
+    LaunchedEffect(pageItems.size) {
+      if (!initialFocusDone && pageItems.isNotEmpty()) {
+        initialFocusDone = true
+        withFrameNanos {}
+        runCatching { dockRequesters[0].requestFocus() }
+      }
+    }
+
+    LaunchedEffect(dockFocusTick) {
+      if (dockFocusTick > 0 && pendingDockFocusSlot >= 0) {
+        withFrameNanos {}
+        val list = currentPageItems
+        if (list.isNotEmpty()) {
+          val clamped = pendingDockFocusSlot.coerceIn(0, list.lastIndex)
+          runCatching { dockRequesters[clamped].requestFocus() }
+        }
+        pendingDockFocusSlot = -1
+      }
+    }
+
+    LaunchedEffect(previewFocusTick) {
+      if (previewFocusTick > 0 && pendingPreviewFocusSlot >= 0) {
+        withFrameNanos {}
+        val visibleSize = (currentPreviews.size - previewWindowStart).coerceIn(0, visibleCardCount)
+        if (visibleSize > 0) {
+          val clamped = pendingPreviewFocusSlot.coerceIn(0, visibleSize - 1)
+          runCatching { previewRequesters[clamped].requestFocus() }
+        }
+        pendingPreviewFocusSlot = -1
+      }
+    }
+
+    LaunchedEffect(returnFromTopBarTick) {
+      if (returnFromTopBarTick > lastTopBarTick) {
+        lastTopBarTick = returnFromTopBarTick
+        focusDockByAppId()
+      }
+    }
+
+    LaunchedEffect(state.homeResetTick) {
+      if (state.homeResetTick > lastHomeResetTick) {
+        lastHomeResetTick = state.homeResetTick
+        currentPage = 0
+        lastDockAppId = state.favoriteApps.firstOrNull()?.id
+        focusedZone = ThemedZone.DOCK
+        pendingDockFocusSlot = 0
+        dockFocusTick++
+      }
+    }
+
+    LaunchedEffect(isOverlayOpen) {
+      val closed = wasOverlayOpen && !isOverlayOpen
+      wasOverlayOpen = isOverlayOpen
+      if (closed) {
+        delay(60L)
+        if (focusedZone == ThemedZone.PREVIEW && hasPreviews) focusPreviewArea()
+        else focusDockByAppId()
+      }
+    }
+
+    LaunchedEffect(state.resumeFocusTick) {
+      if (state.resumeFocusTick > lastResumeTick) {
+        lastResumeTick = state.resumeFocusTick
+        if (!isOverlayOpen) {
+          delay(80L)
+          if (focusedZone == ThemedZone.PREVIEW && hasPreviews) focusPreviewArea()
+          else focusDockByAppId()
+        }
+      }
+    }
+
+    val showingPreviewHero = focusedZone == ThemedZone.PREVIEW && activePreview != null
+    val heroKicker =
+      when {
+        isCameraMode -> "ВИДЕОНАБЛЮДЕНИЕ"
+        showingPreviewHero -> "СМОТРЕТЬ В ${(settledApp?.title ?: "").uppercase(Locale.getDefault())}"
+        previews.isNotEmpty() -> "ТВОИ РЕКОМЕНДАЦИИ"
+        else -> "ПРИЛОЖЕНИЕ"
+      }
+    val heroTitle =
+      when {
+        isCameraMode -> state.activeCameraEntry?.title?.takeIf { it.isNotBlank() } ?: "Камеры"
+        showingPreviewHero -> activePreview!!.title
+        else -> settledApp?.title ?: "PlayStatoon"
+      }
+    val heroSubtitle =
+      when {
+        isCameraMode -> "Прямой эфир с камер наблюдения"
+        showingPreviewHero -> activePreview!!.subtitle
+        else -> appHeroSubtitle(settledApp)
+      }
+
+    val openHeroAction = {
+      when {
+        isCameraMode -> onOpenCameraFullscreen()
+        showingPreviewHero && activePreview != null -> onPreviewActivated(activePreview)
+        settledApp != null -> onAppActivated(settledApp)
+        else -> Unit
+      }
+    }
+
+    val iconSize = if (isCompact) 44.dp else 54.dp
+
+    Column(
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+      // 1. Top row: Bare PS5 square app strip on left + crisp clock & weather on right
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f).focusGroup(),
+          horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp),
+          verticalAlignment = Alignment.Top,
+        ) {
+          pageItems.forEachIndexed { slot, app ->
+            key(app.id) {
+              PlayStatoonAppIconTile(
+                app = app,
+                iconSize = iconSize,
+                isSettled = app.id == settledApp?.id,
+                onFocused = {
+                  focusedZone = ThemedZone.DOCK
+                  lastDockAppId = app.id
+                  lastDockSlot = slot
+                  onAppFocused(app)
+                },
+                onClick = { onAppActivated(app) },
+                onLongClick = { onOpenTileConfig(app) },
+                modifier =
+                  Modifier.focusRequester(dockRequesters[slot])
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                      when (keyEvent.key) {
+                        Key.DirectionUp -> {
+                          runCatching { appsTabFocusRequester.requestFocus() }
+                          true
+                        }
+                        Key.DirectionDown -> {
+                          if (hasPreviews) focusPreviewArea()
+                          else focusQuickInputs(slot)
+                          true
+                        }
+                        Key.DirectionLeft -> {
+                          if (slot == 0 && currentPage > 0) {
+                            currentPage--
+                            pendingDockFocusSlot = favoritePages[currentPage].lastIndex
+                            dockFocusTick++
+                            true
+                          } else {
+                            false
+                          }
+                        }
+                        Key.DirectionRight -> {
+                          val showAdd = currentPage == totalPages - 1 && pageItems.size < maxDockPerPage
+                          if (slot == pageItems.lastIndex && currentPage < totalPages - 1 && !showAdd) {
+                            currentPage++
+                            pendingDockFocusSlot = 0
+                            dockFocusTick++
+                            true
+                          } else {
+                            false
+                          }
+                        }
+                        else -> false
+                      }
+                    }
+                    .testTag("ps_dock_${app.id}"),
+              )
+            }
+          }
+          if (currentPage == totalPages - 1 && pageItems.size < maxDockPerPage) {
+            Box(
+              modifier =
+                Modifier.size(iconSize)
+                  .clip(RoundedCornerShape(14.dp))
+                  .background(Color.White.copy(alpha = 0.08f))
+                  .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                  .clickable(onClick = onOpenAddTile)
+                  .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (keyEvent.key) {
+                      Key.DirectionUp -> {
+                        runCatching { appsTabFocusRequester.requestFocus() }
+                        true
+                      }
+                      Key.DirectionDown -> {
+                        if (hasPreviews) focusPreviewArea() else focusQuickInputs(pageItems.size)
+                        true
+                      }
+                      else -> false
+                    }
+                  },
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.Rounded.Add, contentDescription = "Добавить", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+          }
+        }
+
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 12.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!state.isWifiConnected) {
+              Icon(
+                imageVector = Icons.Rounded.WifiOff,
+                contentDescription = "Нет подключения по Wi-Fi",
+                tint = Color(0xFFEF4444),
+                modifier = Modifier.size(16.dp),
+              )
+            }
+            Text(
+              text = timeText,
+              color = Color.White,
+              fontSize = if (isCompact) 22.sp else 28.sp,
+              fontWeight = FontWeight.Light,
+              letterSpacing = (-0.5).sp,
+            )
+          }
+          Text(
+            text = weatherLine,
+            color = Color.White.copy(alpha = 0.70f),
+            fontSize = 11.5.sp,
+            maxLines = 1,
+          )
+        }
+      }
+
+      // 2. Left-aligned Dynamic Hero Info Block + hollow pill button "Открыть"
+      AnimatedContent(
+        targetState = Triple(heroKicker, heroTitle, heroSubtitle),
+        transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
+        label = "ps_hero_text",
+        modifier = Modifier.fillMaxWidth(0.62f).padding(vertical = 4.dp),
+      ) { (kicker, title, subtitle) ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = kicker,
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.2.sp,
+            maxLines = 1,
+          )
+          Text(
+            text = title,
+            color = Color.White,
+            fontSize = if (isCompact) 24.sp else 36.sp,
+            lineHeight = if (isCompact) 28.sp else 40.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.6).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (subtitle.isNotBlank()) {
+            Text(
+              text = subtitle,
+              color = Color.White.copy(alpha = 0.76f),
+              fontSize = if (isCompact) 12.sp else 14.5.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          Surface(
+            shape = RoundedCornerShape(50),
+            color = Color(0x5A121826),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
+            modifier =
+              Modifier.height(40.dp)
+                .focusProperties { canFocus = false }
+                .clickable(onClick = openHeroAction)
+                .testTag("ps_hero_open_button"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 18.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Открыть",
+                color = Color.White,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+        }
+      }
+
+      // 3. Bottom 3-Card Full-Bleed Preview Row (hidden cleanly when app has no previews)
+      if (isCameraMode) {
+        CameraPreviewHero(
+          cameraResolution = state.cameraResolution,
+          activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+          activeCameraIndex = state.activeCameraIndex,
+          selectedCameraCount = state.selectedCameras.size,
+          hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+          suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+          enterCarouselTick = cameraEnterTick.intValue,
+          restoreCarouselTick = cameraRestoreTick.intValue,
+          onOpenFullscreen = onOpenCameraFullscreen,
+          onRetry = onRetryCamera,
+          onPrevCamera = onPrevCamera,
+          onNextCamera = onNextCamera,
+          onNavigateUpToTopBar = { focusDockByAppId() },
+          onReturnToDock = { focusQuickInputs(lastDockSlot) },
+          onHomeBack = onHomeBack,
+          onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+          isCompact = isCompact,
+        )
+      } else if (state.isCarouselLoading) {
+        Row(
+          modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp),
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          repeat(visibleCardCount) {
+            Box(
+              modifier =
+                Modifier.weight(1f)
+                  .fillMaxHeight()
+                  .background(Color(0x55121B2E), RoundedCornerShape(14.dp))
+                  .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            )
+          }
+        }
+      } else if (previews.isNotEmpty()) {
+        val windowSlice = previews.drop(previewWindowStart).take(visibleCardCount)
+        Row(
+          modifier = Modifier.fillMaxWidth().focusGroup(),
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          windowSlice.forEachIndexed { slot, preview ->
+            val globalIndex = previewWindowStart + slot
+            key(slot) {
+              PlayStatoonPreviewCard(
+                preview = preview,
+                isCompact = isCompact,
+                onFocused = {
+                  focusedZone = ThemedZone.PREVIEW
+                  previewFocusedIndex = globalIndex
+                  onPreviewFocused(preview.id)
+                },
+                onClick = { onPreviewActivated(preview) },
+                modifier =
+                  Modifier.weight(1f)
+                    .focusRequester(previewRequesters[slot])
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                      when (keyEvent.key) {
+                        Key.DirectionUp -> {
+                          focusDockByAppId()
+                          true
+                        }
+                        Key.DirectionDown -> {
+                          focusQuickInputs(slot)
+                          true
+                        }
+                        Key.DirectionRight -> {
+                          if (globalIndex < previews.lastIndex) {
+                            previewFocusedIndex = globalIndex + 1
+                            if (slot == visibleCardCount - 1 && previewWindowStart + visibleCardCount < previews.size) {
+                              previewWindowStart++
+                              pendingPreviewFocusSlot = slot
+                              previewFocusTick++
+                            } else {
+                              pendingPreviewFocusSlot = (slot + 1).coerceAtMost(windowSlice.lastIndex)
+                              previewFocusTick++
+                            }
+                          }
+                          true
+                        }
+                        Key.DirectionLeft -> {
+                          if (globalIndex > 0) {
+                            previewFocusedIndex = globalIndex - 1
+                            if (slot == 0 && previewWindowStart > 0) {
+                              previewWindowStart--
+                              pendingPreviewFocusSlot = 0
+                              previewFocusTick++
+                            } else {
+                              pendingPreviewFocusSlot = (slot - 1).coerceAtLeast(0)
+                              previewFocusTick++
+                            }
+                          }
+                          true
+                        }
+                        else -> false
+                      }
+                    }
+                    .testTag("ps_preview_card_$slot"),
+              )
+            }
+          }
+          repeat((visibleCardCount - windowSlice.size).coerceAtLeast(0)) {
+            Spacer(modifier = Modifier.weight(1f))
+          }
+        }
+      }
+
+      // 4. Bottom PS5 Control Center Pills (expanded tall cards when app has no previews!)
+      quickInputsSlot(
+        {
+          if (hasPreviews) focusPreviewArea()
+          else focusDockByAppId()
+        },
+        !hasPreviews,
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlayStatoonAppIconTile(
+  app: AppItem,
+  iconSize: Dp,
+  isSettled: Boolean,
+  onFocused: () -> Unit,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val coroutineScope = rememberCoroutineScope()
+  var longPressJob by remember { mutableStateOf<Job?>(null) }
+  var longPressTriggered by remember { mutableStateOf(false) }
+  var sawSelectDown by remember { mutableStateOf(false) }
+
+  val scale by animateFloatAsState(
+    targetValue = if (active) 1.18f else 1f,
+    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+    label = "ps_icon_scale",
+  )
+  val focusProgress = animateFloatAsState(
+    targetValue = if (active) 1f else 0f,
+    animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+    label = "ps_icon_halo",
+  )
+  val shape = RoundedCornerShape(14.dp)
+
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = modifier.widthIn(min = iconSize).zIndex(if (active) 3f else 0f),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(iconSize)
+          .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+          }
+          .clip(shape)
+          .border(
+            width = if (isSettled && !active) 1.5.dp else 1.dp,
+            color = if (isSettled && !active) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
+            shape = shape,
+          )
+          .onFocusChanged {
+            isFocused = it.isFocused
+            if (it.isFocused) {
+              onFocused()
+            } else {
+              longPressJob?.cancel()
+              longPressTriggered = false
+              sawSelectDown = false
+            }
+          }
+          .pointerInput(app.id) {
+            awaitPointerEventScope {
+              while (true) {
+                val event = awaitPointerEvent()
+                when (event.type) {
+                  PointerEventType.Enter -> {
+                    isHovered = true
+                    onFocused()
+                  }
+                  PointerEventType.Exit -> isHovered = false
+                  else -> Unit
+                }
+              }
+            }
+          }
+          .onPreviewKeyEvent { keyEvent ->
+            val key = keyEvent.key
+            val isSelect =
+              key == Key.DirectionCenter ||
+                key == Key.Enter ||
+                key == Key.NumPadEnter ||
+                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+            when {
+              isSelect && keyEvent.type == KeyEventType.KeyDown -> {
+                if (!sawSelectDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  sawSelectDown = true
+                  longPressTriggered = false
+                  longPressJob?.cancel()
+                  longPressJob = coroutineScope.launch {
+                    delay(480L)
+                    if (!longPressTriggered) {
+                      longPressTriggered = true
+                      onLongClick()
+                    }
+                  }
+                } else if (keyEvent.nativeKeyEvent.repeatCount >= 4 && !longPressTriggered) {
+                  longPressJob?.cancel()
+                  longPressTriggered = true
+                  onLongClick()
+                }
+                true
+              }
+              isSelect && keyEvent.type == KeyEventType.KeyUp -> {
+                longPressJob?.cancel()
+                val wasDown = sawSelectDown
+                sawSelectDown = false
+                if (longPressTriggered) longPressTriggered = false
+                else if (wasDown) onClick()
+                true
+              }
+              keyEvent.type == KeyEventType.KeyDown &&
+                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU -> {
+                longPressJob?.cancel()
+                onLongClick()
+                true
+              }
+              else -> false
+            }
+          }
+          .combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+          ),
+    ) {
+      SquareAppIconArtwork(app = app, cornerRadius = 14.dp, modifier = Modifier.fillMaxSize())
+      FocusHighlightOverlay(
+        focusProgressState = focusProgress,
+        cornerRadius = 14.dp,
+        accentColor = Color(0xFFDBEAFE),
+        borderColor = Color.White,
+        borderWidth = 2.5.dp,
+        focusFillColor = Color.White.copy(alpha = 0.08f),
+        outerHaloColor = Color(0x8893C5FD),
+      )
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    if (active) {
+      Text(
+        text = app.title,
+        color = Color.White,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 96.dp),
+      )
+    } else {
+      Spacer(modifier = Modifier.height(14.dp))
+    }
+  }
+}
+
+@Composable
+private fun PlayStatoonPreviewCard(
+  preview: PreviewItem,
+  isCompact: Boolean,
+  onFocused: () -> Unit,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scale by animateFloatAsState(
+    targetValue = if (active) 1.045f else 1f,
+    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+    label = "ps_card_scale",
+  )
+  val focusProgress = animateFloatAsState(
+    targetValue = if (active) 1f else 0f,
+    animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+    label = "ps_card_focus",
+  )
+  val shape = RoundedCornerShape(14.dp)
+  val cardHeight = if (isCompact) 96.dp else 132.dp
+  val scrim = remember {
+    Brush.verticalGradient(
+      0f to Color.Transparent,
+      0.42f to Color(0x28050810),
+      1f to Color(0xD8050810),
+    )
+  }
+
+  Box(
+    modifier =
+      modifier
+        .height(cardHeight)
+        .zIndex(if (active) 2f else 0f)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .clip(shape)
+        .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (it.isFocused) onFocused()
+        }
+        .pointerInput(preview.id) {
+          awaitPointerEventScope {
+            while (true) {
+              val event = awaitPointerEvent()
+              when (event.type) {
+                PointerEventType.Enter -> {
+                  isHovered = true
+                  onFocused()
+                }
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+  ) {
+    PreviewCardBackdrop(preview = preview, modifier = Modifier.fillMaxSize())
+    Box(modifier = Modifier.fillMaxSize().background(scrim))
+    Column(
+      modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = preview.title,
+        color = Color.White,
+        fontSize = if (isCompact) 11.5.sp else 13.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = preview.subtitle,
+        color = Color.White.copy(alpha = 0.72f),
+        fontSize = 10.5.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    FocusHighlightOverlay(
+      focusProgressState = focusProgress,
+      cornerRadius = 14.dp,
+      accentColor = Color(0xFFDBEAFE),
+      borderColor = Color.White,
+      borderWidth = 2.5.dp,
+      focusFillColor = Color.White.copy(alpha = 0.05f),
+      outerHaloColor = Color(0x7093C5FD),
+    )
+  }
+}
