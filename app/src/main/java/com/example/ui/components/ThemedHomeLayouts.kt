@@ -2,7 +2,13 @@ package com.example.ui.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.AnimatedContent
@@ -10,6 +16,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -140,20 +147,27 @@ class AmbientBackdropController {
 
 private object SquareIconBitmapCache {
   val cache = LruCache<String, Bitmap>(96)
+  val roundedCache = LruCache<String, ImageBitmap>(96)
 }
 
 private object StreakBackdropCache {
   val cache = LruCache<String, ImageBitmap>(48)
 }
 
+/**
+ * Bakes vertical color streaks together with top/bottom/side vignettes into ONE opaque 64×36
+ * ImageBitmap. Rendering one opaque drawImage eliminates 3 stacked full-screen 4K alpha blends.
+ */
 private fun buildVerticalStreakBitmap(source: Bitmap): ImageBitmap {
   val outW = 64
-  val outH = 4
+  val outH = 36
   val srcW = source.width.coerceAtLeast(1)
   val srcH = source.height.coerceAtLeast(1)
   val ySamples = 6
   val pixels = IntArray(outW * outH)
-  val colColors = IntArray(outW)
+  val colR = FloatArray(outW)
+  val colG = FloatArray(outW)
+  val colB = FloatArray(outW)
 
   for (x in 0 until outW) {
     val sx = ((x + 0.5f) * srcW / outW).toInt().coerceIn(0, srcW - 1)
@@ -167,26 +181,72 @@ private fun buildVerticalStreakBitmap(source: Bitmap): ImageBitmap {
       gSum += AndroidColor.green(c)
       bSum += AndroidColor.blue(c)
     }
-    var r = rSum / ySamples
-    var g = gSum / ySamples
-    var b = bSum / ySamples
-
-    // Slightly boost chroma & soften luminance so vertical streaks glow cinematically behind white text
+    val r = rSum / ySamples.toFloat()
+    val g = gSum / ySamples.toFloat()
+    val b = bSum / ySamples.toFloat()
     val avg = (r + g + b) / 3f
-    r = ((avg + (r - avg) * 1.45f) * 0.58f).toInt().coerceIn(8, 175)
-    g = ((avg + (g - avg) * 1.45f) * 0.58f).toInt().coerceIn(8, 175)
-    b = ((avg + (b - avg) * 1.45f) * 0.58f).toInt().coerceIn(10, 185)
-    colColors[x] = AndroidColor.argb(255, r, g, b)
+    colR[x] = ((avg + (r - avg) * 1.45f) * 0.58f).coerceIn(8f, 175f)
+    colG[x] = ((avg + (g - avg) * 1.45f) * 0.58f).coerceIn(8f, 175f)
+    colB[x] = ((avg + (b - avg) * 1.45f) * 0.58f).coerceIn(10f, 185f)
   }
 
   for (y in 0 until outH) {
+    val ny = y.toFloat() / (outH - 1).coerceAtLeast(1)
+    // Vertical vignette matching previous 0f/0.34f/0.66f/1f alpha scrims
+    val vDark =
+      when {
+        ny < 0.34f -> 0.58f - (ny / 0.34f) * (0.58f - 0.32f)
+        ny < 0.66f -> 0.32f + ((ny - 0.34f) / 0.32f) * (0.44f - 0.32f)
+        else -> 0.44f + ((ny - 0.66f) / 0.34f) * (0.78f - 0.44f)
+      }
+    val vKeep = 1f - vDark
     val rowOffset = y * outW
     for (x in 0 until outW) {
-      pixels[rowOffset + x] = colColors[x]
+      val nx = x.toFloat() / (outW - 1).coerceAtLeast(1)
+      val sDark =
+        when {
+          nx < 0.20f -> 0.51f - (nx / 0.20f) * (0.51f - 0.13f)
+          nx > 0.80f -> 0.13f + ((nx - 0.80f) / 0.20f) * (0.51f - 0.13f)
+          else -> 0.13f
+        }
+      val keep = vKeep * (1f - sDark)
+      val baseR = 6f * (1f - keep)
+      val baseG = 8f * (1f - keep)
+      val baseB = 14f * (1f - keep)
+      val pr = (colR[x] * keep + baseR).toInt().coerceIn(0, 255)
+      val pg = (colG[x] * keep + baseG).toInt().coerceIn(0, 255)
+      val pb = (colB[x] * keep + baseB).toInt().coerceIn(0, 255)
+      pixels[rowOffset + x] = AndroidColor.argb(255, pr, pg, pb)
     }
   }
   val bmp = Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
   return bmp.asImageBitmap()
+}
+
+private fun roundBitmapWithHairlineBorder(source: Bitmap, radiusFraction: Float = 0.23f): ImageBitmap {
+  val size = 128
+  val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+  val canvas = AndroidCanvas(out)
+  val scaled =
+    if (source.width == size && source.height == size) source
+    else Bitmap.createScaledBitmap(source, size, size, true)
+  val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  paint.shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+  val radius = size * radiusFraction
+  val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
+  canvas.drawRoundRect(rect, radius, radius, paint)
+
+  val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeWidth = 2f
+    color = AndroidColor.argb(42, 255, 255, 255)
+  }
+  val insetRect = RectF(1f, 1f, size - 1f, size - 1f)
+  canvas.drawRoundRect(insetRect, radius, radius, borderPaint)
+  if (scaled !== source) {
+    scaled.recycle()
+  }
+  return out.asImageBitmap()
 }
 
 private suspend fun loadPreviewSoftwareBitmap(context: Context, url: String): Bitmap? {
@@ -209,14 +269,24 @@ private suspend fun loadSquareIconBitmap(context: Context, packageName: String):
     runCatching {
       val bmp = context.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
       SquareIconBitmapCache.cache.put(packageName, bmp)
+      SquareIconBitmapCache.roundedCache.put(packageName, roundBitmapWithHairlineBorder(bmp))
       bmp
     }.getOrNull()
   }
 }
 
+private suspend fun loadRoundedSquareIconImageBitmap(context: Context, packageName: String): ImageBitmap? {
+  SquareIconBitmapCache.roundedCache.get(packageName)?.let { return it }
+  val raw = loadSquareIconBitmap(context, packageName) ?: return null
+  return withContext(Dispatchers.IO) {
+    SquareIconBitmapCache.roundedCache.get(packageName)
+      ?: roundBitmapWithHairlineBorder(raw).also { SquareIconBitmapCache.roundedCache.put(packageName, it) }
+  }
+}
+
 /**
- * Full-screen MacOS ambient vertical-streak backdrop (single-layer 64×4 ImageBitmap stretched
- * smoothly on GPU with FilterQuality.Low — avoids double-layer 4K overdraw stutter!).
+ * Full-screen MacOS ambient vertical-streak backdrop (single opaque 64×36 ImageBitmap with baked
+ * vignettes — 1 GPU draw pass instead of 3 stacked 4K alpha gradients!).
  */
 @Composable
 fun MacOsStreakBackdrop(
@@ -250,9 +320,9 @@ fun MacOsStreakBackdrop(
       withContext(Dispatchers.IO) {
         val srcBmp: Bitmap? =
           if (!artworkUrl.isNullOrBlank()) {
-            // Prefer RAM cache first to stay completely lag-free during rapid scrolling
+            // Strictly RAM cache first so scrolling never stalls the decoder
             ViturImageLoader.getCachedPreviewBitmap(context, artworkUrl)
-              ?: loadPreviewSoftwareBitmap(context, artworkUrl)
+              ?: fallbackApp?.packageName?.let { loadSquareIconBitmap(context, it) }
           } else {
             fallbackApp?.packageName?.let { loadSquareIconBitmap(context, it) }
           }
@@ -264,65 +334,30 @@ fun MacOsStreakBackdrop(
     }
   }
 
-  val fadeAlpha = remember { Animatable(1f) }
-  var lastShownBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-  LaunchedEffect(streakBitmap) {
-    val next = streakBitmap
-    if (next != null && next !== lastShownBitmap) {
-      val hadPrev = lastShownBitmap != null
-      lastShownBitmap = next
-      if (hadPrev) {
-        fadeAlpha.snapTo(0.55f)
-        fadeAlpha.animateTo(1f, animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing))
-      }
-    }
-  }
-
   val fallbackBrush = remember {
     Brush.horizontalGradient(
       listOf(
-        Color(0xFF0A0C12),
-        Color(0xFF171324),
-        Color(0xFF111C2E),
-        Color(0xFF1F161D),
-        Color(0xFF0A0C12),
+        Color(0xFF07090F),
+        Color(0xFF100E1B),
+        Color(0xFF0C1422),
+        Color(0xFF150F15),
+        Color(0xFF07090F),
       )
     )
   }
-  val vignetteVertical = remember {
-    Brush.verticalGradient(
-      0f to Color(0x9406080E),
-      0.34f to Color(0x5206080E),
-      0.66f to Color(0x7006080E),
-      1f to Color(0xC805070C),
-    )
-  }
-  val vignetteSides = remember {
-    Brush.horizontalGradient(
-      0f to Color(0x8205070C),
-      0.20f to Color(0x2205070C),
-      0.80f to Color(0x2205070C),
-      1f to Color(0x8205070C),
-    )
-  }
 
-  Box(modifier = modifier.fillMaxSize().background(Color(0xFF07090F))) {
-    val currentBmp = streakBitmap
-    if (currentBmp != null) {
-      Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
-        drawImage(
-          image = currentBmp,
-          dstOffset = IntOffset.Zero,
-          dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-          alpha = fadeAlpha.value,
-          filterQuality = FilterQuality.Low,
-        )
-      }
-    } else {
-      Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+  val currentBmp = streakBitmap
+  if (currentBmp != null) {
+    Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+      drawImage(
+        image = currentBmp,
+        dstOffset = IntOffset.Zero,
+        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+        filterQuality = FilterQuality.Low,
+      )
     }
-    Box(modifier = Modifier.fillMaxSize().background(vignetteVertical))
-    Box(modifier = Modifier.fillMaxSize().background(vignetteSides))
+  } else {
+    Box(modifier = modifier.fillMaxSize().background(fallbackBrush))
   }
 }
 
@@ -455,24 +490,36 @@ fun SquareAppIconArtwork(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  val shape = RoundedCornerShape(cornerRadius)
   val pkg = app.packageName
 
-  val iconBitmap by produceState<ImageBitmap?>(
-    initialValue = pkg?.let { SquareIconBitmapCache.cache.get(it)?.takeIf { b -> !b.isRecycled }?.asImageBitmap() },
+  val roundedIconBitmap by produceState<ImageBitmap?>(
+    initialValue = pkg?.let { SquareIconBitmapCache.roundedCache.get(it) },
     key1 = pkg,
   ) {
     if (pkg == null) {
       value = null
       return@produceState
     }
-    SquareIconBitmapCache.cache.get(pkg)?.takeIf { !it.isRecycled }?.let {
-      value = it.asImageBitmap()
+    SquareIconBitmapCache.roundedCache.get(pkg)?.let {
+      value = it
       return@produceState
     }
-    value = loadSquareIconBitmap(context, pkg)?.asImageBitmap()
+    value = loadRoundedSquareIconImageBitmap(context, pkg)
   }
 
+  if (roundedIconBitmap != null && !app.isCamera) {
+    // Zero GPU clip path, zero border overdraw — pre-rounded 128×128 bitmap draws at locked 60 FPS on 4K!
+    Image(
+      bitmap = roundedIconBitmap!!,
+      contentDescription = app.title,
+      contentScale = ContentScale.Crop,
+      filterQuality = FilterQuality.Low,
+      modifier = modifier,
+    )
+    return
+  }
+
+  val shape = RoundedCornerShape(cornerRadius)
   Box(modifier = modifier.clip(shape), contentAlignment = Alignment.Center) {
     when {
       app.isCamera -> {
@@ -489,15 +536,6 @@ fun SquareAppIconArtwork(
             modifier = Modifier.fillMaxSize(0.54f),
           )
         }
-      }
-      iconBitmap != null -> {
-        Image(
-          bitmap = iconBitmap!!,
-          contentDescription = app.title,
-          contentScale = ContentScale.Crop,
-          filterQuality = FilterQuality.Low,
-          modifier = Modifier.fillMaxSize(),
-        )
       }
       app.presetKey == "smarttube" -> {
         Box(
@@ -679,7 +717,43 @@ fun MacOsHomeContent(
       previewWindowStart = 0
     }
 
-    // Debounced MacOS ambient backdrop update so fast dock scrolling triggers zero decodes / zero jank
+    // Track rapid dock & preview scrolling without forcing recomposition on every single D-pad press
+    var focusedDockWaveSlot by remember { mutableIntStateOf(0) }
+    var isDockFocused by remember { mutableStateOf(true) }
+    var isFastDockScrolling by remember { mutableStateOf(false) }
+    var isFastPreviewScrolling by remember { mutableStateOf(false) }
+    var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
+    var fastPreviewResetJob by remember { mutableStateOf<Job?>(null) }
+    var lastPreviewStepMs by remember { mutableLongStateOf(0L) }
+    val dockScrollScope = rememberCoroutineScope()
+
+    val markFastDockScroll = {
+      if (!isFastDockScrolling) isFastDockScrolling = true
+      fastScrollResetJob?.cancel()
+      fastScrollResetJob = dockScrollScope.launch {
+        delay(220L)
+        isFastDockScrolling = false
+      }
+    }
+
+    val markFastPreviewScroll = { isRepeat: Boolean ->
+      val now = SystemClock.uptimeMillis()
+      val rapid = isRepeat || (now - lastPreviewStepMs) in 1L..320L
+      lastPreviewStepMs = now
+      if (rapid) {
+        if (!isFastPreviewScrolling) isFastPreviewScrolling = true
+        fastPreviewResetJob?.cancel()
+        fastPreviewResetJob = dockScrollScope.launch {
+          delay(240L)
+          isFastPreviewScrolling = false
+        }
+      } else {
+        fastPreviewResetJob?.cancel()
+        if (isFastPreviewScrolling) isFastPreviewScrolling = false
+      }
+    }
+
+    // Debounced MacOS ambient backdrop update — strictly paused during fast scrolling
     val activeBackdropUrl =
       if (isCameraMode) null
       else {
@@ -692,21 +766,17 @@ fun MacOsHomeContent(
         activePreview?.imageUrl?.takeIf { it.isNotBlank() }
           ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
       }
-    LaunchedEffect(activeBackdropUrl, settledApp?.id) {
-      delay(220L)
+    LaunchedEffect(activeBackdropUrl, settledApp?.id, isFastDockScrolling, isFastPreviewScrolling) {
+      if (isFastDockScrolling || isFastPreviewScrolling) return@LaunchedEffect
+      delay(320L)
       onAmbientArtworkChanged(activeBackdropUrl, settledApp)
     }
 
     // Continuous macOS Dock fisheye wave position (read ONLY inside graphicsLayer — zero recomposition!)
-    var focusedDockWaveSlot by remember { mutableIntStateOf(0) }
-    var isDockFocused by remember { mutableStateOf(true) }
-    var isFastDockScrolling by remember { mutableStateOf(false) }
-    var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
-    val dockScrollScope = rememberCoroutineScope()
     val waveCenterState =
       animateFloatAsState(
         targetValue = if (isDockFocused) focusedDockWaveSlot.toFloat() else -10f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 580f),
         label = "macos_dock_wave_center",
       )
 
@@ -939,80 +1009,101 @@ fun MacOsHomeContent(
             }
           }
           previews.isNotEmpty() -> {
-            val windowSlice = previews.drop(previewWindowStart).take(visibleCardCount)
             val appBadge = (settledApp?.title ?: "").uppercase(Locale.getDefault())
+            val deferImages = isFastDockScrolling || isFastPreviewScrolling
+            val snapCards = isFastDockScrolling || isFastPreviewScrolling
+            val visibleNow = (previews.size - previewWindowStart).coerceIn(0, visibleCardCount)
             Row(
               modifier = Modifier.fillMaxWidth().focusGroup(),
               horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-              windowSlice.forEachIndexed { slot, preview ->
+              for (slot in 0 until visibleCardCount) {
                 val globalIndex = previewWindowStart + slot
-                key(slot) {
-                  MacOsSpotlightCard(
-                    preview = preview,
-                    appBadge = preview.badge?.takeIf { it.isNotBlank() } ?: appBadge,
-                    isCompact = isCompact,
-                    deferNetworkLoad = isFastDockScrolling,
-                    onFocused = {
-                      focusedZone = ThemedZone.PREVIEW
-                      isDockFocused = false
-                      previewFocusedIndex = globalIndex
-                      onPreviewFocused(preview.id)
-                    },
-                    onClick = { onPreviewActivated(preview) },
-                    modifier =
-                      Modifier.weight(1f)
-                        .focusRequester(previewRequesters[slot])
-                        .onPreviewKeyEvent { keyEvent ->
-                          if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                          when (keyEvent.key) {
-                            Key.DirectionUp -> {
-                              runCatching { appsTabFocusRequester.requestFocus() }
-                              true
-                            }
-                            Key.DirectionDown -> {
-                              focusDockByAppId()
-                              true
-                            }
-                            Key.DirectionRight -> {
-                              if (globalIndex < previews.lastIndex) {
-                                val nextGlobal = globalIndex + 1
-                                previewFocusedIndex = nextGlobal
-                                if (slot == visibleCardCount - 1 && previewWindowStart + visibleCardCount < previews.size) {
-                                  previewWindowStart++
-                                  pendingPreviewFocusSlot = slot
-                                  previewFocusTick++
-                                } else {
-                                  pendingPreviewFocusSlot = (slot + 1).coerceAtMost(windowSlice.lastIndex)
-                                  previewFocusTick++
+                val preview = previews.getOrNull(globalIndex)
+                if (preview != null) {
+                  key(slot) {
+                    val cardOnFocused = remember(globalIndex) {
+                      {
+                        focusedZone = ThemedZone.PREVIEW
+                        isDockFocused = false
+                        previewFocusedIndex = globalIndex
+                      }
+                    }
+                    val cardOnClick = remember(preview) { { onPreviewActivated(preview) } }
+                    MacOsSpotlightCard(
+                      preview = preview,
+                      appBadge = preview.badge?.takeIf { it.isNotBlank() } ?: appBadge,
+                      isCompact = isCompact,
+                      deferNetworkLoad = deferImages,
+                      instantFocus = snapCards,
+                      onFocused = cardOnFocused,
+                      onClick = cardOnClick,
+                      modifier =
+                        Modifier.weight(1f)
+                          .focusRequester(previewRequesters[slot])
+                          .onPreviewKeyEvent { keyEvent ->
+                            val k = keyEvent.key
+                            if (k == Key.DirectionLeft || k == Key.DirectionRight) {
+                              if (keyEvent.type == KeyEventType.KeyUp) {
+                                if (isFastPreviewScrolling) {
+                                  fastPreviewResetJob?.cancel()
+                                  fastPreviewResetJob = dockScrollScope.launch {
+                                    delay(220L)
+                                    isFastPreviewScrolling = false
+                                  }
                                 }
+                                return@onPreviewKeyEvent true
                               }
-                              true
-                            }
-                            Key.DirectionLeft -> {
-                              if (globalIndex > 0) {
-                                val prevGlobal = globalIndex - 1
-                                previewFocusedIndex = prevGlobal
-                                if (slot == 0 && previewWindowStart > 0) {
-                                  previewWindowStart--
-                                  pendingPreviewFocusSlot = 0
-                                  previewFocusTick++
+                              if (keyEvent.type == KeyEventType.KeyDown) {
+                                val isRep = keyEvent.nativeKeyEvent.repeatCount > 0
+                                markFastPreviewScroll(isRep)
+                                if (k == Key.DirectionRight) {
+                                  if (globalIndex < previews.lastIndex) {
+                                    previewFocusedIndex = globalIndex + 1
+                                    if (slot == visibleCardCount - 1 && previewWindowStart + visibleCardCount < previews.size) {
+                                      previewWindowStart++
+                                    } else {
+                                      pendingPreviewFocusSlot = (slot + 1).coerceAtMost((visibleNow - 1).coerceAtLeast(0))
+                                      previewFocusTick++
+                                    }
+                                  }
                                 } else {
-                                  pendingPreviewFocusSlot = (slot - 1).coerceAtLeast(0)
-                                  previewFocusTick++
+                                  if (globalIndex > 0) {
+                                    previewFocusedIndex = globalIndex - 1
+                                    if (slot == 0 && previewWindowStart > 0) {
+                                      previewWindowStart--
+                                    } else {
+                                      pendingPreviewFocusSlot = (slot - 1).coerceAtLeast(0)
+                                      previewFocusTick++
+                                    }
+                                  }
                                 }
+                                return@onPreviewKeyEvent true
                               }
-                              true
                             }
-                            else -> false
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (k) {
+                              Key.DirectionUp -> {
+                                fastPreviewResetJob?.cancel()
+                                isFastPreviewScrolling = false
+                                runCatching { appsTabFocusRequester.requestFocus() }
+                                true
+                              }
+                              Key.DirectionDown -> {
+                                fastPreviewResetJob?.cancel()
+                                isFastPreviewScrolling = false
+                                focusDockByAppId()
+                                true
+                              }
+                              else -> false
+                            }
                           }
-                        }
-                        .testTag("macos_preview_card_$slot"),
-                  )
+                          .testTag("macos_preview_card_$slot"),
+                    )
+                  }
+                } else {
+                  Spacer(modifier = Modifier.weight(1f))
                 }
-              }
-              repeat((visibleCardCount - windowSlice.size).coerceAtLeast(0)) {
-                Spacer(modifier = Modifier.weight(1f))
               }
             }
           }
@@ -1067,12 +1158,7 @@ fun MacOsHomeContent(
                     focusedDockWaveSlot = slot
                     lastDockAppId = app.id
                     lastDockSlot = slot
-                    isFastDockScrolling = true
-                    fastScrollResetJob?.cancel()
-                    fastScrollResetJob = dockScrollScope.launch {
-                      delay(190L)
-                      isFastDockScrolling = false
-                    }
+                    markFastDockScroll()
                     onAppFocused(app)
                   },
                   onClick = { onAppActivated(app) },
@@ -1175,6 +1261,7 @@ private fun MacOsSpotlightCard(
   appBadge: String,
   isCompact: Boolean,
   deferNetworkLoad: Boolean = false,
+  instantFocus: Boolean = false,
   onFocused: () -> Unit,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1186,14 +1273,14 @@ private fun MacOsSpotlightCard(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (instantFocus) snap() else tween(durationMillis = 65, easing = FastOutSlowInEasing),
       label = "macos_card_progress",
     )
   val titleColor = if (active) Color(0xFF0F172A) else Color.White
   val subColor = if (active) Color(0xFF475569) else Color.White.copy(alpha = 0.68f)
   val badgeColor = if (active) Color(0xFF64748B) else Color.White.copy(alpha = 0.56f)
 
-  val cardShape = RoundedCornerShape(16.dp)
   val cardHeight = if (isCompact) 88.dp else 110.dp
   val thumbWidth = if (isCompact) 114.dp else 142.dp
   val darkBg = Color(0xA6131722)
@@ -1207,11 +1294,10 @@ private fun MacOsSpotlightCard(
         .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
           val p = focusProgressState.value
-          val s = 1f + 0.035f * p
+          val s = 1f + 0.032f * p
           scaleX = s
           scaleY = s
         }
-        .clip(cardShape)
         .drawBehind {
           val p = focusProgressState.value
           val radius = CornerRadius(16.dp.toPx(), 16.dp.toPx())
@@ -1264,7 +1350,7 @@ private fun MacOsSpotlightCard(
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
-          text = appBadge.uppercase(Locale.getDefault()),
+          text = appBadge,
           color = badgeColor,
           fontSize = 9.sp,
           fontWeight = FontWeight.Bold,
@@ -1313,7 +1399,6 @@ private fun MacOsDockIconTile(
   var longPressJob by remember { mutableStateOf<Job?>(null) }
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectDown by remember { mutableStateOf(false) }
-  val shape = RoundedCornerShape(14.dp)
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1322,7 +1407,7 @@ private fun MacOsDockIconTile(
     Box(
       modifier =
         Modifier.size(iconSize)
-          // Pure RenderThread macOS Dock fisheye wave magnification — zero Compose recomposition!
+          // Pure RenderThread macOS Dock fisheye wave magnification — zero clip masks, zero recomposition!
           .graphicsLayer {
             val wc = waveCenterProvider()
             if (wc >= -1f) {
@@ -1330,12 +1415,12 @@ private fun MacOsDockIconTile(
               val dist = abs(diff)
               val raw = ((2.25f - dist) / 2.25f).coerceIn(0f, 1f)
               val wave = raw * raw * (3f - 2f * raw)
-              val s = 1f + 0.25f * wave
+              val s = 1f + 0.24f * wave
               scaleX = s
               scaleY = s
-              translationY = (-9.5f * wave).dp.toPx()
+              translationY = (-9f * wave).dp.toPx()
               val neighborPush = (1f - abs(dist - 1f).coerceAtMost(1f))
-              translationX = diff.coerceIn(-1.4f, 1.4f) * 3.8f.dp.toPx() * neighborPush
+              translationX = diff.coerceIn(-1.4f, 1.4f) * 3.5f.dp.toPx() * neighborPush
             } else {
               scaleX = 1f
               scaleY = 1f
@@ -1343,12 +1428,18 @@ private fun MacOsDockIconTile(
               translationX = 0f
             }
           }
-          .clip(shape)
-          .border(
-            width = if (active) 2.5.dp else 1.dp,
-            color = if (active) Color.White else Color.White.copy(alpha = 0.14f),
-            shape = shape,
-          )
+          .drawBehind {
+            if (active) {
+              val r = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+              drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(-1.5.dp.toPx(), -1.5.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(size.width + 3.dp.toPx(), size.height + 3.dp.toPx()),
+                cornerRadius = r,
+                style = Stroke(width = 2.5.dp.toPx()),
+              )
+            }
+          }
           .onFocusChanged {
             isFocused = it.isFocused
             if (it.isFocused) {

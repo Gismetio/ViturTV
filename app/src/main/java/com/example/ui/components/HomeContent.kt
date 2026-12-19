@@ -257,15 +257,18 @@ fun AeroTopBar(
         modifier = Modifier.testTag("settings_button"),
       )
 
+      val menuShape = remember(isMacOsStyle) { RoundedCornerShape(if (isMacOsStyle) 16.dp else 18.dp) }
+      val menuBorder =
+        remember(isMacOsStyle, colors.borderSubtle) {
+          BorderStroke(1.dp, if (isMacOsStyle) Color.White.copy(alpha = 0.18f) else colors.borderSubtle)
+        }
       DropdownMenu(
         expanded = showSettingsMenu,
         onDismissRequest = { showSettingsMenu = false },
-        shape = RoundedCornerShape(if (isMacOsStyle) 16.dp else 18.dp),
+        shape = menuShape,
         containerColor = if (isMacOsStyle) Color(0xEB121622) else colors.surfaceElevated,
-        border = BorderStroke(1.dp, if (isMacOsStyle) Color.White.copy(alpha = 0.18f) else colors.borderSubtle),
-        modifier =
-          Modifier.clip(RoundedCornerShape(if (isMacOsStyle) 16.dp else 18.dp))
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+        border = menuBorder,
+        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
       ) {
         SettingsMenuRow(
           icon = Icons.Rounded.Settings,
@@ -365,19 +368,22 @@ private fun SettingsMenuRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
-      label = "settings_menu_row_focus",
-    )
-  val rowShape = RoundedCornerShape(10.dp)
+  val rowShape = remember { RoundedCornerShape(10.dp) }
+  val highlightBg = if (isMacOs) Color(0xF2EEF2F7) else colors.glowAccent.copy(alpha = 0.28f)
+  val highlightBorderColor = if (isMacOs) Color.White else colors.borderFocus
 
   Box(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(rowShape)
+        .then(
+          if (active) {
+            Modifier.background(highlightBg, rowShape)
+              .border(if (isMacOs) 1.dp else 1.5.dp, highlightBorderColor, rowShape)
+          } else {
+            Modifier
+          }
+        )
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -397,15 +403,6 @@ private fun SettingsMenuRow(
           onClick = onClick,
         ),
   ) {
-    FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
-      cornerRadius = 10.dp,
-      accentColor = if (isMacOs) Color.White else colors.glowAccent,
-      borderColor = if (isMacOs) Color.White else colors.borderFocus,
-      borderWidth = if (isMacOs) 1.dp else 2.dp,
-      focusFillColor = if (isMacOs) Color(0xF0EEF2F7) else colors.glowAccent.copy(alpha = 0.24f),
-      modifier = Modifier.matchParentSize(),
-    )
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,

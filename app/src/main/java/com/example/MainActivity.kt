@@ -295,9 +295,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   // settledApp still drives header and carousel updates after the user pauses.
   val state by
     remember(viewModel) {
-        viewModel.uiState.map { it.copy(focusedApp = null) }.distinctUntilChanged()
+        viewModel.uiState
+          .map { it.copy(focusedApp = null, focusedPreviewId = null) }
+          .distinctUntilChanged()
       }
-      .collectAsStateWithLifecycle(initialValue = viewModel.uiState.value.copy(focusedApp = null))
+      .collectAsStateWithLifecycle(
+        initialValue = viewModel.uiState.value.copy(focusedApp = null, focusedPreviewId = null)
+      )
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val colors = ViturTheme.colors

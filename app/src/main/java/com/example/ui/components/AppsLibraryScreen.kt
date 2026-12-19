@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -82,6 +83,7 @@ import kotlinx.coroutines.launch
 
 private val AppCardShape = RoundedCornerShape(14.dp)
 private val AppArtShape = RoundedCornerShape(10.dp)
+private val MacOsAppCardShape = RoundedCornerShape(20.dp)
 
 internal fun computeTargetSlotWhenMovingDownToNextPage(
   colIndex: Int,
@@ -207,19 +209,27 @@ fun AppsLibraryScreen(
     var isPageRedraw by remember { mutableStateOf(false) }
     var isFastScrolling by remember { mutableStateOf(false) }
     var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
+    var lastStepTimeMs by remember { mutableStateOf(0L) }
 
     fun markRepeatActivity(isRepeat: Boolean) {
-      if (isRepeat) {
-        isFastScrolling = true
+      val nowMs = SystemClock.uptimeMillis()
+      val isRapidTap = (nowMs - lastStepTimeMs) in 1L..280L
+      lastStepTimeMs = nowMs
+      if (isRepeat || isRapidTap) {
+        if (!isFastScrolling) {
+          isFastScrolling = true
+        }
         fastScrollResetJob?.cancel()
         fastScrollResetJob =
           coroutineScope.launch {
-            delay(150L)
+            delay(180L)
             isFastScrolling = false
           }
       } else {
         fastScrollResetJob?.cancel()
-        isFastScrolling = false
+        if (isFastScrolling) {
+          isFastScrolling = false
+        }
       }
     }
 
@@ -334,7 +344,14 @@ fun AppsLibraryScreen(
                               k == Key.DirectionUp ||
                               k == Key.DirectionDown
                           if (isDirectional && keyEvent.type == KeyEventType.KeyUp) {
-                            markRepeatActivity(false)
+                            if (isFastScrolling) {
+                              fastScrollResetJob?.cancel()
+                              fastScrollResetJob =
+                                coroutineScope.launch {
+                                  delay(180L)
+                                  isFastScrolling = false
+                                }
+                            }
                             return@onPreviewKeyEvent false
                           }
                           if (keyEvent.type == KeyEventType.KeyDown) {
@@ -528,9 +545,7 @@ private fun AppLibraryCard(
 
   val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
   val isMacOs = layoutTheme.isMacOsStyle
-  val themeCardShape = if (isMacOs) RoundedCornerShape(20.dp) else layoutTheme.cardShape
-  val themeCardCorner = if (isMacOs) 20.dp else layoutTheme.cardCornerRadius
-  val themeCardSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else themeCardCorner
+  val themeCardShape = if (isMacOs) MacOsAppCardShape else layoutTheme.cardShape
 
   Box(
     modifier =
@@ -538,23 +553,22 @@ private fun AppLibraryCard(
         .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
           val p = focusProgressState.value
-          val s = 1f + (if (isMacOs) 0.065f else 0.035f) * p
+          val s = 1f + (if (isMacOs) 0.05f else 0.035f) * p
           scaleX = s
           scaleY = s
-          translationY = (if (isMacOs) -3.dp else -1.5.dp).toPx() * p
+          translationY = (if (isMacOs) -2.dp else -1.5.dp).toPx() * p
         }
         .then(
           if (isMacOs) {
             Modifier.drawBehind {
-              val p = focusProgressState.value
-              if (p > 0.01f) {
+              if (active) {
                 val r = CornerRadius(20.dp.toPx(), 20.dp.toPx())
                 drawRoundRect(
-                  color = Color(0xF0EEF2F7).copy(alpha = 0.94f * p),
+                  color = Color(0xF0EEF2F7),
                   cornerRadius = r,
                 )
                 drawRoundRect(
-                  color = Color.White.copy(alpha = p),
+                  color = Color.White,
                   cornerRadius = r,
                   style = Stroke(width = 1.5.dp.toPx()),
                 )
@@ -650,13 +664,7 @@ private fun AppLibraryCard(
         SquareAppIconArtwork(
           app = app,
           cornerRadius = 18.dp,
-          modifier =
-            Modifier.size(72.dp)
-              .border(
-                width = 1.dp,
-                color = if (active) Color(0x220F172A) else Color.White.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(18.dp),
-              ),
+          modifier = Modifier.size(72.dp),
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -697,6 +705,9 @@ private fun AppLibraryCard(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         )
       }
+
+      val themeCardCorner = layoutTheme.cardCornerRadius
+      val themeCardSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else themeCardCorner
 
       NewYearSnowCap(
         cornerRadius = themeCardCorner,

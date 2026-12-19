@@ -231,10 +231,10 @@ fun AppVideoPreviewRow(
   LaunchedEffect(windowStart) {
     if (windowStart != prevWindowStart) {
       prevWindowStart = windowStart
-      isBlockRedraw = true
+      if (!isBlockRedraw) isBlockRedraw = true
       withFrameNanos {}
       withFrameNanos {}
-      isBlockRedraw = false
+      if (isBlockRedraw) isBlockRedraw = false
     }
   }
 
@@ -374,11 +374,13 @@ fun AppVideoPreviewRow(
     if (next.focusedIndex == localFocusedIndex && next.windowStart == windowStart) return
 
     val nowMs = SystemClock.uptimeMillis()
-    val isRapidTap = (nowMs - lastStepTimeMs) in 1L..320L
+    val isRapidTap = (nowMs - lastStepTimeMs) in 1L..380L
     lastStepTimeMs = nowMs
 
     if (isRepeat || isRapidTap) {
-      isFastScrolling = true
+      if (!isFastScrolling) {
+        isFastScrolling = true
+      }
       fastScrollSettleJob?.cancel()
       fastScrollSettleJob =
         coroutineScope.launch {
@@ -387,7 +389,9 @@ fun AppVideoPreviewRow(
         }
     } else {
       fastScrollSettleJob?.cancel()
-      isFastScrolling = false
+      if (isFastScrolling) {
+        isFastScrolling = false
+      }
     }
 
     val prevSlot = (localFocusedIndex - windowStart).coerceIn(0, visibleCount - 1)
@@ -424,7 +428,7 @@ fun AppVideoPreviewRow(
               onCarouselFocusChanged(it.hasFocus)
               if (!it.hasFocus) {
                 fastScrollSettleJob?.cancel()
-                isFastScrolling = false
+                if (isFastScrolling) isFastScrolling = false
               }
             }
             .pointerInput(previews.size, visibleCount) {
@@ -470,20 +474,20 @@ fun AppVideoPreviewRow(
                 when (key) {
                   Key.DirectionUp -> {
                     fastScrollSettleJob?.cancel()
-                    isFastScrolling = false
+                    if (isFastScrolling) isFastScrolling = false
                     onNavigateUpToTopBar()
                     true
                   }
                   Key.DirectionDown -> {
                     fastScrollSettleJob?.cancel()
-                    isFastScrolling = false
+                    if (isFastScrolling) isFastScrolling = false
                     onPreviewFocused(null)
                     onReturnToDock()
                     true
                   }
                   Key.Back -> {
                     fastScrollSettleJob?.cancel()
-                    isFastScrolling = false
+                    if (isFastScrolling) isFastScrolling = false
                     onPreviewFocused(null)
                     onHomeBack()
                     true
