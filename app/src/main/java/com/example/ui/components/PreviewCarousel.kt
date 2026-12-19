@@ -195,10 +195,19 @@ fun AppVideoPreviewRow(
 
   val context = LocalContext.current
   val visibleCount = if (isCompact) 2 else 3
-  val coroutineScope = rememberCoroutineScope()
-  var fastScrollSettleJob by remember { mutableStateOf<Job?>(null) }
   var isFastScrolling by remember { mutableStateOf(false) }
-  var lastStepTimeMs by remember { mutableStateOf(0L) }
+  val lastStepTimeMsRef = remember { longArrayOf(0L) }
+
+  LaunchedEffect(isFastScrolling) {
+    if (!isFastScrolling) return@LaunchedEffect
+    while (true) {
+      delay(80L)
+      if (SystemClock.uptimeMillis() - lastStepTimeMsRef[0] >= 220L) {
+        isFastScrolling = false
+        break
+      }
+    }
+  }
   var carouselHasFocus by remember { mutableStateOf(false) }
   var hoveredPreviewId by remember(previews) { mutableStateOf<String?>(null) }
   var lastActivePreviewId by remember(previews.firstOrNull()?.appId) { mutableStateOf<String?>(null) }
@@ -241,7 +250,6 @@ fun AppVideoPreviewRow(
   LaunchedEffect(homeResetTick) {
     if (homeResetTick > lastHandledResetTick) {
       lastHandledResetTick = homeResetTick
-      fastScrollSettleJob?.cancel()
       isFastScrolling = false
       isBlockRedraw = false
       prevWindowStart = 0
@@ -374,24 +382,15 @@ fun AppVideoPreviewRow(
     if (next.focusedIndex == localFocusedIndex && next.windowStart == windowStart) return
 
     val nowMs = SystemClock.uptimeMillis()
-    val isRapidTap = (nowMs - lastStepTimeMs) in 1L..380L
-    lastStepTimeMs = nowMs
+    val isRapidTap = (nowMs - lastStepTimeMsRef[0]) in 1L..380L
+    lastStepTimeMsRef[0] = nowMs
 
     if (isRepeat || isRapidTap) {
       if (!isFastScrolling) {
         isFastScrolling = true
       }
-      fastScrollSettleJob?.cancel()
-      fastScrollSettleJob =
-        coroutineScope.launch {
-          delay(220L)
-          isFastScrolling = false
-        }
-    } else {
-      fastScrollSettleJob?.cancel()
-      if (isFastScrolling) {
-        isFastScrolling = false
-      }
+    } else if (isFastScrolling) {
+      isFastScrolling = false
     }
 
     val prevSlot = (localFocusedIndex - windowStart).coerceIn(0, visibleCount - 1)
@@ -427,7 +426,6 @@ fun AppVideoPreviewRow(
               carouselHasFocus = it.hasFocus
               onCarouselFocusChanged(it.hasFocus)
               if (!it.hasFocus) {
-                fastScrollSettleJob?.cancel()
                 if (isFastScrolling) isFastScrolling = false
               }
             }
@@ -452,14 +450,6 @@ fun AppVideoPreviewRow(
               val key = keyEvent.key
               if (key == Key.DirectionLeft || key == Key.DirectionRight) {
                 if (keyEvent.type == KeyEventType.KeyUp) {
-                  if (isFastScrolling) {
-                    fastScrollSettleJob?.cancel()
-                    fastScrollSettleJob =
-                      coroutineScope.launch {
-                        delay(220L)
-                        isFastScrolling = false
-                      }
-                  }
                   return@onPreviewKeyEvent carouselHasFocus
                 }
                 if (keyEvent.type == KeyEventType.KeyDown && carouselHasFocus) {
@@ -473,20 +463,17 @@ fun AppVideoPreviewRow(
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (key) {
                   Key.DirectionUp -> {
-                    fastScrollSettleJob?.cancel()
                     if (isFastScrolling) isFastScrolling = false
                     onNavigateUpToTopBar()
                     true
                   }
                   Key.DirectionDown -> {
-                    fastScrollSettleJob?.cancel()
                     if (isFastScrolling) isFastScrolling = false
                     onPreviewFocused(null)
                     onReturnToDock()
                     true
                   }
                   Key.Back -> {
-                    fastScrollSettleJob?.cancel()
                     if (isFastScrolling) isFastScrolling = false
                     onPreviewFocused(null)
                     onHomeBack()
