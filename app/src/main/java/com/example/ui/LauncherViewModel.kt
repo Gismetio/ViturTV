@@ -27,9 +27,15 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.audio.NavSoundEvent
+import com.example.audio.NavSoundManager
+import com.example.data.CameraCheckStatus
+import com.example.data.CameraStatusItem
+import com.example.data.DiagnosticsState
 import com.example.data.LauncherDefaults
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.LauncherSettings
+import com.example.data.NetworkDiagnosticsService
 import com.example.data.StartupSnapshot
 import com.example.data.StartupSnapshotCache
 import com.example.data.TvAppRepository
@@ -126,6 +132,7 @@ data class LauncherUiState(
   val weatherDemoEffectIndex: Int = 0,
   val githubBuildNumber: Int? = null,
   val isCheckingGithubBuild: Boolean = false,
+  val diagnostics: DiagnosticsState = DiagnosticsState(),
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -133,20 +140,40 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val prefsRepo = LauncherPreferencesRepository(application)
   private val appRepo = TvAppRepository(application)
   private val startupCache = StartupSnapshotCache(application)
+  private val navSoundManager = NavSoundManager(application)
+  private val diagnosticsService = NetworkDiagnosticsService(application)
   private val initialSnapshot: StartupSnapshot? = startupCache.read()
 
+  private val initialSettings: LauncherSettings =
+    initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings()
   private val initialVisibleApps: List<AppItem> =
     initialSnapshot?.let { snap ->
       if (snap.disableCamera) snap.allApps.filterNot { it.isCamera } else snap.allApps
     }.orEmpty()
+  private val initialAppMap: Map<String, AppItem> = initialVisibleApps.associateBy { it.id }
+  private val initialFavoriteApps: List<AppItem> =
+    initialSettings.favoriteIds.mapNotNull { initialAppMap[it] }
   private val initialResolvedSettledId: String? =
     initialSnapshot?.let { snap ->
-      val appIds = initialVisibleApps.map { it.id }.toSet()
-      val favIds = snap.favoriteIds.filter { appIds.contains(it) }
-      snap.lastSettledAppId?.takeIf { appIds.contains(it) }
-        ?: favIds.firstOrNull()
+      snap.lastSettledAppId?.takeIf { initialAppMap.containsKey(it) }
+        ?: initialFavoriteApps.firstOrNull()?.id
         ?: initialVisibleApps.firstOrNull()?.id
     }
+  private val initialResolvedSettledApp: AppItem? =
+    initialResolvedSettledId?.let { initialAppMap[it] }
+      ?: initialFavoriteApps.firstOrNull()
+      ?: initialVisibleApps.firstOrNull()
+  private val initialResolvedHdmi: List<HdmiInputItem> =
+    initialSnapshot?.hdmiInputs.orEmpty()
+      .let { list ->
+        if (initialSettings.disableCamera) list.filterNot { it.actionKind == QuickActionKind.OPEN_CAMERA }
+        else list
+      }
+      .map { item ->
+        val ov = initialSettings.hdmiOverrides[item.id]
+        if (ov != null) item.copy(title = ov.customTitle.ifBlank { item.title }, iconType = ov.iconType)
+        else item
+      }
 
   private val activeTab = MutableStateFlow(LauncherTab.HOME)
   private val allApps = MutableStateFlow(initialSnapshot?.allApps ?: emptyList())
@@ -195,6 +222,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val statusBanner = MutableStateFlow<String?>(null)
   private val weatherDemoActive = MutableStateFlow(false)
   private val weatherDemoEffectIndex = MutableStateFlow(0)
+  private val diagnosticsState = MutableStateFlow(DiagnosticsState())
 
   private var probeJob: Job? = null
   private var focusLoadJob: Job? = null
@@ -205,6 +233,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var updateJob: Job? = null
   private var githubCheckJob: Job? = null
   private var snapshotPersistJob: Job? = null
+  private var diagnosticsJob: Job? = null
   private var pendingUpdateFilePath: String? = null
   private val _pendingInstallerPath = MutableStateFlow<String?>(null)
   val pendingInstallerPath: StateFlow<String?> = _pendingInstallerPath
@@ -283,7 +312,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     prefsRepo.settingsFlow.stateIn(
       viewModelScope,
       SharingStarted.Eagerly,
-      initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings(),
+      initialSettings,
     )
 
   private val coreDataFlow =
@@ -483,27 +512,48 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
       }
       .combine(isThemesOpen) { state, themesOpen -> state.copy(isThemesOpen = themesOpen) }
+      .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         LauncherUiState(
           allApps = initialVisibleApps,
+          favoriteApps = initialFavoriteApps,
+          focusedApp = initialResolvedSettledApp,
+          settledApp = initialResolvedSettledApp,
+          hdmiInputs = initialResolvedHdmi,
           weather = initialSnapshot?.weather ?: WeatherInfo(),
-          settings = initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings(),
+          settings = initialSettings,
           githubBuildNumber = initialSnapshot?.cachedGithubBuild,
         ),
       )
 
   init {
+    // Hydrate cached carousel previews immediately on IO so frame 1 is ready in <1s
     hydrateCarouselFromDiskCache()
-    registerTvInputCallback()
-    registerWifiMonitor()
-    registerVolumeMonitor()
+    // Pre-warm favorite app icons on IO without blocking main thread
+    if (initialFavoriteApps.isNotEmpty()) {
+      viewModelScope.launch(Dispatchers.IO) {
+        preloadAppArtworks(getApplication(), initialFavoriteApps)
+      }
+    }
     refreshAppsAndInputs(deferHeavyScan = initialSnapshot != null)
+    // Defer non-visual system Binder registrations slightly so first Compose frame draws uninterrupted
+    viewModelScope.launch {
+      delay(90L)
+      registerTvInputCallback()
+      registerWifiMonitor()
+      registerVolumeMonitor()
+      delay(90L)
+      navSoundManager.warmUpAsync()
+    }
     observeWeatherCity()
     observeCameraPreferences()
     observeSnapshotUpdates()
-    checkGithubUpdateOnStartup()
+    viewModelScope.launch {
+      delay(600L)
+      checkGithubUpdateOnStartup()
+    }
     viewModelScope.launch(Dispatchers.IO) {
       delay(4_500L)
       appRepo.purgeExpiredCarouselCache()
@@ -840,6 +890,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     volumeSessionToken.incrementAndGet()
     volumeAdjustJob?.cancel()
     volumeSyncJob?.cancel()
+    diagnosticsJob?.cancel()
+    navSoundManager.release()
     runCatching { tvInputManager?.unregisterCallback(tvInputCallback) }
     runCatching { connectivityManager?.unregisterNetworkCallback(wifiNetworkCallback) }
     runCatching {
@@ -934,8 +986,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun refreshAppsAndInputs(deferHeavyScan: Boolean = false) {
     viewModelScope.launch {
       if (deferHeavyScan) {
-        // Let initial frames render immediately from StartupSnapshotCache before scanning APKs & Binder IPCs
-        delay(220L)
+        // Let initial cached frames render immediately before scanning APKs & Binder IPCs
+        delay(380L)
       }
       val apps = appRepo.loadAllApps()
       allApps.value = apps
@@ -1207,6 +1259,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isAppearanceOpen.value = false
     isThemesOpen.value = false
     isAddTileDialogOpen.value = false
+    closeNetworkDiagnostics()
     when (val phase = appUpdatePhase.value) {
       is AppUpdatePhase.UpdateAvailablePrompt -> postponeAvailableUpdate()
       is AppUpdatePhase.Checking -> cancelForceUpdate()
@@ -1838,12 +1891,192 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun playNavSound(event: NavSoundEvent) {
+    val s = settingsFlow.value
+    navSoundManager.play(
+      event = event,
+      layoutThemeId = s.layoutThemeId,
+      muted = s.muteNavSound,
+      volumePercent = s.navSoundVolume,
+    )
+  }
+
+  fun previewNavSound(volumePercent: Int) {
+    val s = settingsFlow.value
+    navSoundManager.play(
+      event = NavSoundEvent.CONFIRM,
+      layoutThemeId = s.layoutThemeId,
+      muted = false,
+      volumePercent = volumePercent,
+    )
+  }
+
+  fun openNetworkDiagnostics() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    val conn = diagnosticsService.readConnectionInfo()
+    diagnosticsState.value =
+      diagnosticsState.value.copy(
+        isOpen = true,
+        connectionInfo = conn,
+        camerasDisabled = settingsFlow.value.disableCamera,
+      )
+    runNetworkDiagnostics()
+  }
+
+  fun closeNetworkDiagnostics() {
+    diagnosticsJob?.cancel()
+    diagnosticsJob = null
+    diagnosticsState.value =
+      diagnosticsState.value.copy(
+        isOpen = false,
+        isRunning = false,
+        liveSpeedMbps = null,
+        phaseLabel = "",
+      )
+  }
+
+  fun runNetworkDiagnostics() {
+    diagnosticsJob?.cancel()
+    diagnosticsJob =
+      viewModelScope.launch {
+        val currentSettings = settingsFlow.value
+        val conn = withContext(Dispatchers.IO) { diagnosticsService.readConnectionInfo() }
+        val camerasDisabled = currentSettings.disableCamera
+        val initialSelected =
+          if (camerasDisabled) emptyList()
+          else resolveSelectedCameras(cameraPlaylist.value, currentSettings)
+
+        diagnosticsState.value =
+          DiagnosticsState(
+            isOpen = true,
+            isRunning = true,
+            phaseLabel = "Проверка соединения и пинга…",
+            progressFraction = 0.08f,
+            connectionInfo = conn,
+            camerasDisabled = camerasDisabled,
+            cameraStatuses =
+              initialSelected.map {
+                CameraStatusItem(id = it.id, title = it.title, status = CameraCheckStatus.PENDING)
+              },
+            lastUpdatedLabel = diagnosticsState.value.lastUpdatedLabel,
+          )
+
+        var networkErr: String? = null
+        var pingMs: Long? = null
+        var finalMbps: Double? = null
+        var totalBytes = 0L
+
+        if (!conn.isConnected) {
+          networkErr = "Нет подключения к интернету"
+        } else {
+          pingMs = diagnosticsService.measurePingMs()
+          diagnosticsState.value =
+            diagnosticsState.value.copy(
+              pingMs = pingMs,
+              phaseLabel = "Измерение скорости загрузки…",
+              progressFraction = 0.18f,
+            )
+
+          val speedResult =
+            diagnosticsService.measureDownloadSpeed { frac, liveMbps, bytes ->
+              diagnosticsState.value =
+                diagnosticsState.value.copy(
+                  liveSpeedMbps = liveMbps,
+                  testedBytes = bytes,
+                  progressFraction = (0.18f + frac * 0.52f).coerceIn(0.18f, 0.72f),
+                )
+            }
+          speedResult
+            .onSuccess { (mbps, bytes) ->
+              finalMbps = mbps
+              totalBytes = bytes
+            }
+            .onFailure {
+              networkErr = "Не удалось измерить скорость (сервер недоступен)"
+            }
+          diagnosticsState.value =
+            diagnosticsState.value.copy(
+              downloadMbps = finalMbps,
+              liveSpeedMbps = null,
+              testedBytes = totalBytes,
+              networkError = networkErr,
+              progressFraction = 0.74f,
+            )
+        }
+
+        if (!camerasDisabled) {
+          diagnosticsState.value =
+            diagnosticsState.value.copy(
+              phaseLabel = "Проверка доступности камер…",
+              progressFraction = 0.78f,
+            )
+          val camerasToCheck =
+            if (initialSelected.isNotEmpty()) {
+              initialSelected
+            } else {
+              val fetched =
+                runCatching { appRepo.probeCameraPlaylist(currentSettings.cameraUrl).entries }
+                  .getOrDefault(emptyList())
+              if (fetched.isNotEmpty()) {
+                cameraPlaylist.value = fetched
+              }
+              resolveSelectedCameras(fetched, currentSettings)
+            }
+
+          if (camerasToCheck.isNotEmpty()) {
+            val statusMap = LinkedHashMap<String, CameraStatusItem>()
+            camerasToCheck.forEach {
+              statusMap[it.id] =
+                CameraStatusItem(id = it.id, title = it.title, status = CameraCheckStatus.PENDING)
+            }
+            diagnosticsState.value =
+              diagnosticsState.value.copy(cameraStatuses = statusMap.values.toList())
+
+            diagnosticsService.checkCamerasStatus(camerasToCheck) { updated ->
+              synchronized(statusMap) {
+                statusMap[updated.id] = updated
+                val snapshot = statusMap.values.toList()
+                val doneCount =
+                  snapshot.count {
+                    it.status == CameraCheckStatus.ONLINE ||
+                      it.status == CameraCheckStatus.SLOW ||
+                      it.status == CameraCheckStatus.OFFLINE
+                  }
+                val camProgress =
+                  0.78f + (doneCount.toFloat() / snapshot.size.coerceAtLeast(1)) * 0.22f
+                diagnosticsState.value =
+                  diagnosticsState.value.copy(
+                    cameraStatuses = snapshot,
+                    progressFraction = camProgress.coerceIn(0.78f, 1f),
+                  )
+              }
+            }
+          }
+        }
+
+        diagnosticsState.value =
+          diagnosticsState.value.copy(
+            isRunning = false,
+            phaseLabel = "",
+            progressFraction = 1f,
+            liveSpeedMbps = null,
+            networkError = networkErr,
+            lastUpdatedLabel = diagnosticsService.currentTimeLabel(),
+          )
+      }
+  }
+
   fun saveSettings(
     autoplayPreviews: Boolean,
     showTrailers: Boolean,
     randomCarouselVideos: Boolean,
     showFpsCounter: Boolean,
     muteNavSound: Boolean,
+    navSoundVolume: Int,
     maxPreviews: Int,
   ) {
     viewModelScope.launch {
@@ -1856,6 +2089,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       prefsRepo.updateRandomCarouselVideos(randomCarouselVideos)
       prefsRepo.updateShowFpsCounter(showFpsCounter)
       prefsRepo.updateMuteNavSound(muteNavSound)
+      prefsRepo.updateNavSoundVolume(navSoundVolume)
       prefsRepo.updateMaxPreviews(maxPreviews)
       if (trailersChanged) {
         appRepo.clearPreviewCache()
@@ -1950,7 +2184,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isAppearanceOpen.value ||
       isThemesOpen.value ||
       isAddTileDialogOpen.value ||
-      isAboutOpen.value
+      isAboutOpen.value ||
+      diagnosticsState.value.isOpen
 
   private suspend fun refreshAndCacheGithubBuild(showSpinner: Boolean): Int? {
     if (showSpinner) isCheckingGithubBuild.value = true

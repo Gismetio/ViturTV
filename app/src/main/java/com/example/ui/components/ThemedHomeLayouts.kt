@@ -7,10 +7,10 @@ import android.util.LruCache
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,18 +71,21 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -109,12 +113,30 @@ import com.example.ui.LauncherUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Isolated ambient backdrop state so dock scrolling and preview switches only update the backdrop
+ * layer instead of recomposing MainActivity, AeroTopBar, and the entire dashboard.
+ */
+@Stable
+class AmbientBackdropController {
+  var artworkUrl by mutableStateOf<String?>(null)
+  var fallbackApp by mutableStateOf<AppItem?>(null)
+  var hasPreviews by mutableStateOf(true)
+
+  fun update(url: String?, app: AppItem?, hasPreviews: Boolean) {
+    if (artworkUrl != url) artworkUrl = url
+    if (fallbackApp?.id != app?.id) fallbackApp = app
+    if (this.hasPreviews != hasPreviews) this.hasPreviews = hasPreviews
+  }
+}
 
 private object SquareIconBitmapCache {
   val cache = LruCache<String, Bitmap>(96)
@@ -193,16 +215,17 @@ private suspend fun loadSquareIconBitmap(context: Context, packageName: String):
 }
 
 /**
- * Full-screen MacOS ambient vertical-streak backdrop (sampled into a tiny 64×4 ImageBitmap,
- * stretched smoothly on GPU with FilterQuality.Low so 4K TVs stay locked at smooth FPS).
+ * Full-screen MacOS ambient vertical-streak backdrop (single-layer 64×4 ImageBitmap stretched
+ * smoothly on GPU with FilterQuality.Low — avoids double-layer 4K overdraw stutter!).
  */
 @Composable
 fun MacOsStreakBackdrop(
-  artworkUrl: String?,
-  fallbackApp: AppItem?,
+  controller: AmbientBackdropController,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val artworkUrl = controller.artworkUrl
+  val fallbackApp = controller.fallbackApp
   val cacheKey = artworkUrl?.takeIf { it.isNotBlank() } ?: fallbackApp?.packageName ?: fallbackApp?.id ?: "default"
 
   val streakBitmap by produceState<ImageBitmap?>(
@@ -215,11 +238,21 @@ fun MacOsStreakBackdrop(
       value = it
       return@produceState
     }
+    // Instant fallback from cached app icon if preview bitmap is not yet in RAM
+    val fastIconBmp =
+      fallbackApp?.packageName?.let { pkg ->
+        SquareIconBitmapCache.cache.get(pkg)?.takeIf { !it.isRecycled }
+      }
+    if (fastIconBmp != null && value == null) {
+      value = buildVerticalStreakBitmap(fastIconBmp)
+    }
     val built =
       withContext(Dispatchers.IO) {
         val srcBmp: Bitmap? =
           if (!artworkUrl.isNullOrBlank()) {
-            loadPreviewSoftwareBitmap(context, artworkUrl)
+            // Prefer RAM cache first to stay completely lag-free during rapid scrolling
+            ViturImageLoader.getCachedPreviewBitmap(context, artworkUrl)
+              ?: loadPreviewSoftwareBitmap(context, artworkUrl)
           } else {
             fallbackApp?.packageName?.let { loadSquareIconBitmap(context, it) }
           }
@@ -228,8 +261,20 @@ fun MacOsStreakBackdrop(
     if (built != null) {
       StreakBackdropCache.cache.put(cacheKey, built)
       value = built
-    } else {
-      value = null
+    }
+  }
+
+  val fadeAlpha = remember { Animatable(1f) }
+  var lastShownBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+  LaunchedEffect(streakBitmap) {
+    val next = streakBitmap
+    if (next != null && next !== lastShownBitmap) {
+      val hadPrev = lastShownBitmap != null
+      lastShownBitmap = next
+      if (hadPrev) {
+        fadeAlpha.snapTo(0.55f)
+        fadeAlpha.animateTo(1f, animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing))
+      }
     }
   }
 
@@ -246,40 +291,35 @@ fun MacOsStreakBackdrop(
   }
   val vignetteVertical = remember {
     Brush.verticalGradient(
-      0f to Color(0x9906080E),
-      0.34f to Color(0x5A06080E),
-      0.66f to Color(0x7806080E),
-      1f to Color(0xCC05070C),
+      0f to Color(0x9406080E),
+      0.34f to Color(0x5206080E),
+      0.66f to Color(0x7006080E),
+      1f to Color(0xC805070C),
     )
   }
   val vignetteSides = remember {
     Brush.horizontalGradient(
-      0f to Color(0x8805070C),
-      0.20f to Color(0x2805070C),
-      0.80f to Color(0x2805070C),
-      1f to Color(0x8805070C),
+      0f to Color(0x8205070C),
+      0.20f to Color(0x2205070C),
+      0.80f to Color(0x2205070C),
+      1f to Color(0x8205070C),
     )
   }
 
   Box(modifier = modifier.fillMaxSize().background(Color(0xFF07090F))) {
-    Crossfade(
-      targetState = streakBitmap,
-      animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-      label = "macos_streak_crossfade",
-      modifier = Modifier.fillMaxSize(),
-    ) { bmp ->
-      if (bmp != null) {
-        Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
-          drawImage(
-            image = bmp,
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-            filterQuality = FilterQuality.Low,
-          )
-        }
-      } else {
-        Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+    val currentBmp = streakBitmap
+    if (currentBmp != null) {
+      Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
+        drawImage(
+          image = currentBmp,
+          dstOffset = IntOffset.Zero,
+          dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+          alpha = fadeAlpha.value,
+          filterQuality = FilterQuality.Low,
+        )
       }
+    } else {
+      Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
     }
     Box(modifier = Modifier.fillMaxSize().background(vignetteVertical))
     Box(modifier = Modifier.fillMaxSize().background(vignetteSides))
@@ -292,12 +332,13 @@ fun MacOsStreakBackdrop(
  */
 @Composable
 fun PlayStatoonHeroBackdrop(
-  artworkUrl: String?,
-  fallbackApp: AppItem?,
-  hasPreviews: Boolean,
+  controller: AmbientBackdropController,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val artworkUrl = controller.artworkUrl
+  val fallbackApp = controller.fallbackApp
+  val hasPreviews = controller.hasPreviews
   val baseColor = Color(0xFF0B101B)
 
   val heroBitmap by produceState<ImageBitmap?>(
@@ -638,7 +679,7 @@ fun MacOsHomeContent(
       previewWindowStart = 0
     }
 
-    // Drive full-screen MacOS vertical streak backdrop from focused/first preview cover (or app icon)
+    // Debounced MacOS ambient backdrop update so fast dock scrolling triggers zero decodes / zero jank
     val activeBackdropUrl =
       if (isCameraMode) null
       else {
@@ -652,22 +693,39 @@ fun MacOsHomeContent(
           ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
       }
     LaunchedEffect(activeBackdropUrl, settledApp?.id) {
+      delay(220L)
       onAmbientArtworkChanged(activeBackdropUrl, settledApp)
     }
+
+    // Continuous macOS Dock fisheye wave position (read ONLY inside graphicsLayer — zero recomposition!)
+    var focusedDockWaveSlot by remember { mutableIntStateOf(0) }
+    var isDockFocused by remember { mutableStateOf(true) }
+    var isFastDockScrolling by remember { mutableStateOf(false) }
+    var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
+    val dockScrollScope = rememberCoroutineScope()
+    val waveCenterState =
+      animateFloatAsState(
+        targetValue = if (isDockFocused) focusedDockWaveSlot.toFloat() else -10f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "macos_dock_wave_center",
+      )
 
     val currentPageItems by rememberUpdatedState(pageItems)
     val currentPreviews by rememberUpdatedState(previews)
 
     val focusDockByAppId = {
       focusedZone = ThemedZone.DOCK
+      isDockFocused = true
       val list = currentPageItems
       if (list.isNotEmpty()) {
         val idx = list.indexOfFirst { it.id == lastDockAppId }.takeIf { it >= 0 } ?: 0
+        focusedDockWaveSlot = idx
         runCatching { dockRequesters[idx.coerceIn(0, list.lastIndex)].requestFocus() }
       }
     }
 
     val focusPreviewArea = {
+      isDockFocused = false
       if (isCameraMode) {
         focusedZone = ThemedZone.PREVIEW
         onCarouselEntered()
@@ -684,6 +742,7 @@ fun MacOsHomeContent(
     }
 
     val focusQuickInputsFromDock = { slot: Int ->
+      isDockFocused = false
       lastDockSlot = slot.coerceIn(0, maxDockPerPage - 1)
       focusedZone = ThemedZone.QUICK
       val targetQuickIdx = mapDockSlotToQuickIndex(lastDockSlot, quickInputCount)
@@ -893,8 +952,10 @@ fun MacOsHomeContent(
                     preview = preview,
                     appBadge = preview.badge?.takeIf { it.isNotBlank() } ?: appBadge,
                     isCompact = isCompact,
+                    deferNetworkLoad = isFastDockScrolling,
                     onFocused = {
                       focusedZone = ThemedZone.PREVIEW
+                      isDockFocused = false
                       previewFocusedIndex = globalIndex
                       onPreviewFocused(preview.id)
                     },
@@ -996,12 +1057,22 @@ fun MacOsHomeContent(
               key(app.id) {
                 MacOsDockIconTile(
                   app = app,
+                  slotIndex = slot,
                   isActiveApp = app.id == settledApp?.id,
                   iconSize = dockIconSize,
+                  waveCenterProvider = { waveCenterState.value },
                   onFocused = {
                     focusedZone = ThemedZone.DOCK
+                    isDockFocused = true
+                    focusedDockWaveSlot = slot
                     lastDockAppId = app.id
                     lastDockSlot = slot
+                    isFastDockScrolling = true
+                    fastScrollResetJob?.cancel()
+                    fastScrollResetJob = dockScrollScope.launch {
+                      delay(190L)
+                      isFastDockScrolling = false
+                    }
                     onAppFocused(app)
                   },
                   onClick = { onAppActivated(app) },
@@ -1013,7 +1084,10 @@ fun MacOsHomeContent(
                         when (keyEvent.key) {
                           Key.DirectionUp -> {
                             if (hasPreviewArea) focusPreviewArea()
-                            else runCatching { appsTabFocusRequester.requestFocus() }
+                            else {
+                              isDockFocused = false
+                              runCatching { appsTabFocusRequester.requestFocus() }
+                            }
                             true
                           }
                           Key.DirectionDown -> {
@@ -1023,7 +1097,9 @@ fun MacOsHomeContent(
                           Key.DirectionLeft -> {
                             if (slot == 0 && currentPage > 0) {
                               currentPage--
-                              pendingDockFocusSlot = favoritePages[currentPage].lastIndex
+                              val targetSlot = favoritePages[currentPage].lastIndex
+                              focusedDockWaveSlot = targetSlot
+                              pendingDockFocusSlot = targetSlot
                               dockFocusTick++
                               true
                             } else {
@@ -1033,6 +1109,7 @@ fun MacOsHomeContent(
                           Key.DirectionRight -> {
                             if (slot == pageItems.lastIndex && currentPage < totalPages - 1 && !showAddInDock) {
                               currentPage++
+                              focusedDockWaveSlot = 0
                               pendingDockFocusSlot = 0
                               dockFocusTick++
                               true
@@ -1097,6 +1174,7 @@ private fun MacOsSpotlightCard(
   preview: PreviewItem,
   appBadge: String,
   isCompact: Boolean,
+  deferNetworkLoad: Boolean = false,
   onFocused: () -> Unit,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1105,21 +1183,12 @@ private fun MacOsSpotlightCard(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
 
-  val scale by animateFloatAsState(
-    targetValue = if (active) 1.035f else 1f,
-    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-    label = "macos_card_scale",
-  )
-  val cardBg by animateColorAsState(
-    targetValue = if (active) Color(0xF5EEF2F7) else Color(0xA6131722),
-    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-    label = "macos_card_bg",
-  )
-  val borderColor by animateColorAsState(
-    targetValue = if (active) Color.White else Color.White.copy(alpha = 0.14f),
-    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-    label = "macos_card_border",
-  )
+  val focusProgressState =
+    animateFloatAsState(
+      targetValue = if (active) 1f else 0f,
+      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+      label = "macos_card_progress",
+    )
   val titleColor = if (active) Color(0xFF0F172A) else Color.White
   val subColor = if (active) Color(0xFF475569) else Color.White.copy(alpha = 0.68f)
   val badgeColor = if (active) Color(0xFF64748B) else Color.White.copy(alpha = 0.56f)
@@ -1127,6 +1196,9 @@ private fun MacOsSpotlightCard(
   val cardShape = RoundedCornerShape(16.dp)
   val cardHeight = if (isCompact) 88.dp else 110.dp
   val thumbWidth = if (isCompact) 114.dp else 142.dp
+  val darkBg = Color(0xA6131722)
+  val lightBg = Color(0xF5EEF2F7)
+  val dimBorder = Color.White.copy(alpha = 0.14f)
 
   Row(
     modifier =
@@ -1134,12 +1206,22 @@ private fun MacOsSpotlightCard(
         .height(cardHeight)
         .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val p = focusProgressState.value
+          val s = 1f + 0.035f * p
+          scaleX = s
+          scaleY = s
         }
         .clip(cardShape)
-        .background(cardBg)
-        .border(width = if (active) 2.dp else 1.dp, color = borderColor, shape = cardShape)
+        .drawBehind {
+          val p = focusProgressState.value
+          val radius = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+          drawRoundRect(color = lerp(darkBg, lightBg, p), cornerRadius = radius)
+          drawRoundRect(
+            color = lerp(dimBorder, Color.White, p),
+            cornerRadius = radius,
+            style = Stroke(width = (1f + 1f * p).dp.toPx()),
+          )
+        }
         .onFocusChanged {
           isFocused = it.isFocused
           if (it.isFocused) onFocused()
@@ -1170,6 +1252,7 @@ private fun MacOsSpotlightCard(
   ) {
     PreviewCardBackdrop(
       preview = preview,
+      deferNetworkLoad = deferNetworkLoad,
       modifier =
         Modifier.width(thumbWidth)
           .fillMaxHeight()
@@ -1214,8 +1297,10 @@ private fun MacOsSpotlightCard(
 @Composable
 private fun MacOsDockIconTile(
   app: AppItem,
+  slotIndex: Int,
   isActiveApp: Boolean,
   iconSize: Dp,
+  waveCenterProvider: () -> Float,
   onFocused: () -> Unit,
   onClick: () -> Unit,
   onLongClick: () -> Unit,
@@ -1228,30 +1313,35 @@ private fun MacOsDockIconTile(
   var longPressJob by remember { mutableStateOf<Job?>(null) }
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectDown by remember { mutableStateOf(false) }
-
-  val scale by animateFloatAsState(
-    targetValue = if (active) 1.18f else 1f,
-    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-    label = "macos_dock_scale",
-  )
-  val liftY by animateDpAsState(
-    targetValue = if (active) (-7).dp else 0.dp,
-    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-    label = "macos_dock_lift",
-  )
   val shape = RoundedCornerShape(14.dp)
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
-    modifier = modifier.zIndex(if (active) 3f else 0f),
+    modifier = modifier.zIndex(if (active) 4f else 0f),
   ) {
     Box(
       modifier =
         Modifier.size(iconSize)
+          // Pure RenderThread macOS Dock fisheye wave magnification — zero Compose recomposition!
           .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            translationY = liftY.toPx()
+            val wc = waveCenterProvider()
+            if (wc >= -1f) {
+              val diff = slotIndex - wc
+              val dist = abs(diff)
+              val raw = ((2.25f - dist) / 2.25f).coerceIn(0f, 1f)
+              val wave = raw * raw * (3f - 2f * raw)
+              val s = 1f + 0.25f * wave
+              scaleX = s
+              scaleY = s
+              translationY = (-9.5f * wave).dp.toPx()
+              val neighborPush = (1f - abs(dist - 1f).coerceAtMost(1f))
+              translationX = diff.coerceIn(-1.4f, 1.4f) * 3.8f.dp.toPx() * neighborPush
+            } else {
+              scaleX = 1f
+              scaleY = 1f
+              translationY = 0f
+              translationX = 0f
+            }
           }
           .clip(shape)
           .border(

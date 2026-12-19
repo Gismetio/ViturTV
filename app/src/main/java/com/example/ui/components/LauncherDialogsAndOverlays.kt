@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -143,6 +144,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.BuildConfig
+import com.example.audio.NavSoundEvent
 import com.example.data.LauncherSettings
 import com.example.lockRefreshRateTo60Fps
 import com.example.model.AppItem
@@ -160,6 +162,7 @@ import com.example.ui.theme.ViturThemes
 import kotlinx.coroutines.delay
 
 val LocalOnHomeKey = compositionLocalOf<(() -> Unit)?> { null }
+val LocalOnNavSound = compositionLocalOf<((NavSoundEvent) -> Unit)?> { null }
 
 @Composable
 internal fun ViturDialog(
@@ -168,6 +171,7 @@ internal fun ViturDialog(
   content: @Composable () -> Unit,
 ) {
   val onHomeKey = LocalOnHomeKey.current
+  val onNavSound = LocalOnNavSound.current
   Dialog(
     onDismissRequest = onDismissRequest,
     properties = properties,
@@ -179,7 +183,27 @@ internal fun ViturDialog(
     Box(
       modifier =
         Modifier.onPreviewKeyEvent { keyEvent ->
-          val isHome = keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_HOME
+          val code = keyEvent.nativeKeyEvent.keyCode
+          if (keyEvent.type == KeyEventType.KeyDown) {
+            val soundEvent =
+              when (code) {
+                AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                AndroidKeyEvent.KEYCODE_DPAD_UP,
+                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> NavSoundEvent.MOVE
+                AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                AndroidKeyEvent.KEYCODE_ENTER,
+                AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ->
+                  if (keyEvent.nativeKeyEvent.repeatCount == 0) NavSoundEvent.CONFIRM else null
+                AndroidKeyEvent.KEYCODE_BACK ->
+                  if (keyEvent.nativeKeyEvent.repeatCount == 0) NavSoundEvent.BACK else null
+                else -> null
+              }
+            if (soundEvent != null) {
+              onNavSound?.invoke(soundEvent)
+            }
+          }
+          val isHome = code == AndroidKeyEvent.KEYCODE_HOME
           if (isHome) {
             if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
               onHomeKey?.invoke()
@@ -1110,22 +1134,28 @@ fun SettingsDialog(
   isDefaultHome: Boolean,
   onRequestTvPermission: () -> Unit,
   onOpenHomeSettings: () -> Unit,
+  onPreviewNavSound: (Int) -> Unit = {},
+  onOpenNetworkDiagnostics: () -> Unit = {},
   onSave: (
     autoplayPreviews: Boolean,
     showTrailers: Boolean,
     randomCarouselVideos: Boolean,
     showFpsCounter: Boolean,
     muteNavSound: Boolean,
+    navSoundVolume: Int,
     maxPreviews: Int,
   ) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
+  val activeLayoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+  val isMacOs = activeLayoutTheme.isMacOsStyle
   var autoplay by remember(settings.autoplayVideoPreviews) { mutableStateOf(settings.autoplayVideoPreviews) }
   var showTrailers by remember(settings.showTrailers) { mutableStateOf(settings.showTrailers) }
   var randomVideos by remember(settings.randomCarouselVideos) { mutableStateOf(settings.randomCarouselVideos) }
   var showFpsCounter by remember(settings.showFpsCounter) { mutableStateOf(settings.showFpsCounter) }
   var muteNavSound by remember(settings.muteNavSound) { mutableStateOf(settings.muteNavSound) }
+  var navSoundVolume by remember(settings.navSoundVolume) { mutableIntStateOf(settings.navSoundVolume) }
   var maxPreviews by remember(settings.maxPreviews) { mutableIntStateOf(settings.maxPreviews) }
 
   ViturDialog(
@@ -1138,9 +1168,9 @@ fun SettingsDialog(
           .fillMaxWidth(0.88f)
           .heightIn(max = 560.dp)
           .testTag("settings_dialog"),
-      shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+      shape = RoundedCornerShape(if (isMacOs) 20.dp else 24.dp),
+      color = if (isMacOs) Color(0xEE111520) else colors.surfaceElevated,
+      border = BorderStroke(1.dp, Color.White.copy(alpha = if (isMacOs) 0.18f else 0.16f)),
     ) {
       Column(
         modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
@@ -1231,11 +1261,82 @@ fun SettingsDialog(
 
         SettingToggleRow(
           title = "Отключать звук при нажатии",
-          subtitle = "Отключить звуковые эффекты («пуньк / тунк») при кликах и навигации",
+          subtitle = "Текущий звуковой профиль темы: «${activeLayoutTheme.displayName}»",
           checked = muteNavSound,
           onCheckedChange = { muteNavSound = it },
           icon = Icons.AutoMirrored.Rounded.VolumeOff,
           modifier = Modifier.testTag("settings_mute_nav_sound_switch"),
+        )
+
+        if (!muteNavSound) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isMacOs) Color(0x88131722) else colors.surfaceGlass,
+            border = BorderStroke(1.dp, if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = "Громкость звуков навигации",
+                    tint = if (isMacOs) Color(0xFF0A84FF) else colors.glowAccent,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "Громкость звуков навигации",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                Text(
+                  text = "$navSoundVolume%",
+                  color = if (isMacOs) Color(0xFF0A84FF) else colors.glowAccent,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                listOf(25, 50, 75, 100).forEach { vol ->
+                  PreviewCountChip(
+                    count = vol,
+                    labelOverride = "$vol%",
+                    selected = navSoundVolume == vol,
+                    onClick = {
+                      navSoundVolume = vol
+                      onPreviewNavSound(vol)
+                    },
+                    modifier = Modifier.weight(1f).testTag("nav_sound_vol_$vol"),
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        SettingClickableItem(
+          title = "Проверка сети и статуса камер",
+          value = "Скорость Wi-Fi/Ethernet, пинг и доступность камер",
+          hint = "Нажмите OK для диагностики",
+          icon = Icons.Rounded.NetworkCheck,
+          actionLabel = "Открыть (OK)",
+          onClick = onOpenNetworkDiagnostics,
+          modifier = Modifier.testTag("settings_network_diagnostics_row"),
         )
 
         Surface(
@@ -1300,7 +1401,9 @@ fun SettingsDialog(
           DialogPillButton(
             label = "Сохранить",
             primary = true,
-            onClick = { onSave(autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, maxPreviews) },
+            onClick = {
+              onSave(autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, navSoundVolume, maxPreviews)
+            },
             modifier = Modifier.testTag("settings_save_button"),
           )
         }
@@ -3347,8 +3450,10 @@ private fun SettingClickableItem(
   icon: ImageVector,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  actionLabel: String = "Изменить (OK)",
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -3387,17 +3492,17 @@ private fun SettingClickableItem(
           onClick = onClick,
         ),
     shape = RoundedCornerShape(14.dp),
-    color = colors.surfaceGlass,
-    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
+    color = if (isMacOs) Color(0x88131722) else colors.surfaceGlass,
+    border = BorderStroke(width = 1.dp, color = if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 14.dp,
-        accentColor = colors.glowAccent,
-        borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
-        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        accentColor = if (isMacOs) Color.White else colors.glowAccent,
+        borderColor = if (isMacOs) Color.White else colors.borderFocus,
+        borderWidth = if (isMacOs) 1.5.dp else 2.5.dp,
+        focusFillColor = if (isMacOs) Color(0xF0EEF2F7) else colors.surfaceGlassStrong.copy(alpha = 0.72f),
         modifier = Modifier.matchParentSize(),
       )
       Row(
@@ -3414,26 +3519,49 @@ private fun SettingClickableItem(
             modifier =
               Modifier.size(36.dp)
                 .clip(CircleShape)
-                .background(if (active) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+                .background(
+                  when {
+                    isMacOs && active -> Color(0x220F172A)
+                    active -> colors.activePill
+                    isMacOs -> Color(0x330A84FF)
+                    else -> colors.glowAccent.copy(alpha = 0.14f)
+                  }
+                ),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               imageVector = icon,
               contentDescription = title,
-              tint = if (active) Color.White else colors.glowAccent,
+              tint =
+                when {
+                  isMacOs && active -> Color(0xFF0F172A)
+                  active -> Color.White
+                  isMacOs -> Color(0xFF60A5FA)
+                  else -> colors.glowAccent
+                },
               modifier = Modifier.size(20.dp),
             )
           }
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text = title,
-              color = colors.textPrimary,
+              color =
+                when {
+                  isMacOs && active -> Color(0xFF0F172A)
+                  active -> Color.White
+                  else -> colors.textPrimary
+                },
               style = MaterialTheme.typography.titleMedium,
               fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
             )
             Text(
               text = value.ifBlank { hint },
-              color = if (value.isNotBlank()) colors.textSecondary else colors.textMuted,
+              color =
+                when {
+                  isMacOs && active -> Color(0xFF475569)
+                  value.isNotBlank() -> colors.textSecondary
+                  else -> colors.textMuted
+                },
               style = MaterialTheme.typography.bodySmall,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -3442,12 +3570,23 @@ private fun SettingClickableItem(
         }
         Surface(
           shape = RoundedCornerShape(8.dp),
-          color = if (active) colors.activePill else Color.White.copy(alpha = 0.08f),
+          color =
+            when {
+              isMacOs && active -> Color(0xFF0F172A)
+              active -> colors.activePill
+              else -> Color.White.copy(alpha = 0.08f)
+            },
           modifier = Modifier.padding(start = 8.dp),
         ) {
           Text(
-            text = "Изменить (OK)",
-            color = if (active) Color.White else colors.glowAccent,
+            text = actionLabel,
+            color =
+              when {
+                isMacOs && active -> Color.White
+                active -> Color.White
+                isMacOs -> Color(0xFF60A5FA)
+                else -> colors.glowAccent
+              },
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -3464,8 +3603,10 @@ private fun PreviewCountChip(
   selected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  labelOverride: String? = null,
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -3477,14 +3618,19 @@ private fun PreviewCountChip(
     )
   val baseScale = if (selected) 1.015f else 1f
   val bgBrush =
-    remember(selected, colors) {
-      if (selected) {
-        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-      } else {
-        Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
+    remember(selected, isMacOs, colors) {
+      when {
+        selected && isMacOs -> Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF2563EB)))
+        selected -> Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        else -> Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
       }
     }
-  val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle
+  val baseBorder =
+    when {
+      selected && isMacOs -> Color(0xFF60A5FA)
+      selected -> colors.glowAccent
+      else -> colors.borderSubtle
+    }
 
   Surface(
     modifier =
@@ -3523,17 +3669,25 @@ private fun PreviewCountChip(
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 12.dp,
-        accentColor = colors.glowAccent,
-        borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
+        accentColor = if (isMacOs) Color.White else colors.glowAccent,
+        borderColor = if (isMacOs) Color.White else colors.borderFocus,
+        borderWidth = if (isMacOs) 1.5.dp else 2.5.dp,
         focusFillColor =
-          if (selected) colors.glowAccent.copy(alpha = 0.28f)
-          else colors.surfaceGlassStrong.copy(alpha = 0.72f),
+          when {
+            isMacOs && active -> Color(0xF0EEF2F7)
+            selected -> colors.glowAccent.copy(alpha = 0.28f)
+            else -> colors.surfaceGlassStrong.copy(alpha = 0.72f)
+          },
         modifier = Modifier.matchParentSize(),
       )
       Text(
-        text = count.toString(),
-        color = if (selected || active) Color.White else colors.textSecondary,
+        text = labelOverride ?: count.toString(),
+        color =
+          when {
+            isMacOs && active -> Color(0xFF0F172A)
+            selected || active -> Color.White
+            else -> colors.textSecondary
+          },
         style = MaterialTheme.typography.titleMedium,
         fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier.padding(vertical = 10.dp),
@@ -4306,7 +4460,7 @@ fun FullscreenPreviewOverlay(
 }
 
 @Composable
-private fun IconPillButton(
+internal fun IconPillButton(
   icon: ImageVector,
   label: String,
   onClick: () -> Unit,
@@ -4400,6 +4554,7 @@ private fun SettingToggleRow(
   icon: ImageVector? = null,
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -4438,17 +4593,17 @@ private fun SettingToggleRow(
           onClick = { onCheckedChange(!checked) },
         ),
     shape = RoundedCornerShape(14.dp),
-    color = colors.surfaceGlass,
-    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
+    color = if (isMacOs) Color(0x88131722) else colors.surfaceGlass,
+    border = BorderStroke(width = 1.dp, color = if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 14.dp,
-        accentColor = colors.glowAccent,
-        borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
-        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        accentColor = if (isMacOs) Color.White else colors.glowAccent,
+        borderColor = if (isMacOs) Color.White else colors.borderFocus,
+        borderWidth = if (isMacOs) 1.5.dp else 2.5.dp,
+        focusFillColor = if (isMacOs) Color(0xF0EEF2F7) else colors.surfaceGlassStrong.copy(alpha = 0.72f),
         modifier = Modifier.matchParentSize(),
       )
       Row(
@@ -4466,13 +4621,26 @@ private fun SettingToggleRow(
               modifier =
                 Modifier.size(34.dp)
                   .clip(CircleShape)
-                  .background(if (checked) colors.activePill else colors.glowAccent.copy(alpha = 0.14f)),
+                  .background(
+                    when {
+                      isMacOs && active -> Color(0x220F172A)
+                      checked && isMacOs -> Color(0xFF0A84FF)
+                      checked -> colors.activePill
+                      isMacOs -> Color.White.copy(alpha = 0.12f)
+                      else -> colors.glowAccent.copy(alpha = 0.14f)
+                    }
+                  ),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (checked) Color.White else colors.glowAccent,
+                tint =
+                  when {
+                    isMacOs && active -> Color(0xFF0F172A)
+                    checked || isMacOs -> Color.White
+                    else -> colors.glowAccent
+                  },
                 modifier = Modifier.size(18.dp),
               )
             }
@@ -4480,13 +4648,23 @@ private fun SettingToggleRow(
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text = title,
-              color = if (active) Color.White else colors.textPrimary,
+              color =
+                when {
+                  isMacOs && active -> Color(0xFF0F172A)
+                  active -> Color.White
+                  else -> colors.textPrimary
+                },
               style = MaterialTheme.typography.titleMedium,
               fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
             )
             Text(
               text = subtitle,
-              color = if (active) colors.glowAccent else colors.textSecondary,
+              color =
+                when {
+                  isMacOs && active -> Color(0xFF475569)
+                  active -> colors.glowAccent
+                  else -> colors.textSecondary
+                },
               style = MaterialTheme.typography.bodyMedium,
             )
           }
@@ -4498,7 +4676,7 @@ private fun SettingToggleRow(
           colors =
             SwitchDefaults.colors(
               checkedThumbColor = Color.White,
-              checkedTrackColor = colors.activePill,
+              checkedTrackColor = if (isMacOs) Color(0xFF30D158) else colors.activePill,
             ),
         )
       }

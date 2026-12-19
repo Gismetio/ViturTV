@@ -246,6 +246,7 @@ fun WeatherScreen(
   onBackToHome: () -> Unit,
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   val newYearMode = LocalNewYearMode.current
   var selectedRangeDays by remember { mutableIntStateOf(3) }
   var threeDaysClickCount by remember { mutableIntStateOf(0) }
@@ -351,10 +352,14 @@ fun WeatherScreen(
   val weekMax = remember(weeklyList) { weeklyList.maxOfOrNull { it.tempMax } ?: (baseTemp + 5) }
 
   val heroGradient =
-    remember(colors.heroGradientStart, colors.heroGradientMid, colors.heroGradientEnd) {
-      Brush.horizontalGradient(
-        listOf(colors.heroGradientStart, colors.heroGradientMid, colors.heroGradientEnd)
-      )
+    remember(colors.heroGradientStart, colors.heroGradientMid, colors.heroGradientEnd, isMacOs) {
+      if (isMacOs) {
+        Brush.verticalGradient(listOf(Color(0x9C151924), Color(0x780F131C)))
+      } else {
+        Brush.horizontalGradient(
+          listOf(colors.heroGradientStart, colors.heroGradientMid, colors.heroGradientEnd)
+        )
+      }
     }
 
   Box(
@@ -395,8 +400,8 @@ fun WeatherScreen(
 
           Surface(
             shape = RoundedCornerShape(50),
-            color = colors.surfaceGlass,
-            border = BorderStroke(1.dp, colors.borderSubtle),
+            color = if (isMacOs) Color(0x88121622) else colors.surfaceGlass,
+            border = BorderStroke(1.dp, if (isMacOs) Color.White.copy(alpha = 0.16f) else colors.borderSubtle),
           ) {
             Row(
               modifier = Modifier.padding(4.dp).focusGroup(),
@@ -442,9 +447,9 @@ fun WeatherScreen(
       item {
         val visual = weatherConditionVisual(condition)
         Surface(
-          shape = RoundedCornerShape(24.dp),
-          color = colors.surfaceElevated,
-          border = BorderStroke(1.dp, colors.borderSubtle),
+          shape = RoundedCornerShape(if (isMacOs) 26.dp else 24.dp),
+          color = if (isMacOs) Color.Transparent else colors.surfaceElevated,
+          border = BorderStroke(1.dp, if (isMacOs) Color.White.copy(alpha = 0.16f) else colors.borderSubtle),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Box(modifier = Modifier.fillMaxWidth()) {
@@ -487,7 +492,7 @@ fun WeatherScreen(
                       text = formatSignedTemp(baseTemp) + "C",
                       style = MaterialTheme.typography.displayLarge,
                       color = Color.White,
-                      fontWeight = FontWeight.ExtraBold,
+                      fontWeight = if (isMacOs) FontWeight.Light else FontWeight.ExtraBold,
                     )
                     Text(
                       text = condition,
@@ -559,9 +564,9 @@ fun WeatherScreen(
             items(hourlyList) { item ->
               val visual = weatherConditionVisual(item.condition)
               Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = colors.surfaceGlass,
-                border = BorderStroke(1.dp, colors.borderSubtle),
+                shape = RoundedCornerShape(if (isMacOs) 18.dp else 16.dp),
+                color = if (isMacOs) Color(0x7C121622) else colors.surfaceGlass,
+                border = BorderStroke(1.dp, if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
                 modifier = Modifier.width(114.dp).height(122.dp),
               ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -665,8 +670,8 @@ fun WeatherScreen(
 
               Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = colors.surfaceGlass,
-                border = BorderStroke(1.dp, colors.borderSubtle),
+                color = if (isMacOs) Color(0x7C121622) else colors.surfaceGlass,
+                border = BorderStroke(1.dp, if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -765,6 +770,7 @@ private fun WeatherRangeButton(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -775,14 +781,26 @@ private fun WeatherRangeButton(
       label = "weather_range_focus",
     )
   val bgBrush =
-    remember(selected, colors.pillGradientStart, colors.pillGradientEnd) {
-      if (selected) {
-        Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-      } else {
-        Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+    remember(selected, colors.pillGradientStart, colors.pillGradientEnd, isMacOs) {
+      when {
+        selected && isMacOs -> Brush.horizontalGradient(listOf(Color(0xF0EEF2F7), Color(0xF0EEF2F7)))
+        selected -> Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        else -> Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
       }
     }
-  val baseBorder = if (selected) colors.glowAccent else Color.Transparent
+  val baseBorder =
+    when {
+      selected && isMacOs -> Color.White
+      selected -> colors.glowAccent
+      else -> Color.Transparent
+    }
+  val contentTint =
+    when {
+      selected && isMacOs -> Color(0xFF0F172A)
+      selected || active -> Color.White
+      isMacOs -> Color.White.copy(alpha = 0.78f)
+      else -> colors.textSecondary
+    }
 
   Surface(
     modifier =
@@ -819,12 +837,16 @@ private fun WeatherRangeButton(
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 24.dp,
-        accentColor = colors.glowAccent,
-        borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
+        accentColor = if (isMacOs) Color.White else colors.glowAccent,
+        borderColor = if (isMacOs) Color.White else colors.borderFocus,
+        borderWidth = 2.dp,
         focusFillColor =
-          if (selected) colors.glowAccent.copy(alpha = 0.25f)
-          else colors.surfaceGlassStrong.copy(alpha = 0.80f),
+          when {
+            isMacOs && selected -> Color.White.copy(alpha = 0.14f)
+            isMacOs -> Color.White.copy(alpha = 0.16f)
+            selected -> colors.glowAccent.copy(alpha = 0.25f)
+            else -> colors.surfaceGlassStrong.copy(alpha = 0.80f)
+          },
         modifier = Modifier.matchParentSize(),
       )
       Row(
@@ -835,12 +857,12 @@ private fun WeatherRangeButton(
         Icon(
           imageVector = icon,
           contentDescription = label,
-          tint = if (selected || active) Color.White else colors.glowAccent,
+          tint = contentTint,
           modifier = Modifier.size(18.dp),
         )
         Text(
           text = label,
-          color = if (selected || active) Color.White else colors.textSecondary,
+          color = contentTint,
           style = MaterialTheme.typography.titleSmall,
           fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
         )
@@ -889,6 +911,7 @@ private fun ThreeDayForecastCard(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -928,17 +951,17 @@ private fun ThreeDayForecastCard(
           onClick = {},
         ),
     shape = RoundedCornerShape(20.dp),
-    color = colors.surfaceGlass,
-    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
+    color = if (isMacOs) Color(0x7C121622) else colors.surfaceGlass,
+    border = BorderStroke(width = 1.dp, color = if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 20.dp,
-        accentColor = colors.glowAccent,
-        borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
-        focusFillColor = colors.surfaceGlassStrong.copy(alpha = 0.72f),
+        accentColor = if (isMacOs) Color.White else colors.glowAccent,
+        borderColor = if (isMacOs) Color.White else colors.borderFocus,
+        borderWidth = if (isMacOs) 2.dp else 2.5.dp,
+        focusFillColor = if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.surfaceGlassStrong.copy(alpha = 0.72f),
         modifier = Modifier.matchParentSize(),
       )
       Column(

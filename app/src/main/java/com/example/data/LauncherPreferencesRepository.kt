@@ -69,6 +69,7 @@ data class LauncherSettings(
   val layoutThemeId: String = "standard",
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
+  val navSoundVolume: Int = 75,
   val showWeatherTab: Boolean = true,
   val disableCamera: Boolean = false,
   val cameraInsteadOfCarousel: Boolean = false,
@@ -95,6 +96,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     val LAYOUT_THEME_ID = stringPreferencesKey("layout_theme_id")
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
+    val NAV_SOUND_VOLUME = intPreferencesKey("nav_sound_volume")
     val SHOW_WEATHER_TAB = booleanPreferencesKey("show_weather_tab")
     val DISABLE_CAMERA = booleanPreferencesKey("disable_camera")
     val CAMERA_INSTEAD_OF_CAROUSEL = booleanPreferencesKey("camera_instead_of_carousel")
@@ -141,6 +143,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         layoutThemeId = prefs[Keys.LAYOUT_THEME_ID]?.takeIf { it.isNotBlank() } ?: "standard",
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
+        navSoundVolume = (prefs[Keys.NAV_SOUND_VOLUME] ?: 75).coerceIn(0, 100),
         showWeatherTab = prefs[Keys.SHOW_WEATHER_TAB] ?: true,
         disableCamera = prefs[Keys.DISABLE_CAMERA] ?: false,
         cameraInsteadOfCarousel = prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] ?: false,
@@ -315,6 +318,11 @@ class LauncherPreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.MUTE_NAV_SOUND] = enabled }
   }
 
+  suspend fun updateNavSoundVolume(volumePercent: Int) {
+    val clamped = volumePercent.coerceIn(0, 100)
+    context.launcherDataStore.edit { prefs -> prefs[Keys.NAV_SOUND_VOLUME] = clamped }
+  }
+
   suspend fun updateShowWeatherTab(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_WEATHER_TAB] = enabled }
   }
@@ -377,6 +385,7 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.LAYOUT_THEME_ID] = "standard"
       prefs[Keys.SHOW_FPS_COUNTER] = false
       prefs[Keys.MUTE_NAV_SOUND] = false
+      prefs[Keys.NAV_SOUND_VOLUME] = 75
       prefs[Keys.SHOW_WEATHER_TAB] = true
       prefs[Keys.DISABLE_CAMERA] = false
       prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] = false

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speaker
@@ -153,6 +154,7 @@ fun AeroTopBar(
   onOpenSystemSettings: () -> Unit,
   onOpenAppearance: () -> Unit,
   onOpenThemes: () -> Unit,
+  onOpenNetworkDiagnostics: () -> Unit = {},
   onOpenAbout: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -258,11 +260,11 @@ fun AeroTopBar(
       DropdownMenu(
         expanded = showSettingsMenu,
         onDismissRequest = { showSettingsMenu = false },
-        shape = RoundedCornerShape(18.dp),
-        containerColor = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.borderSubtle),
+        shape = RoundedCornerShape(if (isMacOsStyle) 16.dp else 18.dp),
+        containerColor = if (isMacOsStyle) Color(0xEB121622) else colors.surfaceElevated,
+        border = BorderStroke(1.dp, if (isMacOsStyle) Color.White.copy(alpha = 0.18f) else colors.borderSubtle),
         modifier =
-          Modifier.clip(RoundedCornerShape(18.dp))
+          Modifier.clip(RoundedCornerShape(if (isMacOsStyle) 16.dp else 18.dp))
             .padding(horizontal = 6.dp, vertical = 6.dp),
       ) {
         SettingsMenuRow(
@@ -303,6 +305,16 @@ fun AeroTopBar(
             onOpenThemes()
           },
           modifier = Modifier.testTag("menu_themes"),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsMenuRow(
+          icon = Icons.Rounded.NetworkCheck,
+          label = "Сеть и камеры",
+          onClick = {
+            showSettingsMenu = false
+            onOpenNetworkDiagnostics()
+          },
+          modifier = Modifier.testTag("menu_network_diagnostics"),
         )
         Spacer(modifier = Modifier.height(4.dp))
         SettingsMenuRow(
@@ -349,6 +361,7 @@ private fun SettingsMenuRow(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val isMacOs = LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
@@ -387,10 +400,10 @@ private fun SettingsMenuRow(
     FocusHighlightOverlay(
       focusProgressState = focusProgressState,
       cornerRadius = 10.dp,
-      accentColor = colors.glowAccent,
-      borderColor = colors.borderFocus,
-      borderWidth = 2.dp,
-      focusFillColor = colors.glowAccent.copy(alpha = 0.24f),
+      accentColor = if (isMacOs) Color.White else colors.glowAccent,
+      borderColor = if (isMacOs) Color.White else colors.borderFocus,
+      borderWidth = if (isMacOs) 1.dp else 2.dp,
+      focusFillColor = if (isMacOs) Color(0xF0EEF2F7) else colors.glowAccent.copy(alpha = 0.24f),
       modifier = Modifier.matchParentSize(),
     )
     Row(
@@ -401,12 +414,24 @@ private fun SettingsMenuRow(
       Icon(
         imageVector = icon,
         contentDescription = label,
-        tint = if (active) Color.White else colors.glowAccent,
+        tint =
+          when {
+            active && isMacOs -> Color(0xFF0F172A)
+            active -> Color.White
+            isMacOs -> Color.White.copy(alpha = 0.85f)
+            else -> colors.glowAccent
+          },
         modifier = Modifier.size(18.dp),
       )
       Text(
         text = label,
-        color = if (active) Color.White else colors.textPrimary,
+        color =
+          when {
+            active && isMacOs -> Color(0xFF0F172A)
+            active -> Color.White
+            isMacOs -> Color.White.copy(alpha = 0.92f)
+            else -> colors.textPrimary
+          },
         style = MaterialTheme.typography.bodyMedium,
         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
       )

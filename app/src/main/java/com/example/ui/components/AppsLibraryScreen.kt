@@ -118,6 +118,8 @@ fun AppsLibraryScreen(
   BackHandler(onBack = onBackToHome)
 
   val colors = ViturTheme.colors
+  val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+  val isMacOs = layoutTheme.isMacOsStyle
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val columns = if (maxWidth < 680.dp) 3 else 6
@@ -193,11 +195,12 @@ fun AppsLibraryScreen(
       pageTransitionTick++
     }
 
+    val headerHeight = if (isMacOs) 42.dp else 0.dp
     val footerHeight = if (totalPages > 1) 40.dp else 8.dp
-    val colSpacing = 12.dp
-    val rowSpacing = 12.dp
+    val colSpacing = if (isMacOs) 18.dp else 12.dp
+    val rowSpacing = if (isMacOs) 16.dp else 12.dp
     val verticalPad = 12.dp
-    val availableGridHeight = (maxHeight - footerHeight - verticalPad).coerceAtLeast(220.dp)
+    val availableGridHeight = (maxHeight - headerHeight - footerHeight - verticalPad).coerceAtLeast(220.dp)
     val cardHeight = ((availableGridHeight - rowSpacing * (rows - 1)) / rows).coerceAtLeast(72.dp)
 
     val coroutineScope = rememberCoroutineScope()
@@ -234,6 +237,36 @@ fun AppsLibraryScreen(
     val snapFocus = isFastScrolling || isPageRedraw
 
     Column(modifier = Modifier.fillMaxSize()) {
+      if (isMacOs) {
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(headerHeight)
+              .padding(horizontal = 10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Launchpad",
+            color = Color.White,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Light,
+          )
+          Surface(
+            shape = RoundedCornerShape(50),
+            color = Color(0x88131722),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+          ) {
+            Text(
+              text = "${apps.size} прил.",
+              color = Color.White.copy(alpha = 0.80f),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+          }
+        }
+      }
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         // Transient 1dp bridge node active ONLY during page transitions so focus never escapes to top bar
         Box(
@@ -394,10 +427,17 @@ fun AppsLibraryScreen(
               val selected = p == currentPage
               Box(
                 modifier =
-                  Modifier.height(8.dp)
-                    .width(if (selected) 26.dp else 8.dp)
+                  Modifier.height(if (isMacOs) 7.dp else 8.dp)
+                    .width(if (selected) (if (isMacOs) 22.dp else 26.dp) else (if (isMacOs) 7.dp else 8.dp))
                     .clip(CircleShape)
-                    .background(if (selected) colors.glowAccent else colors.borderSubtle)
+                    .background(
+                      when {
+                        selected && isMacOs -> Color.White
+                        isMacOs -> Color.White.copy(alpha = 0.28f)
+                        selected -> colors.glowAccent
+                        else -> colors.borderSubtle
+                      }
+                    )
                     .clickable(
                       interactionSource = remember { MutableInteractionSource() },
                       indication = null,
@@ -487,23 +527,44 @@ private fun AppLibraryCard(
   val glowAccent = colors.glowAccent
 
   val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
-  val themeCardShape = layoutTheme.cardShape
-  val themeCardCorner = layoutTheme.cardCornerRadius
+  val isMacOs = layoutTheme.isMacOsStyle
+  val themeCardShape = if (isMacOs) RoundedCornerShape(20.dp) else layoutTheme.cardShape
+  val themeCardCorner = if (isMacOs) 20.dp else layoutTheme.cardCornerRadius
   val themeCardSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else themeCardCorner
 
   Box(
     modifier =
       modifier
-        .zIndex(if (active) 1f else 0f)
+        .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
           val p = focusProgressState.value
-          val s = 1f + 0.035f * p
+          val s = 1f + (if (isMacOs) 0.065f else 0.035f) * p
           scaleX = s
           scaleY = s
-          translationY = -1.5.dp.toPx() * p
+          translationY = (if (isMacOs) -3.dp else -1.5.dp).toPx() * p
         }
-        .background(glassBg, themeCardShape)
-        .border(width = 1.dp, color = subtleBorder, shape = themeCardShape)
+        .then(
+          if (isMacOs) {
+            Modifier.drawBehind {
+              val p = focusProgressState.value
+              if (p > 0.01f) {
+                val r = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                drawRoundRect(
+                  color = Color(0xF0EEF2F7).copy(alpha = 0.94f * p),
+                  cornerRadius = r,
+                )
+                drawRoundRect(
+                  color = Color.White.copy(alpha = p),
+                  cornerRadius = r,
+                  style = Stroke(width = 1.5.dp.toPx()),
+                )
+              }
+            }
+          } else {
+            Modifier.background(glassBg, themeCardShape)
+              .border(width = 1.dp, color = subtleBorder, shape = themeCardShape)
+          }
+        )
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) {
@@ -580,47 +641,78 @@ private fun AppLibraryCard(
         )
         .testTag("library_app_${app.id}"),
   ) {
-    Column(
-      modifier = Modifier.fillMaxSize().padding(8.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      AppTileArtwork(
-        app = app,
-        showLabelInside = false,
-        modifier =
-          Modifier.weight(1f)
-            .fillMaxWidth()
-            .clip(AppArtShape),
+    if (isMacOs) {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        SquareAppIconArtwork(
+          app = app,
+          cornerRadius = 18.dp,
+          modifier =
+            Modifier.size(72.dp)
+              .border(
+                width = 1.dp,
+                color = if (active) Color(0x220F172A) else Color.White.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(18.dp),
+              ),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+          text = app.title,
+          color = if (active) Color(0xFF0F172A) else Color.White.copy(alpha = 0.92f),
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        )
+      }
+    } else {
+      Column(
+        modifier = Modifier.fillMaxSize().padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        AppTileArtwork(
+          app = app,
+          showLabelInside = false,
+          modifier =
+            Modifier.weight(1f)
+              .fillMaxWidth()
+              .clip(AppArtShape),
+        )
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Text(
+          text = app.title,
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        )
+      }
+
+      NewYearSnowCap(
+        cornerRadius = themeCardCorner,
+        seed = app.id.hashCode(),
+        modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
       )
 
-      Spacer(modifier = Modifier.height(5.dp))
-
-      Text(
-        text = app.title,
-        color = colors.textPrimary,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = themeCardCorner,
+        smallCornerRadius = themeCardSmallCorner,
+        accentColor = glowAccent,
+        borderColor = focusBorder,
+        borderWidth = layoutTheme.focusBorderWidth,
+        focusFillColor = glassStrongBg.copy(alpha = 0.28f),
       )
     }
-
-    NewYearSnowCap(
-      cornerRadius = themeCardCorner,
-      seed = app.id.hashCode(),
-      modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
-    )
-
-    FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
-      cornerRadius = themeCardCorner,
-      smallCornerRadius = themeCardSmallCorner,
-      accentColor = glowAccent,
-      borderColor = focusBorder,
-      borderWidth = layoutTheme.focusBorderWidth,
-      focusFillColor = glassStrongBg.copy(alpha = 0.28f),
-    )
   }
 }

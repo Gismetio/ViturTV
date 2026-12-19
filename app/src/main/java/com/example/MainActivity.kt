@@ -91,6 +91,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.NavSoundEvent
 import com.example.model.AppUpdatePhase
 import com.example.model.LauncherTab
 import com.example.model.PreviewSourceOption
@@ -102,6 +103,7 @@ import com.example.ui.components.AppContextMenuDialog
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppearanceDialog
 import com.example.ui.components.AppsLibraryScreen
+import com.example.ui.components.AmbientBackdropController
 import com.example.ui.components.CameraReorderDialog
 import com.example.ui.components.CameraSelectionDialog
 import com.example.ui.components.MacOsStreakBackdrop
@@ -114,6 +116,8 @@ import com.example.ui.components.HomeDashboardContent
 import com.example.ui.components.LayoutThemesDialog
 import com.example.ui.components.LocalNewYearMode
 import com.example.ui.components.LocalOnHomeKey
+import com.example.ui.components.LocalOnNavSound
+import com.example.ui.components.NetworkDiagnosticsDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.layoutThemeForId
@@ -212,7 +216,6 @@ class MainActivity : ComponentActivity() {
         AeroTvLauncherScreen(viewModel = vm)
       }
     }
-    window.lockRefreshRateTo60Fps(this)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -224,8 +227,27 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+    val vm = launcherViewModel
+    if (event.action == AndroidKeyEvent.ACTION_DOWN) {
+      val soundEvent =
+        when (event.keyCode) {
+          AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+          AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+          AndroidKeyEvent.KEYCODE_DPAD_UP,
+          AndroidKeyEvent.KEYCODE_DPAD_DOWN -> NavSoundEvent.MOVE
+          AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+          AndroidKeyEvent.KEYCODE_ENTER,
+          AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ->
+            if (event.repeatCount == 0) NavSoundEvent.CONFIRM else null
+          AndroidKeyEvent.KEYCODE_BACK ->
+            if (event.repeatCount == 0) NavSoundEvent.BACK else null
+          else -> null
+        }
+      if (soundEvent != null) {
+        vm?.playNavSound(soundEvent)
+      }
+    }
     if (event.keyCode == AndroidKeyEvent.KEYCODE_HOME) {
-      val vm = launcherViewModel
       if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
         vm?.returnToHomeScreen()
       }
@@ -411,38 +433,32 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       bmp.asImageBitmap()
     }
 
-  var ambientArtworkUrl by remember { mutableStateOf<String?>(null) }
-  var ambientFallbackApp by remember { mutableStateOf<com.example.model.AppItem?>(null) }
-  var ambientHasPreviews by remember { mutableStateOf(true) }
-
-  val onAmbientArtworkChanged = remember {
+  val ambientBackdropController = remember { AmbientBackdropController() }
+  val onAmbientArtworkChanged = remember(ambientBackdropController) {
     { url: String?, app: com.example.model.AppItem?, hasPreviews: Boolean ->
-      ambientArtworkUrl = url
-      ambientFallbackApp = app
-      ambientHasPreviews = hasPreviews
+      ambientBackdropController.update(url, app, hasPreviews)
     }
   }
 
   val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
+  val navSoundCallback = remember(viewModel) { { ev: NavSoundEvent -> viewModel.playNavSound(ev) } }
   CompositionLocalProvider(
     LocalNewYearMode provides state.settings.newYearMode,
     LocalOnHomeKey provides returnHomeCallback,
+    LocalOnNavSound provides navSoundCallback,
     LocalViturLayoutTheme provides activeLayoutTheme,
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
       when {
-        state.activeTab == LauncherTab.HOME && activeLayoutTheme.isMacOsStyle -> {
+        activeLayoutTheme.isMacOsStyle -> {
           MacOsStreakBackdrop(
-            artworkUrl = ambientArtworkUrl,
-            fallbackApp = ambientFallbackApp,
+            controller = ambientBackdropController,
             modifier = Modifier.fillMaxSize(),
           )
         }
         state.activeTab == LauncherTab.HOME && activeLayoutTheme.isPlayStationStyle -> {
           PlayStatoonHeroBackdrop(
-            artworkUrl = ambientArtworkUrl,
-            fallbackApp = ambientFallbackApp,
-            hasPreviews = ambientHasPreviews,
+            controller = ambientBackdropController,
             modifier = Modifier.fillMaxSize(),
           )
         }
@@ -505,6 +521,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenSystemSettings = viewModel::openSystemSettings,
           onOpenAppearance = viewModel::openAppearance,
           onOpenThemes = viewModel::openThemes,
+          onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
           onOpenAbout = viewModel::openAbout,
         )
 
@@ -699,6 +716,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           isDefaultHome = state.isDefaultHome,
           onRequestTvPermission = viewModel::requestTvListingsAccess,
           onOpenHomeSettings = viewModel::openHomeSettings,
+          onPreviewNavSound = viewModel::previewNavSound,
+          onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
           onSave = viewModel::saveSettings,
           onDismiss = viewModel::closeSettings,
         )
@@ -793,6 +812,14 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           currentLayoutThemeId = state.settings.layoutThemeId,
           onSelectLayoutTheme = viewModel::setLayoutThemeId,
           onDismiss = viewModel::closeThemes,
+        )
+      }
+
+      if (state.diagnostics.isOpen) {
+        NetworkDiagnosticsDialog(
+          diagnostics = state.diagnostics,
+          onRunCheck = viewModel::runNetworkDiagnostics,
+          onDismiss = viewModel::closeNetworkDiagnostics,
         )
       }
 

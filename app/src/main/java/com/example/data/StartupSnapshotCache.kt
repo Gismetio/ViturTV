@@ -6,6 +6,8 @@ import com.example.model.HdmiInputItem
 import com.example.model.HdmiInputOverride
 import com.example.model.InputIconType
 import com.example.model.QuickActionKind
+import com.example.model.WeatherDayPoint
+import com.example.model.WeatherHourPoint
 import com.example.model.WeatherInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -152,6 +154,37 @@ class StartupSnapshotCache(context: Context) {
             val city = w.optString("city")
             if (city.isBlank()) null
             else {
+              val hourly =
+                buildList {
+                  val hArr = w.optJSONArray("hourly") ?: JSONArray()
+                  for (i in 0 until hArr.length()) {
+                    val o = hArr.optJSONObject(i) ?: continue
+                    val t = o.optString("time")
+                    if (t.isNotBlank()) {
+                      add(WeatherHourPoint(t, o.optInt("temp", 0), o.optString("condition", "Облачно")))
+                    }
+                  }
+                }
+              val daily =
+                buildList {
+                  val dArr = w.optJSONArray("daily") ?: JSONArray()
+                  for (i in 0 until dArr.length()) {
+                    val o = dArr.optJSONObject(i) ?: continue
+                    val name = o.optString("dayName")
+                    if (name.isNotBlank()) {
+                      add(
+                        WeatherDayPoint(
+                          dayName = name,
+                          date = o.optString("date", ""),
+                          tempMax = o.optInt("tempMax", 0),
+                          tempMin = o.optInt("tempMin", 0),
+                          condition = o.optString("condition", "Облачно"),
+                          pop = o.optInt("pop", 0),
+                        )
+                      )
+                    }
+                  }
+                }
               WeatherInfo(
                 city = city,
                 temperatureCelsius = w.optInt("temp", -2),
@@ -160,6 +193,8 @@ class StartupSnapshotCache(context: Context) {
                 apparentCelsius = w.optInt("apparent", w.optInt("temp", -2)),
                 windSpeedMs = w.optInt("windMs", 4),
                 humidityPercent = w.optInt("humidity", 78),
+                hourly = hourly,
+                daily = daily,
               )
             }
           }
@@ -290,6 +325,41 @@ class StartupSnapshotCache(context: Context) {
                 put("apparent", w.apparentCelsius)
                 put("windMs", w.windSpeedMs)
                 put("humidity", w.humidityPercent)
+                if (w.hourly.isNotEmpty()) {
+                  put(
+                    "hourly",
+                    JSONArray().apply {
+                      w.hourly.take(9).forEach { h ->
+                        put(
+                          JSONObject().apply {
+                            put("time", h.time)
+                            put("temp", h.temp)
+                            put("condition", h.condition)
+                          }
+                        )
+                      }
+                    },
+                  )
+                }
+                if (w.daily.isNotEmpty()) {
+                  put(
+                    "daily",
+                    JSONArray().apply {
+                      w.daily.take(7).forEach { d ->
+                        put(
+                          JSONObject().apply {
+                            put("dayName", d.dayName)
+                            put("date", d.date)
+                            put("tempMax", d.tempMax)
+                            put("tempMin", d.tempMin)
+                            put("condition", d.condition)
+                            put("pop", d.pop)
+                          }
+                        )
+                      }
+                    },
+                  )
+                }
               },
             )
           }
