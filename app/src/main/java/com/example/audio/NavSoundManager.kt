@@ -319,7 +319,7 @@ class NavSoundManager(context: Context) {
   companion object {
     private const val SAMPLE_RATE = 22_050
     private const val CACHE_DIR_NAME = "nav_sounds_v1"
-    private const val MOVE_MIN_INTERVAL_MS = 55L
+    private const val MOVE_MIN_INTERVAL_MS = 80L
     private const val ACTION_MIN_INTERVAL_MS = 65L
   }
 }

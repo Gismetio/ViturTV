@@ -21,6 +21,8 @@ data class StartupSnapshot(
   val appPreviewSources: Map<String, String> = emptyMap(),
   val themeId: String = "standard",
   val layoutThemeId: String = "standard",
+  val macOsWallpaperMode: String = "static",
+  val macOsStaticWallpaperId: String = "midnight",
   val weatherCity: String = LauncherDefaults.DEFAULT_WEATHER_CITY,
   val autoplayVideoPreviews: Boolean = true,
   val showTrailers: Boolean = true,
@@ -45,6 +47,8 @@ data class StartupSnapshot(
       maxPreviews = maxPreviews.coerceIn(10, 25),
       themeId = themeId.ifBlank { "standard" },
       layoutThemeId = layoutThemeId.ifBlank { "standard" },
+      macOsWallpaperMode = macOsWallpaperMode.ifBlank { "static" },
+      macOsStaticWallpaperId = macOsStaticWallpaperId.ifBlank { "midnight" },
       showWeatherTab = showWeatherTab,
       disableCamera = disableCamera,
       cameraInsteadOfCarousel = cameraInsteadOfCarousel,
@@ -215,6 +219,8 @@ class StartupSnapshotCache(context: Context) {
           appPreviewSources = appPreviewSources,
           themeId = root.optString("themeId", "standard").ifBlank { "standard" },
           layoutThemeId = root.optString("layoutThemeId", "standard").ifBlank { "standard" },
+          macOsWallpaperMode = root.optString("macOsWallpaperMode", "static").ifBlank { "static" },
+          macOsStaticWallpaperId = root.optString("macOsStaticWallpaperId", "midnight").ifBlank { "midnight" },
           weatherCity =
             root.optString("weatherCity", LauncherDefaults.DEFAULT_WEATHER_CITY)
               .ifBlank { LauncherDefaults.DEFAULT_WEATHER_CITY },
@@ -303,6 +309,8 @@ class StartupSnapshotCache(context: Context) {
           )
           put("themeId", snapshot.themeId)
           put("layoutThemeId", snapshot.layoutThemeId)
+          put("macOsWallpaperMode", snapshot.macOsWallpaperMode)
+          put("macOsStaticWallpaperId", snapshot.macOsStaticWallpaperId)
           put("weatherCity", snapshot.weatherCity)
           put("autoplayVideoPreviews", snapshot.autoplayVideoPreviews)
           put("showTrailers", snapshot.showTrailers)

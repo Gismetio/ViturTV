@@ -122,6 +122,7 @@ data class LauncherUiState(
   val isAboutOpen: Boolean = false,
   val isAppearanceOpen: Boolean = false,
   val isThemesOpen: Boolean = false,
+  val isWallpaperOpen: Boolean = false,
   val isAddTileDialogOpen: Boolean = false,
   val appUpdatePhase: AppUpdatePhase = AppUpdatePhase.Idle,
   val resumeFocusTick: Int = 0,
@@ -213,6 +214,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val isAboutOpen = MutableStateFlow(false)
   private val isAppearanceOpen = MutableStateFlow(false)
   private val isThemesOpen = MutableStateFlow(false)
+  private val isWallpaperOpen = MutableStateFlow(false)
   private val isAddTileDialogOpen = MutableStateFlow(false)
   private val appUpdatePhase = MutableStateFlow<AppUpdatePhase>(AppUpdatePhase.Idle)
   private val cachedGithubBuild = MutableStateFlow(initialSnapshot?.cachedGithubBuild)
@@ -512,6 +514,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
       }
       .combine(isThemesOpen) { state, themesOpen -> state.copy(isThemesOpen = themesOpen) }
+      .combine(isWallpaperOpen) { state, wallpaperOpen -> state.copy(isWallpaperOpen = wallpaperOpen) }
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .stateIn(
         viewModelScope,
@@ -947,6 +950,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appPreviewSources = s.appPreviewSources,
             themeId = s.themeId,
             layoutThemeId = s.layoutThemeId,
+            macOsWallpaperMode = s.macOsWallpaperMode,
+            macOsStaticWallpaperId = s.macOsStaticWallpaperId,
             weatherCity = s.weatherCity,
             autoplayVideoPreviews = s.autoplayVideoPreviews,
             showTrailers = s.showTrailers,
@@ -1258,6 +1263,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isAboutOpen.value = false
     isAppearanceOpen.value = false
     isThemesOpen.value = false
+    isWallpaperOpen.value = false
     isAddTileDialogOpen.value = false
     closeNetworkDiagnostics()
     when (val phase = appUpdatePhase.value) {
@@ -1856,6 +1862,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false
     isThemesOpen.value = false
+    isWallpaperOpen.value = false
     isAppearanceOpen.value = true
   }
 
@@ -1868,11 +1875,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false
     isAppearanceOpen.value = false
+    isWallpaperOpen.value = false
     isThemesOpen.value = true
   }
 
   fun closeThemes() {
     isThemesOpen.value = false
+  }
+
+  fun openWallpaperSettings() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    isWallpaperOpen.value = true
+  }
+
+  fun closeWallpaperSettings() {
+    isWallpaperOpen.value = false
   }
 
   fun setThemeId(themeId: String) {
@@ -1888,6 +1909,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       scheduleSnapshotPersist()
       val label = com.example.ui.theme.layoutThemeForId(layoutThemeId).displayName
       showBanner("Тема «$label» применена")
+    }
+  }
+
+  fun setMacOsWallpaperMode(modeId: String) {
+    viewModelScope.launch {
+      prefsRepo.updateMacOsWallpaperMode(modeId)
+      scheduleSnapshotPersist()
+      val label = com.example.model.MacOsWallpaperMode.fromId(modeId).label
+      showBanner("Обои: $label")
+    }
+  }
+
+  fun setMacOsStaticWallpaperId(presetId: String) {
+    viewModelScope.launch {
+      prefsRepo.updateMacOsStaticWallpaperId(presetId)
+      prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.STATIC.id)
+      scheduleSnapshotPersist()
+      val label = com.example.model.MacOsStaticWallpaper.fromId(presetId).label
+      showBanner("Обои: $label")
     }
   }
 
@@ -1917,6 +1957,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isCameraSettingsOpen.value = false
     isAppearanceOpen.value = false
     isThemesOpen.value = false
+    isWallpaperOpen.value = false
     val conn = diagnosticsService.readConnectionInfo()
     diagnosticsState.value =
       diagnosticsState.value.copy(
@@ -2183,6 +2224,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isCameraReorderOpen.value ||
       isAppearanceOpen.value ||
       isThemesOpen.value ||
+      isWallpaperOpen.value ||
       isAddTileDialogOpen.value ||
       isAboutOpen.value ||
       diagnosticsState.value.isOpen

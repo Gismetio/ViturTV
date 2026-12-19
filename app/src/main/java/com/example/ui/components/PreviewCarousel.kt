@@ -721,6 +721,7 @@ private fun PreviewVideoCard(
           PreviewCardBackdrop(
             preview = item,
             deferNetworkLoad = deferNetworkLoad,
+            forcePlaceholder = deferNetworkLoad,
             modifier = Modifier.fillMaxSize(),
           )
         }

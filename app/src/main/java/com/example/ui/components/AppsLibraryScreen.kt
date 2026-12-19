@@ -212,6 +212,7 @@ fun AppsLibraryScreen(
     var lastStepTimeMs by remember { mutableStateOf(0L) }
 
     fun markRepeatActivity(isRepeat: Boolean) {
+      if (isMacOs) return
       val nowMs = SystemClock.uptimeMillis()
       val isRapidTap = (nowMs - lastStepTimeMs) in 1L..280L
       lastStepTimeMs = nowMs
@@ -244,7 +245,7 @@ fun AppsLibraryScreen(
 
     val pageApps = pages.getOrElse(currentPage) { emptyList() }
     val rowChunks = remember(pageApps, columns) { pageApps.chunked(columns) }
-    val snapFocus = isFastScrolling || isPageRedraw
+    val snapFocus = isMacOs || isFastScrolling || isPageRedraw
 
     Column(modifier = Modifier.fillMaxSize()) {
       if (isMacOs) {
@@ -264,7 +265,7 @@ fun AppsLibraryScreen(
           )
           Surface(
             shape = RoundedCornerShape(50),
-            color = Color(0x88131722),
+            color = Color(0xFF131722),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
           ) {
             Text(
@@ -530,52 +531,48 @@ private fun AppLibraryCard(
   val latestOnOpen by rememberUpdatedState(onOpen)
   val latestOnLongPressMenu by rememberUpdatedState(onLongPressMenu)
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec =
-        if (instantFocus) snap() else tween(durationMillis = 55, easing = FastOutSlowInEasing),
-      label = "app_card_focus",
-    )
+  val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+  val isMacOs = layoutTheme.isMacOsStyle
   val glassBg = colors.surfaceGlass
   val glassStrongBg = colors.surfaceGlassStrong
   val subtleBorder = colors.borderSubtle
   val focusBorder = colors.borderFocus
   val glowAccent = colors.glowAccent
-
-  val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
-  val isMacOs = layoutTheme.isMacOsStyle
   val themeCardShape = if (isMacOs) MacOsAppCardShape else layoutTheme.cardShape
+
+  val focusProgressState =
+    if (isMacOs) {
+      null
+    } else {
+      animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec =
+          if (instantFocus) snap() else tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        label = "app_card_focus",
+      )
+    }
 
   Box(
     modifier =
       modifier
-        .zIndex(if (active) 2f else 0f)
-        .graphicsLayer {
-          val p = focusProgressState.value
-          val s = 1f + (if (isMacOs) 0.05f else 0.035f) * p
-          scaleX = s
-          scaleY = s
-          translationY = (if (isMacOs) -2.dp else -1.5.dp).toPx() * p
-        }
         .then(
           if (isMacOs) {
-            Modifier.drawBehind {
-              if (active) {
-                val r = CornerRadius(20.dp.toPx(), 20.dp.toPx())
-                drawRoundRect(
-                  color = Color(0xF0EEF2F7),
-                  cornerRadius = r,
-                )
-                drawRoundRect(
-                  color = Color.White,
-                  cornerRadius = r,
-                  style = Stroke(width = 1.5.dp.toPx()),
-                )
-              }
+            if (active) {
+              Modifier.background(Color(0xFFEEF2F7), MacOsAppCardShape)
+            } else {
+              Modifier
             }
           } else {
-            Modifier.background(glassBg, themeCardShape)
+            val fp = focusProgressState!!
+            Modifier.zIndex(if (active) 2f else 0f)
+              .graphicsLayer {
+                val p = fp.value
+                val s = 1f + 0.035f * p
+                scaleX = s
+                scaleY = s
+                translationY = (-1.5.dp).toPx() * p
+              }
+              .background(glassBg, themeCardShape)
               .border(width = 1.dp, color = subtleBorder, shape = themeCardShape)
           }
         )
@@ -716,7 +713,7 @@ private fun AppLibraryCard(
       )
 
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        focusProgressState = focusProgressState!!,
         cornerRadius = themeCardCorner,
         smallCornerRadius = themeCardSmallCorner,
         accentColor = glowAccent,

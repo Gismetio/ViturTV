@@ -686,11 +686,27 @@ fun PreviewCardBackdrop(
   preview: PreviewItem,
   modifier: Modifier = Modifier,
   deferNetworkLoad: Boolean = false,
+  forcePlaceholder: Boolean = false,
 ) {
   val context = LocalContext.current
   val colors = ViturTheme.colors
   var useFallback by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
   var allFailed by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
+
+  if (forcePlaceholder) {
+    Box(
+      modifier = modifier.background(Color(0xFF151C2B)),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = "Загружаем обложку",
+        color = Color(0xFF94A3B8),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+      )
+    }
+    return
+  }
 
   val activeUrl =
     when {
@@ -728,12 +744,12 @@ fun PreviewCardBackdrop(
       )
     } else if (activeUrl != null && deferNetworkLoad) {
       Box(
-        modifier = Modifier.fillMaxSize().background(fallbackBrush),
+        modifier = Modifier.fillMaxSize().background(Color(0xFF151C2B)),
         contentAlignment = Alignment.Center,
       ) {
         Text(
           text = "Загружаем обложку",
-          color = colors.textSecondary,
+          color = Color(0xFF94A3B8),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Medium,
         )

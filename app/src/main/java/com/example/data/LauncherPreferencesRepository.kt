@@ -67,6 +67,8 @@ data class LauncherSettings(
   val maxPreviews: Int = 15,
   val themeId: String = "standard",
   val layoutThemeId: String = "standard",
+  val macOsWallpaperMode: String = "static",
+  val macOsStaticWallpaperId: String = "midnight",
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
   val navSoundVolume: Int = 75,
@@ -94,6 +96,8 @@ class LauncherPreferencesRepository(private val context: Context) {
     val NEW_YEAR_MODE = booleanPreferencesKey("new_year_mode")
     val THEME_ID = stringPreferencesKey("app_theme_id")
     val LAYOUT_THEME_ID = stringPreferencesKey("layout_theme_id")
+    val MACOS_WALLPAPER_MODE = stringPreferencesKey("macos_wallpaper_mode")
+    val MACOS_STATIC_WALLPAPER_ID = stringPreferencesKey("macos_static_wallpaper_id")
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
     val NAV_SOUND_VOLUME = intPreferencesKey("nav_sound_volume")
@@ -141,6 +145,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         maxPreviews = maxCount,
         themeId = prefs[Keys.THEME_ID]?.takeIf { it.isNotBlank() } ?: "standard",
         layoutThemeId = prefs[Keys.LAYOUT_THEME_ID]?.takeIf { it.isNotBlank() } ?: "standard",
+        macOsWallpaperMode = prefs[Keys.MACOS_WALLPAPER_MODE]?.takeIf { it.isNotBlank() } ?: "static",
+        macOsStaticWallpaperId = prefs[Keys.MACOS_STATIC_WALLPAPER_ID]?.takeIf { it.isNotBlank() } ?: "midnight",
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
         navSoundVolume = (prefs[Keys.NAV_SOUND_VOLUME] ?: 75).coerceIn(0, 100),
@@ -310,6 +316,16 @@ class LauncherPreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.LAYOUT_THEME_ID] = cleanId }
   }
 
+  suspend fun updateMacOsWallpaperMode(modeId: String) {
+    val cleanId = modeId.trim().ifEmpty { "static" }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.MACOS_WALLPAPER_MODE] = cleanId }
+  }
+
+  suspend fun updateMacOsStaticWallpaperId(presetId: String) {
+    val cleanId = presetId.trim().ifEmpty { "midnight" }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.MACOS_STATIC_WALLPAPER_ID] = cleanId }
+  }
+
   suspend fun updateShowFpsCounter(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_FPS_COUNTER] = enabled }
   }
@@ -383,6 +399,8 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.NEW_YEAR_MODE] = false
       prefs[Keys.THEME_ID] = "standard"
       prefs[Keys.LAYOUT_THEME_ID] = "standard"
+      prefs[Keys.MACOS_WALLPAPER_MODE] = "static"
+      prefs[Keys.MACOS_STATIC_WALLPAPER_ID] = "midnight"
       prefs[Keys.SHOW_FPS_COUNTER] = false
       prefs[Keys.MUTE_NAV_SOUND] = false
       prefs[Keys.NAV_SOUND_VOLUME] = 75

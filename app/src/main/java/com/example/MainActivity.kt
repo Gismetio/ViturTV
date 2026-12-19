@@ -106,7 +106,7 @@ import com.example.ui.components.AppsLibraryScreen
 import com.example.ui.components.AmbientBackdropController
 import com.example.ui.components.CameraReorderDialog
 import com.example.ui.components.CameraSelectionDialog
-import com.example.ui.components.MacOsStreakBackdrop
+import com.example.ui.components.MacOsWallpaperBackdrop
 import com.example.ui.components.PlayStatoonHeroBackdrop
 import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.FullscreenCameraOverlay
@@ -119,6 +119,8 @@ import com.example.ui.components.LocalOnHomeKey
 import com.example.ui.components.LocalOnNavSound
 import com.example.ui.components.NetworkDiagnosticsDialog
 import com.example.ui.components.SettingsDialog
+import com.example.ui.components.SettingsMenuOverlay
+import com.example.ui.components.WallpaperDialog
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.layoutThemeForId
 import com.example.ui.components.TileConfigDialog
@@ -307,7 +309,15 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   val colors = ViturTheme.colors
   val homeTabFocusRequester = remember { FocusRequester() }
   val appsTabFocusRequester = remember { FocusRequester() }
+  val settingsButtonFocusRequester = remember { FocusRequester() }
+  var isSettingsMenuOpen by remember { mutableStateOf(false) }
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(state.homeResetTick) {
+    if (state.homeResetTick > 0) {
+      isSettingsMenuOpen = false
+    }
+  }
 
   val tvPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -455,8 +465,18 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
       when {
         activeLayoutTheme.isMacOsStyle -> {
-          MacOsStreakBackdrop(
+          val animateLiveOrbs =
+            state.activeTab == LauncherTab.HOME &&
+              !isSettingsMenuOpen &&
+              !state.isSettingsOpen &&
+              !state.isAppearanceOpen &&
+              !state.isThemesOpen &&
+              !state.isWallpaperOpen
+          MacOsWallpaperBackdrop(
+            modeId = state.settings.macOsWallpaperMode,
+            staticPresetId = state.settings.macOsStaticWallpaperId,
             controller = ambientBackdropController,
+            animateLiveOrbs = animateLiveOrbs,
             modifier = Modifier.fillMaxSize(),
           )
         }
@@ -515,18 +535,16 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           activeTab = state.activeTab,
           showWeatherTab = state.settings.showWeatherTab,
           homeResetTick = state.homeResetTick,
+          isSettingsMenuOpen = isSettingsMenuOpen,
           homeTabFocusRequester = homeTabFocusRequester,
           appsTabFocusRequester = appsTabFocusRequester,
-          onSelectTab = viewModel::selectTab,
+          settingsButtonFocusRequester = settingsButtonFocusRequester,
+          onSelectTab = {
+            isSettingsMenuOpen = false
+            viewModel.selectTab(it)
+          },
           onMoveDownToCarousel = moveDownToCarouselCallback,
-          onOpenSettings = viewModel::openSettings,
-          onOpenCameraSettings = viewModel::openCameraSettings,
-          onOpenWeatherSettings = viewModel::openWeatherSettings,
-          onOpenSystemSettings = viewModel::openSystemSettings,
-          onOpenAppearance = viewModel::openAppearance,
-          onOpenThemes = viewModel::openThemes,
-          onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
-          onOpenAbout = viewModel::openAbout,
+          onToggleSettingsMenu = { isSettingsMenuOpen = !isSettingsMenuOpen },
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp)) {
@@ -816,6 +834,35 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           currentLayoutThemeId = state.settings.layoutThemeId,
           onSelectLayoutTheme = viewModel::setLayoutThemeId,
           onDismiss = viewModel::closeThemes,
+        )
+      }
+
+      if (state.isWallpaperOpen) {
+        WallpaperDialog(
+          currentModeId = state.settings.macOsWallpaperMode,
+          currentStaticId = state.settings.macOsStaticWallpaperId,
+          onSelectMode = viewModel::setMacOsWallpaperMode,
+          onSelectStaticPreset = viewModel::setMacOsStaticWallpaperId,
+          onDismiss = viewModel::closeWallpaperSettings,
+        )
+      }
+
+      if (isSettingsMenuOpen) {
+        SettingsMenuOverlay(
+          onOpenSettings = viewModel::openSettings,
+          onOpenCameraSettings = viewModel::openCameraSettings,
+          onOpenWeatherSettings = viewModel::openWeatherSettings,
+          onOpenThemes = viewModel::openThemes,
+          onOpenWallpaper = viewModel::openWallpaperSettings,
+          onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
+          onOpenAppearance = viewModel::openAppearance,
+          onOpenSystemSettings = viewModel::openSystemSettings,
+          onOpenAbout = viewModel::openAbout,
+          onDismiss = {
+            isSettingsMenuOpen = false
+            runCatching { settingsButtonFocusRequester.requestFocus() }
+          },
+          modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
       }
 

@@ -15,7 +15,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -114,6 +119,8 @@ import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
 import coil.request.SuccessResult
 import com.example.model.AppItem
+import com.example.model.MacOsStaticWallpaper
+import com.example.model.MacOsWallpaperMode
 import com.example.model.PreviewItem
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
@@ -361,6 +368,168 @@ fun MacOsStreakBackdrop(
   }
 }
 
+private object StaticWallpaperBitmapCache {
+  val cache = LruCache<String, ImageBitmap>(8)
+  @Volatile var orbBlue: ImageBitmap? = null
+  @Volatile var orbPurple: ImageBitmap? = null
+}
+
+private fun buildStaticWallpaperBitmap(preset: MacOsStaticWallpaper): ImageBitmap {
+  val w = 96
+  val h = 54
+  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+  val canvas = AndroidCanvas(bmp)
+  val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+  paint.shader =
+    android.graphics.LinearGradient(
+      0f,
+      0f,
+      0f,
+      h.toFloat(),
+      intArrayOf(preset.topHex.toInt(), preset.midHex.toInt(), preset.bottomHex.toInt()),
+      floatArrayOf(0f, 0.52f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+  canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+  paint.shader =
+    android.graphics.RadialGradient(
+      w * 0.28f,
+      h * 0.24f,
+      w * 0.58f,
+      intArrayOf((preset.glowHex.toInt() and 0x00FFFFFF) or 0x7A000000, 0),
+      floatArrayOf(0f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+  canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+  paint.shader =
+    android.graphics.RadialGradient(
+      w * 0.78f,
+      h * 0.78f,
+      w * 0.50f,
+      intArrayOf((preset.glowHex.toInt() and 0x00FFFFFF) or 0x52000000, 0),
+      floatArrayOf(0f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+  canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+  return bmp.asImageBitmap()
+}
+
+private fun buildGlowOrbBitmap(colorHex: Int): ImageBitmap {
+  val size = 96
+  val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+  val canvas = AndroidCanvas(bmp)
+  val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+  paint.shader =
+    android.graphics.RadialGradient(
+      size / 2f,
+      size / 2f,
+      size / 2f,
+      intArrayOf(colorHex, (colorHex and 0x00FFFFFF) or 0x22000000, 0),
+      floatArrayOf(0f, 0.52f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+  canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+  return bmp.asImageBitmap()
+}
+
+/**
+ * Unified MacOS wallpaper renderer supporting:
+ * - STATIC: single opaque 96×54 ImageBitmap (locked 60 FPS, zero alpha blending, calm static look)
+ * - AMBIENT: vertical color streaks extracted from the focused preview cover
+ * - LIVE: ultra-lightweight RenderThread GPU-drifting pre-baked glow orbs over an opaque dark base
+ */
+@Composable
+fun MacOsWallpaperBackdrop(
+  modeId: String,
+  staticPresetId: String,
+  controller: AmbientBackdropController,
+  animateLiveOrbs: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val mode = remember(modeId) { MacOsWallpaperMode.fromId(modeId) }
+  when (mode) {
+    MacOsWallpaperMode.AMBIENT -> {
+      MacOsStreakBackdrop(controller = controller, modifier = modifier)
+    }
+    MacOsWallpaperMode.STATIC -> {
+      val preset = remember(staticPresetId) { MacOsStaticWallpaper.fromId(staticPresetId) }
+      val staticBmp =
+        remember(preset.id) {
+          StaticWallpaperBitmapCache.cache.get(preset.id)
+            ?: buildStaticWallpaperBitmap(preset).also {
+              StaticWallpaperBitmapCache.cache.put(preset.id, it)
+            }
+        }
+      Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+        drawImage(
+          image = staticBmp,
+          dstOffset = IntOffset.Zero,
+          dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+          filterQuality = FilterQuality.Low,
+        )
+      }
+    }
+    MacOsWallpaperMode.LIVE -> {
+      val orbBlue =
+        remember {
+          StaticWallpaperBitmapCache.orbBlue
+            ?: buildGlowOrbBitmap(0x882563EB.toInt()).also { StaticWallpaperBitmapCache.orbBlue = it }
+        }
+      val orbPurple =
+        remember {
+          StaticWallpaperBitmapCache.orbPurple
+            ?: buildGlowOrbBitmap(0x706D28D9.toInt()).also { StaticWallpaperBitmapCache.orbPurple = it }
+        }
+      val drift =
+        if (animateLiveOrbs) {
+          val transition = rememberInfiniteTransition(label = "macos_live_wp")
+          transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "macos_live_phase",
+          )
+        } else {
+          null
+        }
+      Box(modifier = modifier.fillMaxSize().background(Color(0xFF060912))) {
+        Image(
+          bitmap = orbBlue,
+          contentDescription = null,
+          contentScale = ContentScale.Fit,
+          filterQuality = FilterQuality.Low,
+          modifier =
+            Modifier.fillMaxSize(0.85f)
+              .align(Alignment.TopStart)
+              .graphicsLayer {
+                val p = drift?.value ?: 0f
+                translationX = (kotlin.math.sin(p) * 90f) - 120f
+                translationY = (kotlin.math.cos(p * 0.8f) * 55f) - 90f
+                scaleX = 1.25f + kotlin.math.sin(p) * 0.08f
+                scaleY = scaleX
+              },
+        )
+        Image(
+          bitmap = orbPurple,
+          contentDescription = null,
+          contentScale = ContentScale.Fit,
+          filterQuality = FilterQuality.Low,
+          modifier =
+            Modifier.fillMaxSize(0.78f)
+              .align(Alignment.BottomEnd)
+              .graphicsLayer {
+                val p = drift?.value ?: 0f
+                translationX = (kotlin.math.cos(p) * 85f) + 120f
+                translationY = (kotlin.math.sin(p * 0.9f) * 50f) + 80f
+                scaleX = 1.2f + kotlin.math.cos(p) * 0.07f
+                scaleY = scaleX
+              },
+        )
+      }
+    }
+  }
+}
+
 /**
  * Full-screen PlayStatoon right-side hero artwork backdrop with soft horizontal/vertical fade scrims
  * (modeled directly on Reference Video 2). Uses cached software RGB_565 bitmaps for zero 4K stutter.
@@ -492,25 +661,25 @@ fun SquareAppIconArtwork(
   val context = LocalContext.current
   val pkg = app.packageName
 
-  val roundedIconBitmap by produceState<ImageBitmap?>(
-    initialValue = pkg?.let { SquareIconBitmapCache.roundedCache.get(it) },
-    key1 = pkg,
-  ) {
-    if (pkg == null) {
-      value = null
-      return@produceState
+  // Synchronous hit skips produceState entirely (huge win when flipping Launchpad pages on 4K TV)
+  val syncCached =
+    remember(pkg) {
+      pkg?.let { SquareIconBitmapCache.roundedCache.get(it) }
     }
-    SquareIconBitmapCache.roundedCache.get(pkg)?.let {
-      value = it
-      return@produceState
+  val asyncLoadedBitmap by
+    if (syncCached == null && pkg != null && !app.isCamera) {
+      produceState<ImageBitmap?>(initialValue = null, key1 = pkg) {
+        value = loadRoundedSquareIconImageBitmap(context, pkg)
+      }
+    } else {
+      remember(syncCached) { mutableStateOf(syncCached) }
     }
-    value = loadRoundedSquareIconImageBitmap(context, pkg)
-  }
+  val roundedIconBitmap = syncCached ?: asyncLoadedBitmap
 
   if (roundedIconBitmap != null && !app.isCamera) {
     // Zero GPU clip path, zero border overdraw — pre-rounded 128×128 bitmap draws at locked 60 FPS on 4K!
     Image(
-      bitmap = roundedIconBitmap!!,
+      bitmap = roundedIconBitmap,
       contentDescription = app.title,
       contentScale = ContentScale.Crop,
       filterQuality = FilterQuality.Low,
@@ -753,9 +922,13 @@ fun MacOsHomeContent(
       }
     }
 
-    // Debounced MacOS ambient backdrop update — strictly paused during fast scrolling
+    // Debounced MacOS ambient backdrop update — ONLY runs when user explicitly enables AMBIENT wallpaper mode
+    val ambientEnabled =
+      remember(state.settings.macOsWallpaperMode) {
+        MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode) == MacOsWallpaperMode.AMBIENT
+      }
     val activeBackdropUrl =
-      if (isCameraMode) null
+      if (!ambientEnabled || isCameraMode) null
       else {
         val activePreview =
           if (focusedZone == ThemedZone.PREVIEW) {
@@ -766,8 +939,8 @@ fun MacOsHomeContent(
         activePreview?.imageUrl?.takeIf { it.isNotBlank() }
           ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
       }
-    LaunchedEffect(activeBackdropUrl, settledApp?.id, isFastDockScrolling, isFastPreviewScrolling) {
-      if (isFastDockScrolling || isFastPreviewScrolling) return@LaunchedEffect
+    LaunchedEffect(ambientEnabled, activeBackdropUrl, settledApp?.id, isFastDockScrolling, isFastPreviewScrolling) {
+      if (!ambientEnabled || isFastDockScrolling || isFastPreviewScrolling) return@LaunchedEffect
       delay(320L)
       onAmbientArtworkChanged(activeBackdropUrl, settledApp)
     }
@@ -1339,6 +1512,7 @@ private fun MacOsSpotlightCard(
     PreviewCardBackdrop(
       preview = preview,
       deferNetworkLoad = deferNetworkLoad,
+      forcePlaceholder = deferNetworkLoad,
       modifier =
         Modifier.width(thumbWidth)
           .fillMaxHeight()

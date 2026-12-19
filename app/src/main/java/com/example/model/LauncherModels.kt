@@ -221,3 +221,78 @@ sealed interface AppUpdatePhase {
   ) : AppUpdatePhase
 }
 
+enum class MacOsWallpaperMode(
+  val id: String,
+  val label: String,
+  val description: String,
+) {
+  STATIC(
+    id = "static",
+    label = "Статические",
+    description = "Спокойные тёмные обои без смены цвета — максимальный FPS",
+  ),
+  AMBIENT(
+    id = "ambient",
+    label = "Под цвет видео",
+    description = "Вертикальные цветовые полосы в тон текущей обложке",
+  ),
+  LIVE(
+    id = "live",
+    label = "Живые обои",
+    description = "Плавное мягкое сияние в фоне (экономичный режим 60 FPS)",
+  );
+
+  companion object {
+    fun fromId(id: String?): MacOsWallpaperMode =
+      entries.firstOrNull { it.id == id } ?: STATIC
+  }
+}
+
+enum class MacOsStaticWallpaper(
+  val id: String,
+  val label: String,
+  val topHex: Long,
+  val midHex: Long,
+  val bottomHex: Long,
+  val glowHex: Long,
+) {
+  MIDNIGHT(
+    id = "midnight",
+    label = "Полуночный",
+    topHex = 0xFF060912,
+    midHex = 0xFF0D1426,
+    bottomHex = 0xFF05070E,
+    glowHex = 0xFF1E3A6D,
+  ),
+  GRAPHITE(
+    id = "graphite",
+    label = "Графит",
+    topHex = 0xFF090B10,
+    midHex = 0xFF141821,
+    bottomHex = 0xFF07080C,
+    glowHex = 0xFF2B3242,
+  ),
+  OCEAN(
+    id = "ocean",
+    label = "Океан",
+    topHex = 0xFF040B14,
+    midHex = 0xFF081F30,
+    bottomHex = 0xFF03080E,
+    glowHex = 0xFF0F4C5C,
+  ),
+  AURORA(
+    id = "aurora",
+    label = "Аврора",
+    topHex = 0xFF060812,
+    midHex = 0xFF141029,
+    bottomHex = 0xFF060A11,
+    glowHex = 0xFF2E1E5C,
+  );
+
+  companion object {
+    fun fromId(id: String?): MacOsStaticWallpaper =
+      entries.firstOrNull { it.id == id } ?: MIDNIGHT
+  }
+}
+
+

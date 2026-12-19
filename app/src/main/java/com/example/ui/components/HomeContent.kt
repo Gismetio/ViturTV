@@ -58,12 +58,12 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -144,29 +144,17 @@ fun AeroTopBar(
   activeTab: LauncherTab,
   showWeatherTab: Boolean,
   homeResetTick: Int = 0,
+  isSettingsMenuOpen: Boolean = false,
   homeTabFocusRequester: FocusRequester,
   appsTabFocusRequester: FocusRequester,
+  settingsButtonFocusRequester: FocusRequester = remember { FocusRequester() },
   onSelectTab: (LauncherTab) -> Unit,
   onMoveDownToCarousel: () -> Unit,
-  onOpenSettings: () -> Unit,
-  onOpenCameraSettings: () -> Unit,
-  onOpenWeatherSettings: () -> Unit,
-  onOpenSystemSettings: () -> Unit,
-  onOpenAppearance: () -> Unit,
-  onOpenThemes: () -> Unit,
-  onOpenNetworkDiagnostics: () -> Unit = {},
-  onOpenAbout: () -> Unit,
+  onToggleSettingsMenu: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
   val layoutTheme = LocalViturLayoutTheme.current
-  var showSettingsMenu by remember { mutableStateOf(false) }
-
-  LaunchedEffect(homeResetTick) {
-    if (homeResetTick > 0) {
-      showSettingsMenu = false
-    }
-  }
 
   Row(
     modifier =
@@ -175,7 +163,7 @@ fun AeroTopBar(
         .focusGroup()
         .onPreviewKeyEvent { keyEvent ->
           if (
-            !showSettingsMenu &&
+            !isSettingsMenuOpen &&
               activeTab == LauncherTab.HOME &&
               keyEvent.type == KeyEventType.KeyDown &&
               keyEvent.key == Key.DirectionDown
@@ -253,185 +241,182 @@ fun AeroTopBar(
     Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
       TopActionTextButton(
         label = "Настройки",
-        onClick = { showSettingsMenu = true },
-        modifier = Modifier.testTag("settings_button"),
+        onClick = onToggleSettingsMenu,
+        modifier =
+          Modifier.focusRequester(settingsButtonFocusRequester)
+            .testTag("settings_button"),
       )
-
-      val menuShape = remember(isMacOsStyle) { RoundedCornerShape(if (isMacOsStyle) 16.dp else 18.dp) }
-      val menuBorder =
-        remember(isMacOsStyle, colors.borderSubtle) {
-          BorderStroke(1.dp, if (isMacOsStyle) Color.White.copy(alpha = 0.18f) else colors.borderSubtle)
-        }
-      DropdownMenu(
-        expanded = showSettingsMenu,
-        onDismissRequest = { showSettingsMenu = false },
-        shape = menuShape,
-        containerColor = if (isMacOsStyle) Color(0xEB121622) else colors.surfaceElevated,
-        border = menuBorder,
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-      ) {
-        SettingsMenuRow(
-          icon = Icons.Rounded.Settings,
-          label = "Настройка Vitur",
-          onClick = {
-            showSettingsMenu = false
-            onOpenSettings()
-          },
-          modifier = Modifier.testTag("menu_app_settings"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.Videocam,
-          label = "Камера",
-          onClick = {
-            showSettingsMenu = false
-            onOpenCameraSettings()
-          },
-          modifier = Modifier.testTag("menu_camera_settings"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.WbSunny,
-          label = "Погода",
-          onClick = {
-            showSettingsMenu = false
-            onOpenWeatherSettings()
-          },
-          modifier = Modifier.testTag("menu_weather_settings"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.DashboardCustomize,
-          label = "Темы",
-          onClick = {
-            showSettingsMenu = false
-            onOpenThemes()
-          },
-          modifier = Modifier.testTag("menu_themes"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.NetworkCheck,
-          label = "Сеть и камеры",
-          onClick = {
-            showSettingsMenu = false
-            onOpenNetworkDiagnostics()
-          },
-          modifier = Modifier.testTag("menu_network_diagnostics"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.Palette,
-          label = "Оформление",
-          onClick = {
-            showSettingsMenu = false
-            onOpenAppearance()
-          },
-          modifier = Modifier.testTag("menu_appearance"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.Tv,
-          label = "Настройки Андроид",
-          onClick = {
-            showSettingsMenu = false
-            onOpenSystemSettings()
-          },
-          modifier = Modifier.testTag("menu_android_settings"),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        HorizontalDivider(color = colors.borderSubtle, modifier = Modifier.padding(horizontal = 6.dp))
-        Spacer(modifier = Modifier.height(4.dp))
-        SettingsMenuRow(
-          icon = Icons.Rounded.Info,
-          label = "О приложении",
-          onClick = {
-            showSettingsMenu = false
-            onOpenAbout()
-          },
-          modifier = Modifier.testTag("menu_about_app"),
-        )
-      }
     }
   }
 }
 
+private data class SettingsMenuEntry(
+  val testTag: String,
+  val icon: ImageVector,
+  val label: String,
+  val dividerBefore: Boolean = false,
+  val onClick: () -> Unit,
+)
+
+/**
+ * Zero-PopupWindow, zero-shadow, single-index Settings menu overlay.
+ * Avoids MediaTek/Amlogic 4K TV SurfaceFlinger PopupWindow shadow stalls (30 FPS → locked 60 FPS).
+ */
 @Composable
-private fun SettingsMenuRow(
-  icon: ImageVector,
-  label: String,
-  onClick: () -> Unit,
+fun SettingsMenuOverlay(
+  onOpenSettings: () -> Unit,
+  onOpenCameraSettings: () -> Unit,
+  onOpenWeatherSettings: () -> Unit,
+  onOpenThemes: () -> Unit,
+  onOpenWallpaper: () -> Unit,
+  onOpenNetworkDiagnostics: () -> Unit,
+  onOpenAppearance: () -> Unit,
+  onOpenSystemSettings: () -> Unit,
+  onOpenAbout: () -> Unit,
+  onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  BackHandler(onBack = onDismiss)
   val colors = ViturTheme.colors
   val isMacOs = LocalViturLayoutTheme.current.isMacOsStyle
-  var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
-  val rowShape = remember { RoundedCornerShape(10.dp) }
-  val highlightBg = if (isMacOs) Color(0xF2EEF2F7) else colors.glowAccent.copy(alpha = 0.28f)
-  val highlightBorderColor = if (isMacOs) Color.White else colors.borderFocus
+  val entries =
+    remember(
+      onOpenSettings,
+      onOpenCameraSettings,
+      onOpenWeatherSettings,
+      onOpenThemes,
+      onOpenWallpaper,
+      onOpenNetworkDiagnostics,
+      onOpenAppearance,
+      onOpenSystemSettings,
+      onOpenAbout,
+    ) {
+      listOf(
+        SettingsMenuEntry("menu_app_settings", Icons.Rounded.Settings, "Настройка Vitur", onClick = onOpenSettings),
+        SettingsMenuEntry("menu_camera_settings", Icons.Rounded.Videocam, "Камера", onClick = onOpenCameraSettings),
+        SettingsMenuEntry("menu_weather_settings", Icons.Rounded.WbSunny, "Погода", onClick = onOpenWeatherSettings),
+        SettingsMenuEntry("menu_themes", Icons.Rounded.DashboardCustomize, "Темы", onClick = onOpenThemes),
+        SettingsMenuEntry("menu_wallpaper", Icons.Rounded.Wallpaper, "Обои", onClick = onOpenWallpaper),
+        SettingsMenuEntry("menu_network_diagnostics", Icons.Rounded.NetworkCheck, "Сеть и камеры", onClick = onOpenNetworkDiagnostics),
+        SettingsMenuEntry("menu_appearance", Icons.Rounded.Palette, "Оформление", onClick = onOpenAppearance),
+        SettingsMenuEntry("menu_android_settings", Icons.Rounded.Tv, "Настройки Андроид", onClick = onOpenSystemSettings),
+        SettingsMenuEntry("menu_about_app", Icons.Rounded.Info, "О приложении", dividerBefore = true, onClick = onOpenAbout),
+      )
+    }
 
-  Box(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .then(
-          if (active) {
-            Modifier.background(highlightBg, rowShape)
-              .border(if (isMacOs) 1.dp else 1.5.dp, highlightBorderColor, rowShape)
-          } else {
-            Modifier
-          }
-        )
-        .onFocusChanged { isFocused = it.isFocused }
-        .pointerInput(label) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> isHovered = true
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
+  var selectedIndex by remember { mutableIntStateOf(0) }
+  val panelFocusRequester = remember { FocusRequester() }
+  val panelShape = remember { RoundedCornerShape(16.dp) }
+  val rowShape = remember { RoundedCornerShape(10.dp) }
+  val panelBg = if (isMacOs) Color(0xFF141926) else colors.surfaceElevated
+  val panelBorder = if (isMacOs) Color(0x33FFFFFF) else colors.borderSubtle
+  val highlightBg = if (isMacOs) Color(0xFFEEF2F7) else colors.glowAccent.copy(alpha = 0.28f)
+  val activeText = if (isMacOs) Color(0xFF0F172A) else Color.White
+  val idleText = if (isMacOs) Color(0xFFEBEFF5) else colors.textPrimary
+  val idleIcon = if (isMacOs) Color(0xFFD1D9E6) else colors.glowAccent
+
+  LaunchedEffect(Unit) {
+    withFrameNanos {}
+    runCatching { panelFocusRequester.requestFocus() }
+  }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    // Transparent scrim to dismiss on outside click
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onDismiss,
+          )
+    )
+
+    Column(
+      modifier =
+        Modifier.align(Alignment.TopEnd)
+          .padding(top = 56.dp, end = 28.dp)
+          .width(248.dp)
+          .background(panelBg, panelShape)
+          .border(1.dp, panelBorder, panelShape)
+          .padding(6.dp)
+          .focusRequester(panelFocusRequester)
+          .focusable()
+          .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (keyEvent.key) {
+              Key.DirectionDown -> {
+                selectedIndex = (selectedIndex + 1) % entries.size
+                true
               }
+              Key.DirectionUp -> {
+                selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
+                true
+              }
+              Key.DirectionCenter,
+              Key.Enter,
+              Key.NumPadEnter -> {
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  val target = entries.getOrNull(selectedIndex)
+                  onDismiss()
+                  target?.onClick()
+                }
+                true
+              }
+              Key.Back,
+              Key.Escape,
+              Key.DirectionLeft -> {
+                onDismiss()
+                true
+              }
+              else -> false
             }
           }
-        }
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onClick,
-        ),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+          .testTag("settings_menu_overlay"),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = label,
-        tint =
-          when {
-            active && isMacOs -> Color(0xFF0F172A)
-            active -> Color.White
-            isMacOs -> Color.White.copy(alpha = 0.85f)
-            else -> colors.glowAccent
-          },
-        modifier = Modifier.size(18.dp),
-      )
-      Text(
-        text = label,
-        color =
-          when {
-            active && isMacOs -> Color(0xFF0F172A)
-            active -> Color.White
-            isMacOs -> Color.White.copy(alpha = 0.92f)
-            else -> colors.textPrimary
-          },
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-      )
+      entries.forEachIndexed { idx, entry ->
+        if (entry.dividerBefore) {
+          HorizontalDivider(
+            color = Color(0x22FFFFFF),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+        val active = idx == selectedIndex
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .then(if (active) Modifier.background(highlightBg, rowShape) else Modifier)
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                  selectedIndex = idx
+                  onDismiss()
+                  entry.onClick()
+                },
+              )
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag(entry.testTag),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = entry.icon,
+            contentDescription = entry.label,
+            tint = if (active) activeText else idleIcon,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = entry.label,
+            color = if (active) activeText else idleText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
     }
   }
 }
