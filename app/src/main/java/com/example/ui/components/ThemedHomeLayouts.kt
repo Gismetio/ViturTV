@@ -1222,23 +1222,24 @@ private fun MacOsSpotlightRow(
   var rowFocused by remember { mutableStateOf(false) }
   var isFastPreviewScrolling by remember { mutableStateOf(false) }
   val lastStepMsRef = remember { longArrayOf(0L) }
-  var initialAppId by remember { mutableStateOf(appId) }
-  val isFirstRenderForApp = initialAppId.isEmpty() || appId == initialAppId
-  val genieProgress = remember(appId) { Animatable(if (isFirstRenderForApp) 1f else 0f) }
-  val genieEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+  val contentKey = previews.firstOrNull()?.id.orEmpty()
+  var initialContentKey by remember { mutableStateOf(contentKey) }
+  val isFirstContent = initialContentKey.isEmpty() || contentKey == initialContentKey
+  val glideProgress = remember(contentKey) { Animatable(if (isFirstContent) 1f else 0f) }
+  val glideEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
 
-  // Smooth zero-flash macOS reveal: Animatable starts synchronously at 0f before frame 0 draws
-  LaunchedEffect(appId) {
-    if (appId.isEmpty()) return@LaunchedEffect
-    if (initialAppId.isEmpty()) {
-      initialAppId = appId
+  // Pure RenderThread glide ONLY after the new app's previews are actually ready (zero alpha/scale saveLayer!)
+  LaunchedEffect(contentKey) {
+    if (contentKey.isEmpty()) return@LaunchedEffect
+    if (initialContentKey.isEmpty()) {
+      initialContentKey = contentKey
       return@LaunchedEffect
     }
-    if (appId != initialAppId) {
-      initialAppId = "__animated__"
-      genieProgress.animateTo(
+    if (contentKey != initialContentKey) {
+      initialContentKey = "__animated__"
+      glideProgress.animateTo(
         targetValue = 1f,
-        animationSpec = tween(durationMillis = 260, easing = genieEasing),
+        animationSpec = tween(durationMillis = 170, easing = glideEasing),
       )
     }
   }
@@ -1328,16 +1329,12 @@ private fun MacOsSpotlightRow(
       modifier =
         Modifier.fillMaxWidth()
           .graphicsLayer {
-            val p = genieProgress.value
+            val p = glideProgress.value
             if (p < 0.999f) {
               val inv = 1f - p
-              transformOrigin = androidx.compose.ui.graphics.TransformOrigin(geniePivotX, 1f)
-              // Pure 2D affine GPU transform (no 3D rotationX/Y clipping or text shimmer on 4K TVs)
-              scaleX = 0.34f + 0.66f * p
-              scaleY = 0.22f + 0.78f * p
-              translationY = 44.dp.toPx() * inv
-              translationX = (geniePivotX - 0.5f) * size.width * 0.26f * inv
-              alpha = (p * 1.45f).coerceIn(0f, 1f)
+              // Pure DisplayList translation — 0 saveLayer allocations, 0 text resampling, locked 60 FPS on 4K TV
+              translationY = 22.dp.toPx() * inv
+              translationX = (geniePivotX - 0.5f) * 36.dp.toPx() * inv
             }
           }
           .focusRequester(focusRequester)
@@ -1689,57 +1686,84 @@ private fun MacOsDockCapsule(
           }
           .testTag("macos_dock_capsule"),
     ) {
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        pageItems.forEachIndexed { slot, app ->
-          key(app.id) {
-            MacOsDockIconTile(
-              app = app,
-              selected = dockFocused && selectedSlot == slot,
-              neighborDistance = if (dockFocused) abs(slot - selectedSlot) else 99,
-              isActiveApp = app.id == activeAppId,
-              iconSize = dockIconSize,
-              onClick = {
-                selectedSlot = slot
-                latestOnAppFocused(slot, app)
-                latestOnAppActivated(app)
-              },
-              onLongClick = {
-                selectedSlot = slot
-                latestOnOpenTileConfig(app)
-              },
-              modifier = Modifier.testTag("macos_dock_${app.id}"),
-            )
-          }
-        }
-
-        if (showAddInDock) {
-          val addSelected = dockFocused && selectedSlot == pageItems.size
+      val dockSpacing = if (isCompact) 10.dp else 14.dp
+      val ringPad = 4.dp
+      val density = androidx.compose.ui.platform.LocalDensity.current
+      val stepPx = with(density) { (dockIconSize + dockSpacing).toPx() }
+      val indicatorSlotState =
+        animateFloatAsState(
+          targetValue = selectedSlot.coerceIn(0, (totalSlots - 1).coerceAtLeast(0)).toFloat(),
+          animationSpec = tween(durationMillis = 105, easing = FastOutSlowInEasing),
+          label = "macos_dock_ring_slot",
+        )
+      Box(contentAlignment = Alignment.TopStart) {
+        if (dockFocused && totalSlots > 0) {
           Box(
             modifier =
-              Modifier.size(dockIconSize)
-                .background(if (addSelected) Color(0xFF334155) else Color(0xFF1E293B), MacOsDockIconShape)
+              Modifier.offset(x = -ringPad, y = -ringPad)
+                .size(dockIconSize + ringPad * 2)
+                .graphicsLayer {
+                  translationX = indicatorSlotState.value * stepPx
+                }
                 .border(
-                  width = 2.dp,
-                  color = if (addSelected) Color.White else Color(0x33FFFFFF),
-                  shape = MacOsDockIconShape,
+                  width = 2.5.dp,
+                  color = Color.White,
+                  shape = MacOsSpotlightCardShape,
                 )
-                .focusProperties { canFocus = false }
-                .clickable(
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = null,
-                  onClick = { latestOnOpenAddTile() },
-                ),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Add,
-              contentDescription = "Добавить приложение",
-              tint = Color.White,
-              modifier = Modifier.size(22.dp),
-            )
+          )
+        }
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(dockSpacing),
+          verticalAlignment = Alignment.Top,
+        ) {
+          pageItems.forEachIndexed { slot, app ->
+            key(app.id) {
+              MacOsDockIconTile(
+                app = app,
+                isActiveApp = app.id == activeAppId,
+                iconSize = dockIconSize,
+                onClick = {
+                  selectedSlot = slot
+                  latestOnAppFocused(slot, app)
+                  latestOnAppActivated(app)
+                },
+                onLongClick = {
+                  selectedSlot = slot
+                  latestOnOpenTileConfig(app)
+                },
+                modifier = Modifier.testTag("macos_dock_${app.id}"),
+              )
+            }
+          }
+
+          if (showAddInDock) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Box(
+                modifier =
+                  Modifier.size(dockIconSize)
+                    .background(Color(0xFF1E293B), MacOsDockIconShape)
+                    .border(
+                      width = 1.dp,
+                      color = Color(0x33FFFFFF),
+                      shape = MacOsDockIconShape,
+                    )
+                    .focusProperties { canFocus = false }
+                    .clickable(
+                      interactionSource = remember { MutableInteractionSource() },
+                      indication = null,
+                      onClick = { latestOnOpenAddTile() },
+                    ),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Add,
+                  contentDescription = "Добавить приложение",
+                  tint = Color.White,
+                  modifier = Modifier.size(22.dp),
+                )
+              }
+              Spacer(modifier = Modifier.height(9.5.dp))
+            }
           }
         }
       }
@@ -1762,8 +1786,6 @@ private fun MacOsDockCapsule(
 @Composable
 private fun MacOsDockIconTile(
   app: AppItem,
-  selected: Boolean,
-  neighborDistance: Int,
   isActiveApp: Boolean,
   iconSize: Dp,
   onClick: () -> Unit,
@@ -1773,18 +1795,6 @@ private fun MacOsDockIconTile(
   val latestOnClick by rememberUpdatedState(onClick)
   val latestOnLongClick by rememberUpdatedState(onLongClick)
   val interactionSource = remember { MutableInteractionSource() }
-  val targetMag =
-    when (neighborDistance) {
-      0 -> 1f
-      1 -> 0.36f
-      else -> 0f
-    }
-  val magState =
-    animateFloatAsState(
-      targetValue = targetMag,
-      animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-      label = "macos_dock_mag",
-    )
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1793,19 +1803,6 @@ private fun MacOsDockIconTile(
     Box(
       modifier =
         Modifier.size(iconSize)
-          // Read animation value strictly inside graphicsLayer — zero layout/recomposition per frame
-          .graphicsLayer {
-            val m = magState.value
-            val s = 1f + 0.14f * m
-            scaleX = s
-            scaleY = s
-            translationY = (-6f * m).dp.toPx()
-          }
-          .border(
-            width = 2.dp,
-            color = if (selected) Color.White else Color.Transparent,
-            shape = MacOsDockIconShape,
-          )
           .focusProperties { canFocus = false }
           .combinedClickable(
             interactionSource = interactionSource,
