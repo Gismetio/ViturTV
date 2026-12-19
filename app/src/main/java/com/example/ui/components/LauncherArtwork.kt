@@ -688,11 +688,6 @@ fun PreviewCardBackdrop(
   deferNetworkLoad: Boolean = false,
   forcePlaceholder: Boolean = false,
 ) {
-  val context = LocalContext.current
-  val colors = ViturTheme.colors
-  var useFallback by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
-  var allFailed by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
-
   if (forcePlaceholder) {
     Box(
       modifier = modifier.background(Color(0xFF151C2B)),
@@ -707,6 +702,11 @@ fun PreviewCardBackdrop(
     }
     return
   }
+
+  val context = LocalContext.current
+  val colors = ViturTheme.colors
+  var useFallback by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
+  var allFailed by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
 
   val activeUrl =
     when {

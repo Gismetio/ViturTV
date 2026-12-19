@@ -273,10 +273,11 @@ fun SettingsMenuOverlay(
   onOpenAppearance: () -> Unit,
   onOpenSystemSettings: () -> Unit,
   onOpenAbout: () -> Unit,
-  onDismiss: () -> Unit,
+  onDismiss: (restoreFocus: Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(onBack = onDismiss)
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+  BackHandler(enabled = true) { latestOnDismiss(true) }
   val colors = ViturTheme.colors
   val isMacOs = LocalViturLayoutTheme.current.isMacOsStyle
   val entries =
@@ -305,6 +306,7 @@ fun SettingsMenuOverlay(
     }
 
   var selectedIndex by remember { mutableIntStateOf(0) }
+  var panelHasFocus by remember { mutableStateOf(false) }
   val panelFocusRequester = remember { FocusRequester() }
   val panelShape = remember { RoundedCornerShape(16.dp) }
   val rowShape = remember { RoundedCornerShape(10.dp) }
@@ -316,19 +318,24 @@ fun SettingsMenuOverlay(
   val idleIcon = if (isMacOs) Color(0xFFD1D9E6) else colors.glowAccent
 
   LaunchedEffect(Unit) {
-    withFrameNanos {}
-    runCatching { panelFocusRequester.requestFocus() }
+    repeat(3) { attempt ->
+      withFrameNanos {}
+      val ok = runCatching { panelFocusRequester.requestFocus() }.isSuccess
+      if (ok && panelHasFocus) return@LaunchedEffect
+      if (attempt < 2) delay(45L)
+    }
   }
 
   Box(modifier = modifier.fillMaxSize()) {
-    // Transparent scrim to dismiss on outside click
+    // Transparent scrim to dismiss on outside click (never steals D-pad focus)
     Box(
       modifier =
         Modifier.fillMaxSize()
+          .focusProperties { canFocus = false }
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
-            onClick = onDismiss,
+            onClick = { latestOnDismiss(true) },
           )
     )
 
@@ -341,32 +348,39 @@ fun SettingsMenuOverlay(
           .border(1.dp, panelBorder, panelShape)
           .padding(6.dp)
           .focusRequester(panelFocusRequester)
+          .onFocusChanged { panelHasFocus = it.isFocused }
           .focusable()
           .onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (keyEvent.key) {
-              Key.DirectionDown -> {
+            val k = keyEvent.key
+            val nativeCode = keyEvent.nativeKeyEvent.keyCode
+            if (keyEvent.type != KeyEventType.KeyDown) {
+              return@onPreviewKeyEvent k == Key.Back ||
+                k == Key.Escape ||
+                nativeCode == android.view.KeyEvent.KEYCODE_BACK
+            }
+            when {
+              k == Key.DirectionDown -> {
                 selectedIndex = (selectedIndex + 1) % entries.size
                 true
               }
-              Key.DirectionUp -> {
+              k == Key.DirectionUp -> {
                 selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
                 true
               }
-              Key.DirectionCenter,
-              Key.Enter,
-              Key.NumPadEnter -> {
+              k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter -> {
                 if (keyEvent.nativeKeyEvent.repeatCount == 0) {
                   val target = entries.getOrNull(selectedIndex)
-                  onDismiss()
+                  latestOnDismiss(false)
                   target?.onClick()
                 }
                 true
               }
-              Key.Back,
-              Key.Escape,
-              Key.DirectionLeft -> {
-                onDismiss()
+              k == Key.Back ||
+                k == Key.Escape ||
+                k == Key.DirectionLeft ||
+                nativeCode == android.view.KeyEvent.KEYCODE_BACK ||
+                nativeCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                latestOnDismiss(true)
                 true
               }
               else -> false
@@ -383,16 +397,18 @@ fun SettingsMenuOverlay(
           )
         }
         val active = idx == selectedIndex
+        val rowBg = if (active) highlightBg else Color.Transparent
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .then(if (active) Modifier.background(highlightBg, rowShape) else Modifier)
+              .background(rowBg, rowShape)
+              .focusProperties { canFocus = false }
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {
                   selectedIndex = idx
-                  onDismiss()
+                  latestOnDismiss(false)
                   entry.onClick()
                 },
               )
@@ -411,7 +427,7 @@ fun SettingsMenuOverlay(
             text = entry.label,
             color = if (active) activeText else idleText,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )

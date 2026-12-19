@@ -1132,6 +1132,16 @@ fun MacOsHomeContent(
           }
         }
         previews.isNotEmpty() -> {
+          val activeDockSlot =
+            remember(pageItems, settledApp?.id) {
+              pageItems.indexOfFirst { it.id == settledApp?.id }.takeIf { it >= 0 } ?: 0
+            }
+          val dockCount = pageItems.size.coerceAtLeast(1)
+          val geniePivotX =
+            remember(activeDockSlot, dockCount) {
+              val normInDock = ((activeDockSlot + 0.5f) / dockCount.toFloat()) - 0.5f
+              (0.5f + normInDock * 0.44f).coerceIn(0.24f, 0.76f)
+            }
           MacOsSpotlightRow(
             appId = settledApp?.id.orEmpty(),
             appTitle = settledApp?.title.orEmpty(),
@@ -1139,6 +1149,7 @@ fun MacOsHomeContent(
             visibleCardCount = visibleCardCount,
             isCompact = isCompact,
             ambientEnabled = ambientEnabled,
+            geniePivotX = geniePivotX,
             focusRequester = spotlightFocusRequester,
             onEnterZone = { focusedZone = ThemedZone.PREVIEW },
             onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
@@ -1196,6 +1207,7 @@ private fun MacOsSpotlightRow(
   visibleCardCount: Int,
   isCompact: Boolean,
   ambientEnabled: Boolean,
+  geniePivotX: Float,
   focusRequester: FocusRequester,
   onEnterZone: () -> Unit,
   onNavigateUp: () -> Unit,
@@ -1210,6 +1222,23 @@ private fun MacOsSpotlightRow(
   var rowFocused by remember { mutableStateOf(false) }
   var isFastPreviewScrolling by remember { mutableStateOf(false) }
   val lastStepMsRef = remember { longArrayOf(0L) }
+  val genieProgress = remember { Animatable(1f) }
+  var lastGenieAppId by remember { mutableStateOf(appId) }
+  val genieEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.88f, 0.28f, 1f) }
+
+  // Pure RenderThread macOS Genie emergence ONLY when switching active app from the dock
+  LaunchedEffect(appId) {
+    if (appId.isNotEmpty() && appId != lastGenieAppId) {
+      lastGenieAppId = appId
+      genieProgress.snapTo(0f)
+      genieProgress.animateTo(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 240, easing = genieEasing),
+      )
+    } else if (lastGenieAppId.isEmpty() && appId.isNotEmpty()) {
+      lastGenieAppId = appId
+    }
+  }
 
   if (selectedIndex >= previews.size) selectedIndex = previews.lastIndex.coerceAtLeast(0)
   val maxWindowStart = (previews.size - visibleCardCount).coerceAtLeast(0)
@@ -1295,6 +1324,21 @@ private fun MacOsSpotlightRow(
     Row(
       modifier =
         Modifier.fillMaxWidth()
+          .graphicsLayer {
+            val p = genieProgress.value
+            if (p < 0.999f) {
+              val inv = 1f - p
+              transformOrigin = androidx.compose.ui.graphics.TransformOrigin(geniePivotX, 1f)
+              cameraDistance = 14f * density
+              scaleX = 0.16f + 0.84f * p
+              scaleY = 0.14f + 0.86f * p
+              translationY = 58.dp.toPx() * inv
+              translationX = (geniePivotX - 0.5f) * size.width * 0.42f * inv
+              rotationX = 52f * inv
+              rotationY = (0.5f - geniePivotX) * 20f * inv
+              alpha = (0.28f + 0.72f * p).coerceIn(0f, 1f)
+            }
+          }
           .focusRequester(focusRequester)
           .onFocusChanged {
             rowFocused = it.isFocused
@@ -1405,22 +1449,40 @@ private fun MacOsSpotlightCard(
     horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    PreviewCardBackdrop(
-      preview = preview,
-      deferNetworkLoad = forcePlaceholder,
-      forcePlaceholder = forcePlaceholder,
-      modifier =
-        Modifier.width(thumbWidth)
-          .fillMaxHeight()
-          .clip(MacOsSpotlightThumbShape),
-    )
+    if (forcePlaceholder) {
+      Box(
+        modifier =
+          Modifier.width(thumbWidth)
+            .fillMaxHeight()
+            .background(Color(0xFF151C2B), MacOsSpotlightThumbShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "Загружаем обложку",
+          color = Color(0xFF94A3B8),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+        )
+      }
+    } else {
+      PreviewCardBackdrop(
+        preview = preview,
+        deferNetworkLoad = false,
+        forcePlaceholder = false,
+        modifier =
+          Modifier.width(thumbWidth)
+            .fillMaxHeight()
+            .clip(MacOsSpotlightThumbShape),
+      )
+    }
     Column(
       modifier = Modifier.weight(1f).fillMaxHeight().padding(vertical = 2.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
-          text = appBadge,
+          text = if (forcePlaceholder) "" else appBadge,
           color = badgeColor,
           fontSize = 9.sp,
           fontWeight = FontWeight.Bold,
@@ -1429,7 +1491,7 @@ private fun MacOsSpotlightCard(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = preview.title,
+          text = if (forcePlaceholder) "Загрузка описания" else preview.title,
           color = titleColor,
           fontSize = if (isCompact) 12.sp else 13.5.sp,
           lineHeight = if (isCompact) 15.sp else 17.sp,
@@ -1439,7 +1501,7 @@ private fun MacOsSpotlightCard(
         )
       }
       Text(
-        text = preview.subtitle,
+        text = if (forcePlaceholder) "" else preview.subtitle,
         color = subColor,
         fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
@@ -1635,6 +1697,7 @@ private fun MacOsDockCapsule(
             MacOsDockIconTile(
               app = app,
               selected = dockFocused && selectedSlot == slot,
+              neighborDistance = if (dockFocused) abs(slot - selectedSlot) else 99,
               isActiveApp = app.id == activeAppId,
               iconSize = dockIconSize,
               onClick = {
@@ -1699,6 +1762,7 @@ private fun MacOsDockCapsule(
 private fun MacOsDockIconTile(
   app: AppItem,
   selected: Boolean,
+  neighborDistance: Int,
   isActiveApp: Boolean,
   iconSize: Dp,
   onClick: () -> Unit,
@@ -1717,10 +1781,21 @@ private fun MacOsDockIconTile(
       modifier =
         Modifier.size(iconSize)
           .graphicsLayer {
-            val s = if (selected) 1.12f else 1f
+            val s =
+              when (neighborDistance) {
+                0 -> 1.14f
+                1 -> 1.05f
+                else -> 1f
+              }
+            val liftDp =
+              when (neighborDistance) {
+                0 -> -6f
+                1 -> -2f
+                else -> 0f
+              }
             scaleX = s
             scaleY = s
-            translationY = if (selected) (-4f).dp.toPx() else 0f
+            translationY = liftDp.dp.toPx()
           }
           .border(
             width = 2.dp,

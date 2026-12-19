@@ -774,7 +774,7 @@ private fun PreviewVideoCard(
     Spacer(modifier = Modifier.height(5.dp))
 
     Text(
-      text = item.title,
+      text = if (deferNetworkLoad) "Загрузка описания" else item.title,
       color = colors.textPrimary,
       style = MaterialTheme.typography.bodyMedium,
       fontWeight = FontWeight.SemiBold,
@@ -782,7 +782,7 @@ private fun PreviewVideoCard(
       overflow = TextOverflow.Ellipsis,
     )
     Text(
-      text = item.subtitle,
+      text = if (deferNetworkLoad) "" else item.subtitle,
       color = colors.textSecondary,
       style = MaterialTheme.typography.labelSmall,
       maxLines = 1,

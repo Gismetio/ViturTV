@@ -157,8 +157,8 @@ fun AppsLibraryScreen(
     val latestTotalPages by rememberUpdatedState(totalPages)
     val latestPageRequesters by rememberUpdatedState(pageRequesters)
 
-    LaunchedEffect(apps.isNotEmpty()) {
-      if (apps.isNotEmpty() && !initialFocusDone) {
+    LaunchedEffect(isMacOs, apps.isNotEmpty()) {
+      if (!isMacOs && apps.isNotEmpty() && !initialFocusDone) {
         initialFocusDone = true
         withFrameNanos {}
         runCatching { latestPageRequesters[0].requestFocus() }
@@ -266,6 +266,10 @@ fun AppsLibraryScreen(
         initialFocusDone = true
         withFrameNanos {}
         runCatching { macGridFocusRequester.requestFocus() }
+        delay(60L)
+        if (!macGridFocused) {
+          runCatching { macGridFocusRequester.requestFocus() }
+        }
       }
     }
 
@@ -307,7 +311,6 @@ fun AppsLibraryScreen(
               Modifier.fillMaxSize()
                 .padding(horizontal = 6.dp, vertical = 6.dp)
                 .focusRequester(macGridFocusRequester)
-                .focusable()
                 .onFocusChanged {
                   macGridFocused = it.isFocused
                   if (!it.isFocused) {
@@ -316,6 +319,7 @@ fun AppsLibraryScreen(
                     macLongPressTriggered = false
                   }
                 }
+                .focusable()
                 .onPreviewKeyEvent { keyEvent ->
                   val activePage = latestPage
                   val activePages = latestPages

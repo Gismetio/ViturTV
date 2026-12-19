@@ -313,8 +313,21 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   var isSettingsMenuOpen by remember { mutableStateOf(false) }
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(state.homeResetTick) {
-    if (state.homeResetTick > 0) {
+  val anyDialogOpen =
+    state.isSettingsOpen ||
+      state.isCameraSettingsOpen ||
+      state.isCameraSelectionOpen ||
+      state.isCameraReorderOpen ||
+      state.isWeatherSettingsOpen ||
+      state.isThemesOpen ||
+      state.isWallpaperOpen ||
+      state.isAppearanceOpen ||
+      state.isAboutOpen ||
+      state.diagnostics.isOpen ||
+      state.appUpdatePhase !is AppUpdatePhase.Idle
+
+  LaunchedEffect(state.homeResetTick, anyDialogOpen) {
+    if (state.homeResetTick > 0 || anyDialogOpen) {
       isSettingsMenuOpen = false
     }
   }
@@ -858,9 +871,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenAppearance = viewModel::openAppearance,
           onOpenSystemSettings = viewModel::openSystemSettings,
           onOpenAbout = viewModel::openAbout,
-          onDismiss = {
+          onDismiss = { restoreFocus ->
             isSettingsMenuOpen = false
-            runCatching { settingsButtonFocusRequester.requestFocus() }
+            if (restoreFocus) {
+              runCatching { settingsButtonFocusRequester.requestFocus() }
+            }
           },
           modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
