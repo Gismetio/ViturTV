@@ -67,6 +67,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
+import com.example.data.AppIconDiskCache
 import com.example.model.AppItem
 import com.example.model.PreviewArtKind
 import com.example.model.PreviewItem
@@ -138,6 +139,34 @@ object ViturImageLoader {
       }
     }
   }
+
+  /**
+   * Decodes the first cached carousel cover thumbnails strictly from local disk cache into RAM
+   * without touching the network — keeps cold TV boot completely free of DNS/TLS stalls.
+   */
+  fun preloadFirstPreviewThumbnailsFromDisk(context: Context, urls: List<String>) {
+    val appCtx = context.applicationContext
+    val loader = get(appCtx)
+    urls.asSequence().filter { it.isNotBlank() }.distinct().take(3).forEach { url ->
+      if (getCachedPreviewBitmap(appCtx, url) != null) return@forEach
+      val req =
+        ImageRequest.Builder(appCtx)
+          .data(url)
+          .memoryCacheKey(carouselMemoryCacheKey(url))
+          .diskCacheKey(url)
+          .size(320, 180)
+          .scale(Scale.FILL)
+          .precision(Precision.EXACT)
+          .bitmapConfig(Bitmap.Config.RGB_565)
+          .networkCachePolicy(CachePolicy.DISABLED)
+          .diskCachePolicy(CachePolicy.ENABLED)
+          .memoryCachePolicy(CachePolicy.ENABLED)
+          .crossfade(false)
+          .allowHardware(false)
+          .build()
+      loader.enqueue(req)
+    }
+  }
 }
 
 private data class CachedAppArtwork(
@@ -196,6 +225,59 @@ private fun toCompactBannerBitmap(bmp: Bitmap): Bitmap {
   }
 }
 
+/** Fast disk-only pre-warm of favorite app tiles/banners (zero PackageManager Binder IPCs). */
+fun hydrateFavoriteTileArtworksFromDisk(context: Context, packageNames: List<String>) {
+  val appCtx = context.applicationContext
+  for (pkg in packageNames) {
+    if (pkg.isBlank() || AppIconBitmapCache.cache.get(pkg) != null) continue
+    val entry = AppIconDiskCache.readTileArtwork(appCtx, pkg) ?: continue
+    AppIconBitmapCache.cache.put(
+      pkg,
+      CachedAppArtwork(
+        bitmap = entry.bitmap.asImageBitmap(),
+        isBanner = entry.isBanner,
+        isLightArtwork = entry.isLightArtwork,
+      ),
+    )
+  }
+}
+
+private fun loadAndCacheTileArtworkBlocking(context: Context, pkg: String): CachedAppArtwork? {
+  AppIconBitmapCache.cache.get(pkg)?.let { return it }
+  val appCtx = context.applicationContext
+  AppIconDiskCache.readTileArtwork(appCtx, pkg)?.let { disk ->
+    return CachedAppArtwork(
+      bitmap = disk.bitmap.asImageBitmap(),
+      isBanner = disk.isBanner,
+      isLightArtwork = disk.isLightArtwork,
+    ).also { AppIconBitmapCache.cache.put(pkg, it) }
+  }
+  return runCatching {
+    val pm = appCtx.packageManager
+    val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
+    val (bmp, isBanner, isLight) =
+      if (banner != null) {
+        val rawBmp = banner.toBitmap(width = 320, height = 180)
+        val light = computeIsLightArtwork(rawBmp)
+        Triple(toCompactBannerBitmap(rawBmp), true, light)
+      } else {
+        val icon = pm.getApplicationIcon(pkg)
+        val rawBmp = icon.toBitmap(width = 144, height = 144)
+        Triple(rawBmp, false, computeIsLightArtwork(rawBmp))
+      }
+    AppIconDiskCache.writeTileArtwork(appCtx, pkg, bmp, isBanner, isLight)
+    runCatching {
+      val info = pm.getPackageInfo(pkg, 0)
+      AppIconDiskCache.setStoredVersionTimestamp(appCtx, pkg, info.lastUpdateTime)
+    }
+    CachedAppArtwork(
+      bitmap = bmp.asImageBitmap(),
+      isBanner = isBanner,
+      isLightArtwork = isLight,
+    ).also { AppIconBitmapCache.cache.put(pkg, it) }
+  }.getOrNull()
+}
+
 @Composable
 fun rememberIsAppArtworkLight(app: AppItem): Boolean {
   val context = LocalContext.current
@@ -207,34 +289,8 @@ fun rememberIsAppArtworkLight(app: AppItem): Boolean {
       value = it.isLightArtwork
       return@produceState
     }
-    val loaded =
-      withContext(Dispatchers.IO) {
-        runCatching {
-            val pm = context.packageManager
-            val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
-            if (banner != null) {
-              val rawBmp = banner.toBitmap(width = 320, height = 180)
-              val isLight = computeIsLightArtwork(rawBmp)
-              val bmp = toCompactBannerBitmap(rawBmp)
-              CachedAppArtwork(
-                bitmap = bmp.asImageBitmap(),
-                isBanner = true,
-                isLightArtwork = isLight,
-              )
-            } else {
-              val icon = pm.getApplicationIcon(pkg)
-              val bmp = icon.toBitmap(width = 144, height = 144)
-              CachedAppArtwork(
-                bitmap = bmp.asImageBitmap(),
-                isBanner = false,
-                isLightArtwork = computeIsLightArtwork(bmp),
-              )
-            }
-          }
-          .getOrNull()
-      }
+    val loaded = withContext(Dispatchers.IO) { loadAndCacheTileArtworkBlocking(context, pkg) }
     if (loaded != null) {
-      AppIconBitmapCache.cache.put(pkg, loaded)
       value = loaded.isLightArtwork
     }
   }.value
@@ -242,33 +298,37 @@ fun rememberIsAppArtworkLight(app: AppItem): Boolean {
 
 suspend fun preloadAppArtworks(context: Context, apps: List<AppItem>) =
   withContext(Dispatchers.IO) {
-    val pm = context.packageManager
     for (app in apps) {
       val pkg = app.packageName ?: continue
       if (AppIconBitmapCache.cache.get(pkg) != null) continue
-      runCatching {
-        val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
-        val art =
-          if (banner != null) {
-            val rawBmp = banner.toBitmap(width = 320, height = 180)
-            val isLight = computeIsLightArtwork(rawBmp)
-            val bmp = toCompactBannerBitmap(rawBmp)
-            CachedAppArtwork(
-              bitmap = bmp.asImageBitmap(),
-              isBanner = true,
-              isLightArtwork = isLight,
-            )
-          } else {
-            val icon = pm.getApplicationIcon(pkg)
-            val bmp = icon.toBitmap(width = 144, height = 144)
-            CachedAppArtwork(
-              bitmap = bmp.asImageBitmap(),
-              isBanner = false,
-              isLightArtwork = computeIsLightArtwork(bmp),
-            )
-          }
-        AppIconBitmapCache.cache.put(pkg, art)
+      loadAndCacheTileArtworkBlocking(context, pkg)
+    }
+  }
+
+/**
+ * Runs lazily after cold boot settles: checks each installed app's `lastUpdateTime` and only
+ * re-renders disk-cached icons/banners when an app was updated or is missing from disk.
+ */
+suspend fun refreshStaleAppIconsInBackground(context: Context, apps: List<AppItem>) =
+  withContext(Dispatchers.IO) {
+    val appCtx = context.applicationContext
+    val pm = appCtx.packageManager
+    for (app in apps) {
+      val pkg = app.packageName ?: continue
+      val currentUpdateTime = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(-1L)
+      if (currentUpdateTime <= 0L) continue
+      val storedUpdateTime = AppIconDiskCache.getStoredVersionTimestamp(appCtx, pkg)
+      if (storedUpdateTime == currentUpdateTime) continue
+      // Only re-render tile & square icon if app actually updated (stored > 0) or wasn't timestamped yet
+      if (storedUpdateTime > 0L) {
+        AppIconDiskCache.remove(appCtx, pkg)
+        AppIconBitmapCache.cache.remove(pkg)
+        invalidateSquareIconMemoryCache(pkg)
       }
+      loadAndCacheTileArtworkBlocking(appCtx, pkg)
+      warmSquareIconIfMissing(appCtx, pkg)
+      AppIconDiskCache.setStoredVersionTimestamp(appCtx, pkg, currentUpdateTime)
+      delay(24L)
     }
   }
 
@@ -550,35 +610,7 @@ fun InstalledAppTileArt(
           value = it
           return@produceState
         }
-        val loaded =
-          withContext(Dispatchers.IO) {
-            runCatching {
-                val pm = context.packageManager
-                val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
-                if (banner != null) {
-                  val rawBmp = banner.toBitmap(width = 320, height = 180)
-                  val isLight = computeIsLightArtwork(rawBmp)
-                  val bmp = toCompactBannerBitmap(rawBmp)
-                  CachedAppArtwork(
-                    bitmap = bmp.asImageBitmap(),
-                    isBanner = true,
-                    isLightArtwork = isLight,
-                  )
-                } else {
-                  val icon = pm.getApplicationIcon(pkg)
-                  val bmp = icon.toBitmap(width = 144, height = 144)
-                  CachedAppArtwork(
-                    bitmap = bmp.asImageBitmap(),
-                    isBanner = false,
-                    isLightArtwork = computeIsLightArtwork(bmp),
-                  )
-                }
-              }
-              .getOrNull()
-          }
-        if (loaded != null) {
-          AppIconBitmapCache.cache.put(pkg, loaded)
-        }
+        val loaded = withContext(Dispatchers.IO) { loadAndCacheTileArtworkBlocking(context, pkg) }
         value = loaded
       }.value
     }

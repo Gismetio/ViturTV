@@ -101,17 +101,23 @@ class CarouselDiskCache(private val context: Context) {
               return@runCatching null
             }
 
-            // Refresh access timestamp when entry is used so active carousels stay cached
-            root.put("lastAccessedAtMs", nowMs)
-            runCatching {
-              writeAtomically(file, root.toString(), nowMs)
-            }
+            // Only refresh lastAccessedAtMs on disk periodically to avoid blocking cold boot on flash writes
+            val effectiveAccessMs =
+              if (nowMs - lastAccess >= TOUCH_UPDATE_INTERVAL_MS) {
+                root.put("lastAccessedAtMs", nowMs)
+                runCatching {
+                  writeAtomically(file, root.toString(), nowMs)
+                }
+                nowMs
+              } else {
+                lastAccess
+              }
 
             CachedCarouselEntry(
               sources = sources,
               effectiveSourceId = effectiveSourceId,
               items = items,
-              lastAccessedAtMs = nowMs,
+              lastAccessedAtMs = effectiveAccessMs,
               updatedAtMs = updatedAt,
             )
           }
@@ -239,5 +245,6 @@ class CarouselDiskCache(private val context: Context) {
 
   companion object {
     const val MAX_UNUSED_AGE_MS: Long = 2L * 24L * 60L * 60L * 1000L
+    private const val TOUCH_UPDATE_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L
   }
 }

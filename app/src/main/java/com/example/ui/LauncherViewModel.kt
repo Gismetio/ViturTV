@@ -29,6 +29,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.audio.NavSoundEvent
 import com.example.audio.NavSoundManager
+import com.example.data.AppIconDiskCache
 import com.example.data.CameraCheckStatus
 import com.example.data.CameraStatusItem
 import com.example.data.DiagnosticsState
@@ -51,9 +52,14 @@ import com.example.model.QuickActionKind
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
 import com.example.model.WeatherInfo
+import com.example.ui.components.ViturImageLoader
 import com.example.ui.components.WeatherEffectType
+import com.example.ui.components.hydrateFavoriteSquareIconsFromDisk
+import com.example.ui.components.hydrateFavoriteTileArtworksFromDisk
 import com.example.ui.components.preloadAppArtworks
 import com.example.ui.components.preloadCarouselImages
+import com.example.ui.components.preloadFavoriteSquareIcons
+import com.example.ui.components.refreshStaleAppIconsInBackground
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -532,33 +538,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       )
 
   init {
-    // Hydrate cached carousel previews immediately on IO so frame 1 is ready in <1s
+    // Hydrate cached carousel previews immediately on IO so frame 1 is ready with zero network stall
     hydrateCarouselFromDiskCache()
-    // Pre-warm favorite app icons on IO without blocking main thread
+    // Pre-warm favorite dock icons & tile banners strictly from disk first, then fall back to PM only for misses
     if (initialFavoriteApps.isNotEmpty()) {
       viewModelScope.launch(Dispatchers.IO) {
-        preloadAppArtworks(getApplication(), initialFavoriteApps)
+        val appCtx = getApplication<Application>()
+        val favPkgs = initialFavoriteApps.mapNotNull { it.packageName }
+        AppIconDiskCache.saveBootIndex(appCtx, favPkgs)
+        hydrateFavoriteSquareIconsFromDisk(appCtx, favPkgs)
+        hydrateFavoriteTileArtworksFromDisk(appCtx, favPkgs)
+        preloadFavoriteSquareIcons(appCtx, initialFavoriteApps)
+        preloadAppArtworks(appCtx, initialFavoriteApps)
       }
     }
     refreshAppsAndInputs(deferHeavyScan = initialSnapshot != null)
-    // Defer non-visual system Binder registrations slightly so first Compose frame draws uninterrupted
+    // Defer non-visual system Binder registrations & sound synthesis so initial TV frames draw uninterrupted
     viewModelScope.launch {
-      delay(90L)
+      delay(350L)
       registerTvInputCallback()
       registerWifiMonitor()
       registerVolumeMonitor()
-      delay(90L)
+      delay(400L)
       navSoundManager.warmUpAsync()
     }
     observeWeatherCity()
     observeCameraPreferences()
     observeSnapshotUpdates()
     viewModelScope.launch {
-      delay(600L)
+      delay(4_500L)
       checkGithubUpdateOnStartup()
     }
     viewModelScope.launch(Dispatchers.IO) {
-      delay(4_500L)
+      delay(6_000L)
       appRepo.purgeExpiredCarouselCache()
     }
   }
@@ -922,10 +934,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           randomVideos = snap.randomCarouselVideos,
         )
       if (cached != null && (settledAppId.value == null || settledAppId.value == initialApp.id)) {
+        val topUrls = cached.third.mapNotNull { it.imageUrl?.takeIf(String::isNotBlank) }.take(3)
+        if (topUrls.isNotEmpty()) {
+          ViturImageLoader.preloadFirstPreviewThumbnailsFromDisk(getApplication(), topUrls)
+        }
         activePreviewSources.value = cached.first
         activePreviewSourceId.value = cached.second
         activePreviews.value = cached.third
-        isCarouselLoading.value = false
+        if (isCarouselLoading.value) {
+          isCarouselLoading.value = false
+        }
       }
     }
   }
@@ -965,6 +983,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             cachedGithubBuild = cachedGithubBuild.value ?: s.cachedGithubBuild,
           )
         )
+        val appMap = apps.associateBy { it.id }
+        val favPkgs = s.favoriteIds.mapNotNull { appMap[it]?.packageName }
+        val topUrls = activePreviews.value.mapNotNull { it.imageUrl?.takeIf(String::isNotBlank) }.take(3)
+        AppIconDiskCache.saveBootIndex(getApplication(), favPkgs, topUrls.takeIf { it.isNotEmpty() })
       }
   }
 
@@ -991,8 +1013,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun refreshAppsAndInputs(deferHeavyScan: Boolean = false) {
     viewModelScope.launch {
       if (deferHeavyScan) {
-        // Let initial cached frames render immediately before scanning APKs & Binder IPCs
-        delay(380L)
+        // Let initial cached frames, icons, and carousel settle completely before scanning APKs & Binder IPCs
+        delay(1_400L)
       }
       val apps = appRepo.loadAllApps()
       allApps.value = apps
@@ -1012,10 +1034,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           validStoredFavorites
         }
 
-      // Prioritize page-1 dock icons before scanning all other apps' drawables
+      // Prioritize page-1 dock icons (disk-first) before warming other apps & lazily checking app updates
       val favSet = effectiveFavorites.toSet()
+      val favApps = visibleApps.filter { favSet.contains(it.id) }
       val artworkOrder = visibleApps.sortedByDescending { favSet.contains(it.id) }
-      launch { preloadAppArtworks(getApplication(), artworkOrder) }
+      launch(Dispatchers.IO) {
+        val appCtx = getApplication<Application>()
+        preloadFavoriteSquareIcons(appCtx, favApps)
+        preloadAppArtworks(appCtx, artworkOrder)
+        delay(2_500L)
+        refreshStaleAppIconsInBackground(appCtx, artworkOrder)
+      }
 
       val initialFocusId =
         focusedAppId.value?.takeIf { appIds.contains(it) }
@@ -1130,10 +1159,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private fun observeWeatherCity() {
     viewModelScope.launch {
+      var isInitialColdEmission = true
       settingsFlow
         .map { it.weatherCity }
         .distinctUntilChanged()
         .collect { city ->
+          if (isInitialColdEmission) {
+            isInitialColdEmission = false
+            // If we already have cached live weather on cold start, avoid network/CPU contention during boot
+            if (initialSnapshot?.weather?.isLive == true &&
+              initialSnapshot.weather.city.equals(city, ignoreCase = true)
+            ) {
+              delay(2_500L)
+            }
+          }
           val fetched = appRepo.fetchWeather(city)
           val sameCity = weather.value.city.equals(city, ignoreCase = true)
           if (fetched.isLive || !sameCity || !weather.value.isLive) {

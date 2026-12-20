@@ -61,9 +61,11 @@ data class StartupSnapshot(
 class StartupSnapshotCache(context: Context) {
   private val prefs =
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  @Volatile private var lastSnapshotJson: String? = null
 
   fun read(): StartupSnapshot? {
     val raw = prefs.getString(KEY_SNAPSHOT_JSON, null) ?: return null
+    lastSnapshotJson = raw
     return runCatching {
         val root = JSONObject(raw)
         val apps =
@@ -375,11 +377,16 @@ class StartupSnapshotCache(context: Context) {
             put("cachedGithubBuild", snapshot.cachedGithubBuild)
           }
         }
-      prefs.edit().putString(KEY_SNAPSHOT_JSON, root.toString()).apply()
+      val encoded = root.toString()
+      if (encoded != lastSnapshotJson) {
+        lastSnapshotJson = encoded
+        prefs.edit().putString(KEY_SNAPSHOT_JSON, encoded).apply()
+      }
     }
   }
 
   fun clear() {
+    lastSnapshotJson = null
     prefs.edit().clear().apply()
   }
 

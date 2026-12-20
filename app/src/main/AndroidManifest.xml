@@ -59,6 +59,7 @@
     </queries>
 
     <application
+        android:name=".ViturApplication"
         android:allowBackup="true"
         android:banner="@drawable/aero_tv_banner"
         android:dataExtractionRules="@xml/data_extraction_rules"
