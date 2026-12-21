@@ -39,6 +39,8 @@ import com.example.data.LauncherSettings
 import com.example.data.NetworkDiagnosticsService
 import com.example.data.StartupSnapshot
 import com.example.data.StartupSnapshotCache
+import com.example.data.SystemMonitorService
+import com.example.data.SystemMonitorState
 import com.example.data.TvAppRepository
 import com.example.model.AppItem
 import com.example.model.AppUpdatePhase
@@ -142,6 +144,7 @@ data class LauncherUiState(
   val githubBuildNumber: Int? = null,
   val isCheckingGithubBuild: Boolean = false,
   val diagnostics: DiagnosticsState = DiagnosticsState(),
+  val systemMonitor: SystemMonitorState = SystemMonitorState(),
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -151,6 +154,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val startupCache = StartupSnapshotCache(application)
   private val navSoundManager = NavSoundManager(application)
   private val diagnosticsService = NetworkDiagnosticsService(application)
+  private val systemMonitorService = SystemMonitorService(application, diagnosticsService)
   private val initialSnapshot: StartupSnapshot? = startupCache.read()
 
   private val initialSettings: LauncherSettings =
@@ -233,6 +237,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val weatherDemoActive = MutableStateFlow(false)
   private val weatherDemoEffectIndex = MutableStateFlow(0)
   private val diagnosticsState = MutableStateFlow(DiagnosticsState())
+  private val systemMonitorState = MutableStateFlow(SystemMonitorState())
 
   private var probeJob: Job? = null
   private var focusLoadJob: Job? = null
@@ -244,6 +249,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var githubCheckJob: Job? = null
   private var snapshotPersistJob: Job? = null
   private var diagnosticsJob: Job? = null
+  private var systemMonitorJob: Job? = null
   private var pendingUpdateFilePath: String? = null
   private val _pendingInstallerPath = MutableStateFlow<String?>(null)
   val pendingInstallerPath: StateFlow<String?> = _pendingInstallerPath
@@ -524,6 +530,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(isThemesOpen) { state, themesOpen -> state.copy(isThemesOpen = themesOpen) }
       .combine(isWallpaperOpen) { state, wallpaperOpen -> state.copy(isWallpaperOpen = wallpaperOpen) }
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
+      .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
       .stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -913,6 +920,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     volumeAdjustJob?.cancel()
     volumeSyncJob?.cancel()
     diagnosticsJob?.cancel()
+    systemMonitorJob?.cancel()
     navSoundManager.release()
     runCatching { tvInputManager?.unregisterCallback(tvInputCallback) }
     runCatching { connectivityManager?.unregisterNetworkCallback(wifiNetworkCallback) }
@@ -2008,6 +2016,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun openNetworkDiagnostics() {
+    closeSystemMonitor()
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false
@@ -2034,6 +2043,110 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         liveSpeedMbps = null,
         phaseLabel = "",
       )
+  }
+
+  fun openSystemMonitor() {
+    closeNetworkDiagnostics()
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    isWallpaperOpen.value = false
+    systemMonitorState.value =
+      SystemMonitorState(
+        isOpen = true,
+        snapshot = systemMonitorState.value.snapshot,
+        lastUpdatedLabel = systemMonitorState.value.lastUpdatedLabel,
+      )
+    refreshSystemMonitor()
+  }
+
+  fun closeSystemMonitor() {
+    systemMonitorJob?.cancel()
+    systemMonitorJob = null
+    if (systemMonitorState.value.isOpen) {
+      systemMonitorState.value =
+        systemMonitorState.value.copy(
+          isOpen = false,
+          isCleaningRam = false,
+          isClearingCovers = false,
+        )
+    }
+  }
+
+  fun refreshSystemMonitor() {
+    val current = systemMonitorState.value
+    if (!current.isOpen || current.isCleaningRam || current.isClearingCovers) return
+    if (systemMonitorJob?.isActive == true) return
+    systemMonitorJob =
+      viewModelScope.launch {
+        val snap = withContext(Dispatchers.IO) { systemMonitorService.readSnapshot() }
+        if (systemMonitorState.value.isOpen) {
+          systemMonitorState.value =
+            systemMonitorState.value.copy(
+              snapshot = snap,
+              lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
+            )
+        }
+      }
+  }
+
+  fun freeBackgroundRam() {
+    val current = systemMonitorState.value
+    if (current.isCleaningRam || current.isClearingCovers) return
+    systemMonitorJob?.cancel()
+    systemMonitorState.value =
+      current.copy(isCleaningRam = true, lastResultMessage = null, lastResultIsWarning = false)
+    systemMonitorJob =
+      viewModelScope.launch {
+        val result = systemMonitorService.freeBackgroundRam()
+        val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
+        val message =
+          if (result.freedBytes > 0L) {
+            "Освобождено $freedLabel ОЗУ • остановлено процессов: ${result.killedTargetsCount}"
+          } else {
+            "Свободная ОЗУ уже оптимальна • проверено процессов: ${result.killedTargetsCount}"
+          }
+        systemMonitorState.value =
+          systemMonitorState.value.copy(
+            snapshot = result.snapshot,
+            isCleaningRam = false,
+            lastResultMessage = message,
+            lastResultIsWarning = result.freedBytes == 0L,
+            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
+          )
+      }
+  }
+
+  fun clearCoverCacheKeepIcons() {
+    val current = systemMonitorState.value
+    if (current.isCleaningRam || current.isClearingCovers) return
+    systemMonitorJob?.cancel()
+    systemMonitorState.value =
+      current.copy(isClearingCovers = true, lastResultMessage = null, lastResultIsWarning = false)
+    systemMonitorJob =
+      viewModelScope.launch {
+        val result =
+          systemMonitorService.clearCoverCacheKeepIcons {
+            appRepo.clearPreviewCache()
+          }
+        val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
+        val message =
+          if (result.freedBytes > 0L) {
+            "Кэш обложек очищен: освобождено $freedLabel • Иконки сохранены"
+          } else {
+            "Кэш обложек уже пуст • Иконки сохранены"
+          }
+        systemMonitorState.value =
+          systemMonitorState.value.copy(
+            snapshot = result.snapshot,
+            isClearingCovers = false,
+            lastResultMessage = message,
+            lastResultIsWarning = false,
+            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
+          )
+      }
   }
 
   fun runNetworkDiagnostics() {
@@ -2283,7 +2396,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isWallpaperOpen.value ||
       isAddTileDialogOpen.value ||
       isAboutOpen.value ||
-      diagnosticsState.value.isOpen
+      diagnosticsState.value.isOpen ||
+      systemMonitorState.value.isOpen
 
   private suspend fun refreshAndCacheGithubBuild(showSpinner: Boolean): Int? {
     if (showSpinner) isCheckingGithubBuild.value = true

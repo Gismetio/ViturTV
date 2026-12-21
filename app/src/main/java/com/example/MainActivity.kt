@@ -120,6 +120,7 @@ import com.example.ui.components.LocalOnNavSound
 import com.example.ui.components.NetworkDiagnosticsDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SettingsMenuOverlay
+import com.example.ui.components.SystemMonitorDialog
 import com.example.ui.components.WallpaperDialog
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.layoutThemeForId
@@ -324,6 +325,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.isAppearanceOpen ||
       state.isAboutOpen ||
       state.diagnostics.isOpen ||
+      state.systemMonitor.isOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
 
   LaunchedEffect(state.homeResetTick, anyDialogOpen) {
@@ -860,6 +862,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenThemes = viewModel::openThemes,
           onOpenWallpaper = viewModel::openWallpaperSettings,
           onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
+          onOpenSystemMonitor = viewModel::openSystemMonitor,
           onOpenAppearance = viewModel::openAppearance,
           onOpenSystemSettings = viewModel::openSystemSettings,
           onOpenAbout = viewModel::openAbout,
@@ -878,6 +881,16 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           diagnostics = state.diagnostics,
           onRunCheck = viewModel::runNetworkDiagnostics,
           onDismiss = viewModel::closeNetworkDiagnostics,
+        )
+      }
+
+      if (state.systemMonitor.isOpen) {
+        SystemMonitorDialog(
+          state = state.systemMonitor,
+          onRefresh = viewModel::refreshSystemMonitor,
+          onFreeRam = viewModel::freeBackgroundRam,
+          onClearCovers = viewModel::clearCoverCacheKeepIcons,
+          onDismiss = viewModel::closeSystemMonitor,
         )
       }
 
