@@ -589,6 +589,12 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                 onStopVolumeAdjust = viewModel::cancelPendingVolumeAdjust,
                 onAmbientArtworkChanged = onAmbientArtworkChanged,
                 onHomeBack = viewModel::resetHomeToFirstFavorite,
+                onOpenYandexSmartHome = viewModel::openYandexSmartHome,
+                onRefreshYandex = viewModel::refreshYandexSmartHome,
+                onSelectYandexRoom = viewModel::selectYandexRoom,
+                onToggleYandexDevice = viewModel::toggleYandexDevice,
+                onChangeYandexBrightness = viewModel::setYandexDeviceBrightness,
+                onRunYandexScenario = viewModel::runYandexScenario,
               )
             }
             LauncherTab.APPS -> {
@@ -909,6 +915,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onToggleDevice = viewModel::toggleYandexDevice,
           onChangeBrightness = viewModel::setYandexDeviceBrightness,
           onRunScenario = viewModel::runYandexScenario,
+          showOnHomeInsteadOfCarousel = state.settings.yandexInsteadOfCarousel,
+          onToggleShowOnHome = viewModel::setYandexInsteadOfCarousel,
           onDismiss = viewModel::closeYandexSmartHome,
         )
       }

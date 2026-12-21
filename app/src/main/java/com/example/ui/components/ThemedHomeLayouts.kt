@@ -119,6 +119,8 @@ import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
 import coil.request.SuccessResult
 import com.example.data.AppIconDiskCache
+import com.example.data.YandexScenario
+import com.example.data.YandexSmartDevice
 import com.example.model.AppItem
 import com.example.model.MacOsStaticWallpaper
 import com.example.model.MacOsWallpaperMode
@@ -1019,6 +1021,12 @@ fun MacOsHomeContent(
   quickInputCount: Int,
   onAmbientArtworkChanged: (String?, AppItem?) -> Unit,
   onHomeBack: () -> Unit,
+  onOpenYandexSmartHome: () -> Unit = {},
+  onRefreshYandex: () -> Unit = {},
+  onSelectYandexRoom: (String?) -> Unit = {},
+  onToggleYandexDevice: (YandexSmartDevice) -> Unit = {},
+  onChangeYandexBrightness: (YandexSmartDevice, Int) -> Unit = { _, _ -> },
+  onRunYandexScenario: (YandexScenario) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -1039,9 +1047,11 @@ fun MacOsHomeContent(
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
     val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+    val forceYandexHero = state.settings.yandexInsteadOfCarousel
     val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
+    val isYandexSplitMode = forceYandexHero && isCameraMode
     val previews = state.activePreviews
-    val hasPreviewArea = isCameraMode || previews.isNotEmpty() || state.isCarouselLoading
+    val hasPreviewArea = forceYandexHero || isCameraMode || previews.isNotEmpty() || state.isCarouselLoading
 
     var focusedZone by remember { mutableStateOf(ThemedZone.DOCK) }
     val lastDockAppIdRef = remember { arrayOf(settledApp?.id) }
@@ -1060,6 +1070,8 @@ fun MacOsHomeContent(
     val spotlightFocusRequester = remember { FocusRequester() }
     val cameraRestoreTick = remember { mutableIntStateOf(0) }
     val cameraEnterTick = remember { mutableIntStateOf(0) }
+    val yandexEnterTick = remember { mutableIntStateOf(0) }
+    val yandexRestoreTick = remember { mutableIntStateOf(0) }
 
     // Ambient wallpaper update ONLY when user explicitly selects AMBIENT mode
     val ambientEnabled =
@@ -1084,10 +1096,14 @@ fun MacOsHomeContent(
     }
 
     val focusPreviewArea = {
-      if (isCameraMode) {
+      if (isYandexSplitMode || isCameraMode) {
         focusedZone = ThemedZone.PREVIEW
         onCarouselEntered()
         cameraEnterTick.intValue++
+      } else if (forceYandexHero) {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        yandexEnterTick.intValue++
       } else if (previews.isNotEmpty()) {
         focusedZone = ThemedZone.PREVIEW
         onCarouselEntered()
@@ -1201,8 +1217,81 @@ fun MacOsHomeContent(
         }
       }
 
-      // 2. Isolated Spotlight Carousel Row (single focusable node, zero parent recomposition)
+      // 2. Isolated Spotlight Carousel Row (or Yandex Smart Home / split view with cameras)
       when {
+        isYandexSplitMode -> {
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .weight(1f)
+                .padding(vertical = if (isCompact) 4.dp else 8.dp)
+                .testTag("home_yandex_split_container"),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            CameraPreviewHero(
+              cameraResolution = state.cameraResolution,
+              activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+              activeCameraIndex = state.activeCameraIndex,
+              selectedCameraCount = state.selectedCameras.size,
+              hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+              suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+              enterCarouselTick = cameraEnterTick.intValue,
+              restoreCarouselTick = cameraRestoreTick.intValue,
+              onOpenFullscreen = onOpenCameraFullscreen,
+              onRetry = onRetryCamera,
+              onPrevCamera = onPrevCamera,
+              onNextCamera = onNextCamera,
+              onNavigateUpToTopBar = { runCatching { appsTabFocusRequester.requestFocus() } },
+              onReturnToDock = focusDock,
+              onHomeBack = onHomeBack,
+              onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+              isCompact = isCompact,
+              isSplitCompact = true,
+              onNavigateRight = { yandexEnterTick.intValue++ },
+              modifier = Modifier.weight(0.47f),
+            )
+            HomeYandexSmartHomePanel(
+              state = state.yandexSmartHome,
+              isSplitMode = true,
+              isCompact = isCompact,
+              enterTick = yandexEnterTick.intValue,
+              restoreTick = yandexRestoreTick.intValue,
+              onOpenDialog = onOpenYandexSmartHome,
+              onRefresh = onRefreshYandex,
+              onSelectRoom = onSelectYandexRoom,
+              onToggleDevice = onToggleYandexDevice,
+              onChangeBrightness = onChangeYandexBrightness,
+              onRunScenario = onRunYandexScenario,
+              onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
+              onNavigateDown = focusDock,
+              onNavigateLeft = { cameraEnterTick.intValue++ },
+              onHomeBack = onHomeBack,
+              onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+              modifier = Modifier.weight(0.53f),
+            )
+          }
+        }
+        forceYandexHero -> {
+          HomeYandexSmartHomePanel(
+            state = state.yandexSmartHome,
+            isSplitMode = false,
+            isCompact = isCompact,
+            enterTick = yandexEnterTick.intValue,
+            restoreTick = yandexRestoreTick.intValue,
+            onOpenDialog = onOpenYandexSmartHome,
+            onRefresh = onRefreshYandex,
+            onSelectRoom = onSelectYandexRoom,
+            onToggleDevice = onToggleYandexDevice,
+            onChangeBrightness = onChangeYandexBrightness,
+            onRunScenario = onRunYandexScenario,
+            onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
+            onNavigateDown = focusDock,
+            onHomeBack = onHomeBack,
+            onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = if (isCompact) 4.dp else 8.dp),
+          )
+        }
         isCameraMode -> {
           Column(
             modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
@@ -2047,6 +2136,12 @@ fun PlayStatoonHomeContent(
   quickInputCount: Int,
   onAmbientArtworkChanged: (String?, AppItem?, Boolean) -> Unit,
   onHomeBack: () -> Unit,
+  onOpenYandexSmartHome: () -> Unit = {},
+  onRefreshYandex: () -> Unit = {},
+  onSelectYandexRoom: (String?) -> Unit = {},
+  onToggleYandexDevice: (YandexSmartDevice) -> Unit = {},
+  onChangeYandexBrightness: (YandexSmartDevice, Int) -> Unit = { _, _ -> },
+  onRunYandexScenario: (YandexScenario) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -2067,9 +2162,11 @@ fun PlayStatoonHomeContent(
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
     val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+    val forceYandexHero = state.settings.yandexInsteadOfCarousel
     val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
+    val isYandexSplitMode = forceYandexHero && isCameraMode
     val previews = state.activePreviews
-    val hasPreviews = previews.isNotEmpty() || isCameraMode || state.isCarouselLoading
+    val hasPreviews = forceYandexHero || previews.isNotEmpty() || isCameraMode || state.isCarouselLoading
 
     var focusedZone by remember { mutableStateOf(ThemedZone.DOCK) }
     var lastDockAppId by remember { mutableStateOf(settledApp?.id) }
@@ -2090,6 +2187,8 @@ fun PlayStatoonHomeContent(
     val previewRequesters = remember(visibleCardCount) { List(visibleCardCount) { FocusRequester() } }
     val cameraEnterTick = remember { mutableIntStateOf(0) }
     val cameraRestoreTick = remember { mutableIntStateOf(0) }
+    val yandexEnterTick = remember { mutableIntStateOf(0) }
+    val yandexRestoreTick = remember { mutableIntStateOf(0) }
 
     LaunchedEffect(settledApp?.id, previews.size) {
       previewFocusedIndex = 0
@@ -2125,10 +2224,14 @@ fun PlayStatoonHomeContent(
     }
 
     val focusPreviewArea = {
-      if (isCameraMode) {
+      if (isYandexSplitMode || isCameraMode) {
         focusedZone = ThemedZone.PREVIEW
         onCarouselEntered()
         cameraEnterTick.intValue++
+      } else if (forceYandexHero) {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        yandexEnterTick.intValue++
       } else if (currentPreviews.isNotEmpty()) {
         focusedZone = ThemedZone.PREVIEW
         onCarouselEntered()
@@ -2378,76 +2481,149 @@ fun PlayStatoonHomeContent(
         }
       }
 
-      // 2. Left-aligned Dynamic Hero Info Block + hollow pill button "Открыть"
-      AnimatedContent(
-        targetState = Triple(heroKicker, heroTitle, heroSubtitle),
-        transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
-        label = "ps_hero_text",
-        modifier = Modifier.fillMaxWidth(0.62f).padding(vertical = 4.dp),
-      ) { (kicker, title, subtitle) ->
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = kicker,
-            color = Color.White.copy(alpha = 0.62f),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.2.sp,
-            maxLines = 1,
-          )
-          Text(
-            text = title,
-            color = Color.White,
-            fontSize = if (isCompact) 24.sp else 36.sp,
-            lineHeight = if (isCompact) 28.sp else 40.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.6).sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-          if (subtitle.isNotBlank()) {
+      // 2. Left-aligned Dynamic Hero Info Block + hollow pill button "Открыть" (hidden when Yandex panel takes hero space)
+      if (!forceYandexHero) {
+        AnimatedContent(
+          targetState = Triple(heroKicker, heroTitle, heroSubtitle),
+          transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
+          label = "ps_hero_text",
+          modifier = Modifier.fillMaxWidth(0.62f).padding(vertical = 4.dp),
+        ) { (kicker, title, subtitle) ->
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-              text = subtitle,
-              color = Color.White.copy(alpha = 0.76f),
-              fontSize = if (isCompact) 12.sp else 14.5.sp,
+              text = kicker,
+              color = Color.White.copy(alpha = 0.62f),
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.SemiBold,
+              letterSpacing = 1.2.sp,
               maxLines = 1,
+            )
+            Text(
+              text = title,
+              color = Color.White,
+              fontSize = if (isCompact) 24.sp else 36.sp,
+              lineHeight = if (isCompact) 28.sp else 40.sp,
+              fontWeight = FontWeight.SemiBold,
+              letterSpacing = (-0.6).sp,
+              maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
-          }
-          Spacer(modifier = Modifier.height(6.dp))
-          Surface(
-            shape = RoundedCornerShape(50),
-            color = Color(0x5A121826),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
-            modifier =
-              Modifier.height(40.dp)
-                .focusProperties { canFocus = false }
-                .clickable(onClick = openHeroAction)
-                .testTag("ps_hero_open_button"),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 18.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(18.dp),
-              )
+            if (subtitle.isNotBlank()) {
               Text(
-                text = "Открыть",
-                color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = subtitle,
+                color = Color.White.copy(alpha = 0.76f),
+                fontSize = if (isCompact) 12.sp else 14.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+              shape = RoundedCornerShape(50),
+              color = Color(0x5A121826),
+              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
+              modifier =
+                Modifier.height(40.dp)
+                  .focusProperties { canFocus = false }
+                  .clickable(onClick = openHeroAction)
+                  .testTag("ps_hero_open_button"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.PlayArrow,
+                  contentDescription = null,
+                  tint = Color.White,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "Открыть",
+                  color = Color.White,
+                  fontSize = 13.5.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
             }
           }
         }
       }
 
-      // 3. Bottom 3-Card Full-Bleed Preview Row (hidden cleanly when app has no previews)
-      if (isCameraMode) {
+      // 3. Bottom area: Yandex Smart Home (alone or split with Camera), Camera, or 3-Card Preview Row
+      if (isYandexSplitMode) {
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .weight(1f)
+              .padding(vertical = 8.dp)
+              .testTag("home_yandex_split_container"),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          CameraPreviewHero(
+            cameraResolution = state.cameraResolution,
+            activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+            activeCameraIndex = state.activeCameraIndex,
+            selectedCameraCount = state.selectedCameras.size,
+            hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+            suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+            enterCarouselTick = cameraEnterTick.intValue,
+            restoreCarouselTick = cameraRestoreTick.intValue,
+            onOpenFullscreen = onOpenCameraFullscreen,
+            onRetry = onRetryCamera,
+            onPrevCamera = onPrevCamera,
+            onNextCamera = onNextCamera,
+            onNavigateUpToTopBar = { focusDockByAppId() },
+            onReturnToDock = { focusQuickInputs(lastDockSlot) },
+            onHomeBack = onHomeBack,
+            onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+            isCompact = isCompact,
+            isSplitCompact = true,
+            onNavigateRight = { yandexEnterTick.intValue++ },
+            modifier = Modifier.weight(0.47f),
+          )
+          HomeYandexSmartHomePanel(
+            state = state.yandexSmartHome,
+            isSplitMode = true,
+            isCompact = isCompact,
+            enterTick = yandexEnterTick.intValue,
+            restoreTick = yandexRestoreTick.intValue,
+            onOpenDialog = onOpenYandexSmartHome,
+            onRefresh = onRefreshYandex,
+            onSelectRoom = onSelectYandexRoom,
+            onToggleDevice = onToggleYandexDevice,
+            onChangeBrightness = onChangeYandexBrightness,
+            onRunScenario = onRunYandexScenario,
+            onNavigateUp = { focusDockByAppId() },
+            onNavigateDown = { focusQuickInputs(lastDockSlot) },
+            onNavigateLeft = { cameraEnterTick.intValue++ },
+            onHomeBack = onHomeBack,
+            onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+            modifier = Modifier.weight(0.53f),
+          )
+        }
+      } else if (forceYandexHero) {
+        HomeYandexSmartHomePanel(
+          state = state.yandexSmartHome,
+          isSplitMode = false,
+          isCompact = isCompact,
+          enterTick = yandexEnterTick.intValue,
+          restoreTick = yandexRestoreTick.intValue,
+          onOpenDialog = onOpenYandexSmartHome,
+          onRefresh = onRefreshYandex,
+          onSelectRoom = onSelectYandexRoom,
+          onToggleDevice = onToggleYandexDevice,
+          onChangeBrightness = onChangeYandexBrightness,
+          onRunScenario = onRunYandexScenario,
+          onNavigateUp = { focusDockByAppId() },
+          onNavigateDown = { focusQuickInputs(lastDockSlot) },
+          onHomeBack = onHomeBack,
+          onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+          modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
+        )
+      } else if (isCameraMode) {
         CameraPreviewHero(
           cameraResolution = state.cameraResolution,
           activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),

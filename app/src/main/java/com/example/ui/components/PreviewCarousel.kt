@@ -797,6 +797,9 @@ fun CameraPreviewHero(
   onHomeBack: () -> Unit = onReturnToDock,
   onCarouselFocusChanged: (Boolean) -> Unit = {},
   isCompact: Boolean,
+  isSplitCompact: Boolean = false,
+  onNavigateRight: (() -> Unit)? = null,
+  modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
@@ -838,9 +841,224 @@ fun CameraPreviewHero(
       label = "camera_preview_scale",
     )
 
+  val useCompactLayout = isCompact || isSplitCompact
+  if (isSplitCompact) {
+    Column(
+      modifier =
+        modifier
+          .fillMaxSize()
+          .focusGroup()
+          .onFocusChanged {
+            heroHasFocus = it.hasFocus
+            onCarouselFocusChanged(it.hasFocus)
+          }
+          .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Back) {
+              onHomeBack()
+              true
+            } else {
+              false
+            }
+          },
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier.weight(1f)
+            .fillMaxWidth()
+            .graphicsLayer {
+              val s = scaleState.value
+              scaleX = s
+              scaleY = s
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .border(
+              width = if (active) 3.dp else 1.5.dp,
+              color = if (active) colors.borderFocus else colors.cameraAccent.copy(alpha = 0.65f),
+              shape = RoundedCornerShape(16.dp),
+            )
+            .focusRequester(cameraCardFocusRequester)
+            .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { keyEvent ->
+              if (keyEvent.type == KeyEventType.KeyDown) {
+                when (keyEvent.key) {
+                  Key.DirectionUp -> {
+                    onNavigateUpToTopBar()
+                    true
+                  }
+                  Key.DirectionRight -> {
+                    if (onNavigateRight != null) {
+                      onNavigateRight()
+                      true
+                    } else {
+                      false
+                    }
+                  }
+                  else -> false
+                }
+              } else {
+                false
+              }
+            }
+            .clickable(onClick = onOpenFullscreen)
+            .testTag("home_camera_split_card")
+      ) {
+        if (noCamerasSelected) {
+          Box(
+            modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.92f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier.padding(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Videocam,
+                contentDescription = null,
+                tint = colors.cameraAccent,
+                modifier = Modifier.size(30.dp),
+              )
+              Text(
+                text = "Камеры не выбраны",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        } else if (suppressStream) {
+          Box(
+            modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.92f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Videocam,
+              contentDescription = null,
+              tint = colors.cameraAccent.copy(alpha = 0.5f),
+              modifier = Modifier.size(32.dp),
+            )
+          }
+        } else {
+          CameraStreamSurface(
+            resolution = cameraResolution,
+            isMuted = true,
+            reloadNonce = 0,
+            useTextureView = true,
+            onTokenRefreshNeeded = onRetry,
+            onTelemetryUpdated = { telemetry = it },
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+
+        Row(
+          modifier =
+            Modifier.align(Alignment.TopStart)
+              .padding(8.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .background(colors.backgroundDeep.copy(alpha = 0.80f))
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.RadioButtonChecked,
+            contentDescription = null,
+            tint = colors.liveRed,
+            modifier = Modifier.size(11.dp),
+          )
+          Spacer(modifier = Modifier.width(5.dp))
+          val countSuffix = if (selectedCameraCount > 1) " (${activeCameraIndex + 1}/$selectedCameraCount)" else ""
+          Text(
+            text = "LIVE • $displayCameraTitle$countSuffix",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth().focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (canSwitchCameras) {
+          CameraActionPillButton(
+            label = "Пред.",
+            icon = Icons.Rounded.ChevronLeft,
+            highlighted = false,
+            onClick = onPrevCamera,
+            modifier =
+              Modifier.weight(1f)
+                .onPreviewKeyEvent { keyEvent ->
+                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionDown) {
+                    onReturnToDock()
+                    true
+                  } else {
+                    false
+                  }
+                }
+                .testTag("camera_prev_button"),
+          )
+          CameraActionPillButton(
+            label = "След.",
+            icon = Icons.Rounded.ChevronRight,
+            highlighted = false,
+            onClick = onNextCamera,
+            modifier =
+              Modifier.weight(1f)
+                .onPreviewKeyEvent { keyEvent ->
+                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionDown) {
+                    onReturnToDock()
+                    true
+                  } else {
+                    false
+                  }
+                }
+                .testTag("camera_next_button"),
+          )
+        }
+        CameraActionPillButton(
+          label = if (canSwitchCameras) "Экран" else "Во весь экран",
+          icon = Icons.Rounded.Fullscreen,
+          highlighted = true,
+          onClick = onOpenFullscreen,
+          modifier =
+            Modifier.weight(1f)
+              .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                  when (keyEvent.key) {
+                    Key.DirectionDown -> {
+                      onReturnToDock()
+                      true
+                    }
+                    Key.DirectionRight -> {
+                      if (onNavigateRight != null) {
+                        onNavigateRight()
+                        true
+                      } else {
+                        false
+                      }
+                    }
+                    else -> false
+                  }
+                } else {
+                  false
+                }
+              }
+              .testTag("camera_fullscreen_button"),
+        )
+      }
+    }
+    return
+  }
+
   Row(
     modifier =
-      Modifier.fillMaxSize()
+      modifier
+        .fillMaxSize()
         .padding(horizontal = 8.dp, vertical = 6.dp)
         .focusGroup()
         .onFocusChanged {
@@ -873,7 +1091,7 @@ fun CameraPreviewHero(
   ) {
     Box(
       modifier =
-        Modifier.weight(if (isCompact) 1f else 1.55f)
+        Modifier.weight(if (useCompactLayout) 1f else 1.55f)
           .fillMaxHeight()
           .graphicsLayer {
             val s = scaleState.value
@@ -1004,7 +1222,7 @@ fun CameraPreviewHero(
         }
       }
 
-      if (isCompact && canSwitchCameras) {
+      if (useCompactLayout && canSwitchCameras) {
         Row(
           modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1027,7 +1245,7 @@ fun CameraPreviewHero(
       }
     }
 
-    if (!isCompact) {
+    if (!useCompactLayout) {
       val streamStatus =
         when {
           noCamerasSelected -> "Камеры не выбраны"

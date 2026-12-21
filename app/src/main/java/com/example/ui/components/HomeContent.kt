@@ -126,6 +126,8 @@ import com.example.model.LauncherTab
 import com.example.model.PreviewItem
 import com.example.model.PreviewSourceOption
 import com.example.model.QuickActionKind
+import com.example.data.YandexScenario
+import com.example.data.YandexSmartDevice
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
 import com.example.ui.theme.LayoutThemeId
@@ -642,6 +644,12 @@ fun HomeDashboardContent(
   onStopVolumeAdjust: () -> Unit = {},
   onAmbientArtworkChanged: (url: String?, fallbackApp: AppItem?, hasPreviews: Boolean) -> Unit = { _, _, _ -> },
   onHomeBack: () -> Unit = {},
+  onOpenYandexSmartHome: () -> Unit = {},
+  onRefreshYandex: () -> Unit = {},
+  onSelectYandexRoom: (String?) -> Unit = {},
+  onToggleYandexDevice: (YandexSmartDevice) -> Unit = {},
+  onChangeYandexBrightness: (YandexSmartDevice, Int) -> Unit = { _, _ -> },
+  onRunYandexScenario: (YandexScenario) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val pageSize = 6
@@ -905,8 +913,12 @@ fun HomeDashboardContent(
   // Use settledApp for header/carousel so dock Left/Right movement never recomposes other screen sections
   val previewApp = state.settledApp ?: state.favoriteApps.firstOrNull()
   val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+  val forceYandexHero = state.settings.yandexInsteadOfCarousel
   val isCameraMode = !state.settings.disableCamera && (forceCameraHero || previewApp?.isCamera == true)
-  val canEnterCarousel = isCameraMode || state.activePreviews.isNotEmpty() || state.isCarouselLoading
+  val isYandexSplitMode = forceYandexHero && isCameraMode
+  val canEnterCarousel = forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty() || state.isCarouselLoading
+  var enterYandexTick by remember { mutableIntStateOf(0) }
+  var restoreYandexTick by remember { mutableIntStateOf(0) }
 
   val onCarouselUpAction = remember(canEnterCarousel) {
     {
@@ -977,9 +989,10 @@ fun HomeDashboardContent(
       lastHandledTopBarReturnTick = returnFromTopBarTick
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> {
-          if (isCameraMode || state.activePreviews.isNotEmpty()) {
+          if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
-            restoreCarouselTick++
+            if (forceYandexHero && !isCameraMode) restoreYandexTick++
+            else restoreCarouselTick++
           } else {
             dockFocusRef.zone = HomeFocusZone.DOCK
             returnToSelectedDockTile()
@@ -1000,8 +1013,9 @@ fun HomeDashboardContent(
       delay(60L)
       when (dockFocusRef.zone) {
         HomeFocusZone.CAROUSEL ->
-          if (isCameraMode || state.activePreviews.isNotEmpty()) {
-            restoreCarouselTick++
+          if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
+            if (forceYandexHero && !isCameraMode) restoreYandexTick++
+            else restoreCarouselTick++
           } else {
             returnToSelectedDockTile()
           }
@@ -1018,8 +1032,9 @@ fun HomeDashboardContent(
         delay(80L)
         when (dockFocusRef.zone) {
           HomeFocusZone.CAROUSEL ->
-            if (isCameraMode || state.activePreviews.isNotEmpty()) {
-              restoreCarouselTick++
+            if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
+              if (forceYandexHero && !isCameraMode) restoreYandexTick++
+              else restoreCarouselTick++
             } else {
               returnToSelectedDockTile()
             }
@@ -1048,13 +1063,15 @@ fun HomeDashboardContent(
         runCatching { carouselBridgeFocusRequester.requestFocus() }
       }
     } else if (dockFocusRef.zone == HomeFocusZone.CAROUSEL) {
-      if (isCameraMode || state.activePreviews.isNotEmpty()) {
+      if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
         withFrameNanos {}
         if (pendingCarouselFocusAfterLoad) {
-          enterCarouselTick++
+          if (forceYandexHero && !isCameraMode) enterYandexTick++
+          else enterCarouselTick++
           pendingCarouselFocusAfterLoad = false
         } else {
-          restoreCarouselTick++
+          if (forceYandexHero && !isCameraMode) restoreYandexTick++
+          else restoreCarouselTick++
         }
         withFrameNanos {}
         allowCarouselBridgeFocus = false
@@ -1111,6 +1128,12 @@ fun HomeDashboardContent(
       quickInputCount = quickInputCount,
       onAmbientArtworkChanged = { url, app -> onAmbientArtworkChanged(url, app, true) },
       onHomeBack = triggerHomeBackReset,
+      onOpenYandexSmartHome = onOpenYandexSmartHome,
+      onRefreshYandex = onRefreshYandex,
+      onSelectYandexRoom = onSelectYandexRoom,
+      onToggleYandexDevice = onToggleYandexDevice,
+      onChangeYandexBrightness = onChangeYandexBrightness,
+      onRunYandexScenario = onRunYandexScenario,
       modifier = modifier,
     )
     return
@@ -1155,6 +1178,12 @@ fun HomeDashboardContent(
       quickInputCount = quickInputCount,
       onAmbientArtworkChanged = onAmbientArtworkChanged,
       onHomeBack = triggerHomeBackReset,
+      onOpenYandexSmartHome = onOpenYandexSmartHome,
+      onRefreshYandex = onRefreshYandex,
+      onSelectYandexRoom = onSelectYandexRoom,
+      onToggleYandexDevice = onToggleYandexDevice,
+      onChangeYandexBrightness = onChangeYandexBrightness,
+      onRunYandexScenario = onRunYandexScenario,
       modifier = modifier,
     )
     return
@@ -1166,6 +1195,7 @@ fun HomeDashboardContent(
       HeaderClockWeatherRow(
         focusedApp = previewApp,
         isCameraMode = isCameraMode,
+        isYandexMode = forceYandexHero,
         activeCameraTitle = state.activeCameraEntry?.title,
         activePreviewSources = state.activePreviewSources,
         activePreviewSourceId = state.activePreviewSourceId,
@@ -1216,6 +1246,78 @@ fun HomeDashboardContent(
         )
 
         when {
+          isYandexSplitMode -> {
+            Row(
+              modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp).testTag("home_yandex_split_container"),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              CameraPreviewHero(
+                cameraResolution = state.cameraResolution,
+                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                activeCameraIndex = state.activeCameraIndex,
+                selectedCameraCount = state.selectedCameras.size,
+                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                suppressStream =
+                  state.isCameraSelectionOpen ||
+                    state.isCameraReorderOpen ||
+                    state.isCameraFullscreen,
+                enterCarouselTick = enterCarouselTick,
+                restoreCarouselTick = restoreCarouselTick,
+                onOpenFullscreen = onOpenCameraFullscreen,
+                onRetry = onRetryCamera,
+                onPrevCamera = onPrevCamera,
+                onNextCamera = onNextCamera,
+                onNavigateUpToTopBar = onCarouselUpAction,
+                onReturnToDock = onCarouselDownAction,
+                onHomeBack = triggerHomeBackReset,
+                onCarouselFocusChanged = onCarouselFocusChanged,
+                isCompact = isCompact,
+                isSplitCompact = true,
+                onNavigateRight = { enterYandexTick++ },
+                modifier = Modifier.weight(0.47f),
+              )
+              HomeYandexSmartHomePanel(
+                state = state.yandexSmartHome,
+                isSplitMode = true,
+                isCompact = isCompact,
+                enterTick = enterYandexTick,
+                restoreTick = restoreYandexTick,
+                onOpenDialog = onOpenYandexSmartHome,
+                onRefresh = onRefreshYandex,
+                onSelectRoom = onSelectYandexRoom,
+                onToggleDevice = onToggleYandexDevice,
+                onChangeBrightness = onChangeYandexBrightness,
+                onRunScenario = onRunYandexScenario,
+                onNavigateUp = onCarouselUpAction,
+                onNavigateDown = onCarouselDownAction,
+                onNavigateLeft = { enterCarouselTick++ },
+                onHomeBack = triggerHomeBackReset,
+                onPanelFocusChanged = onCarouselFocusChanged,
+                modifier = Modifier.weight(0.53f),
+              )
+            }
+          }
+          forceYandexHero -> {
+            HomeYandexSmartHomePanel(
+              state = state.yandexSmartHome,
+              isSplitMode = false,
+              isCompact = isCompact,
+              enterTick = enterCarouselTick + enterYandexTick,
+              restoreTick = restoreCarouselTick + restoreYandexTick,
+              onOpenDialog = onOpenYandexSmartHome,
+              onRefresh = onRefreshYandex,
+              onSelectRoom = onSelectYandexRoom,
+              onToggleDevice = onToggleYandexDevice,
+              onChangeBrightness = onChangeYandexBrightness,
+              onRunScenario = onRunYandexScenario,
+              onNavigateUp = onCarouselUpAction,
+              onNavigateDown = onCarouselDownAction,
+              onHomeBack = triggerHomeBackReset,
+              onPanelFocusChanged = onCarouselFocusChanged,
+              modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+          }
           isCameraMode -> {
             CameraPreviewHero(
               cameraResolution = state.cameraResolution,
@@ -1365,6 +1467,7 @@ fun HomeDashboardContent(
 private fun HeaderClockWeatherRow(
   focusedApp: AppItem?,
   isCameraMode: Boolean,
+  isYandexMode: Boolean = false,
   activeCameraTitle: String?,
   activePreviewSources: List<PreviewSourceOption>,
   activePreviewSourceId: String,
@@ -1381,6 +1484,8 @@ private fun HeaderClockWeatherRow(
     activePreviewSources.firstOrNull { it.id == activePreviewSourceId }?.label
   val headlineText =
     when {
+      isYandexMode && isCameraMode -> "Камеры и Умный дом"
+      isYandexMode -> "Умный дом Яндекс"
       isCameraMode && isPsStyle -> activeCameraTitle?.takeIf { it.isNotBlank() } ?: "Камеры"
       isCameraMode -> "Camera"
       isPsStyle -> focusedApp?.title ?: "PlayStatoon"
@@ -1388,6 +1493,8 @@ private fun HeaderClockWeatherRow(
     }
   val subtitle =
     when {
+      isYandexMode && isCameraMode -> "Видеонаблюдение и управление устройствами"
+      isYandexMode -> "Сценарии и устройства Яндекс на главном экране"
       isCameraMode && !activeCameraTitle.isNullOrBlank() ->
         if (isPsStyle) "PLAYSTATOON • Видеонаблюдение" else "Видеонаблюдение • $activeCameraTitle"
       isCameraMode ->

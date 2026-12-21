@@ -51,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,6 +102,8 @@ fun YandexSmartHomeDialog(
   onToggleDevice: (YandexSmartDevice) -> Unit,
   onChangeBrightness: (YandexSmartDevice, Int) -> Unit,
   onRunScenario: (YandexScenario) -> Unit,
+  showOnHomeInsteadOfCarousel: Boolean = false,
+  onToggleShowOnHome: (Boolean) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -268,6 +272,15 @@ fun YandexSmartHomeDialog(
             onCancel = if (state.hasToken) onCancelTokenSetup else onDismiss,
           )
         } else {
+          // Toggle: Show Yandex panel instead of video carousel on home screen (pairs with cameras in split mode)
+          YandexHomePanelToggleRow(
+            checked = showOnHomeInsteadOfCarousel,
+            accentColor = accentColor,
+            cardColor = cardColor,
+            borderColor = borderColor,
+            onCheckedChange = onToggleShowOnHome,
+          )
+
           // Scenarios row
           if (state.scenarios.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -434,7 +447,7 @@ private fun YandexTokenSetupSection(
   onCancel: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  var tokenInput by remember { mutableStateOf(YandexSmartHomeService.configuredBuildToken()) }
+  var tokenInput by remember { mutableStateOf("") }
   var showPlain by remember { mutableStateOf(false) }
   val cleanedInput = remember(tokenInput) { YandexSmartHomeService.sanitizeToken(tokenInput) }
   val looksLikeClientId =
@@ -923,12 +936,94 @@ private fun SmartHomePillButton(
   }
 }
 
-private fun iconForYandexDeviceType(type: String): ImageVector =
-  when {
-    type.contains("light") -> Icons.Rounded.Lightbulb
-    type.contains("socket") || type.contains("switch") -> Icons.Rounded.Power
-    type.contains("media_device") || type.contains("tv") -> Icons.Rounded.Tv
-    type.contains("thermostat") || type.contains("ac") -> Icons.Rounded.AcUnit
-    type.contains("humidifier") || type.contains("purifier") -> Icons.Rounded.WaterDrop
-    else -> Icons.Rounded.DevicesOther
+@Composable
+private fun YandexHomePanelToggleRow(
+  checked: Boolean,
+  accentColor: Color,
+  cardColor: Color,
+  borderColor: Color,
+  onCheckedChange: (Boolean) -> Unit,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = if (checked) accentColor.copy(alpha = 0.16f) else cardColor,
+    border =
+      BorderStroke(
+        width = if (isFocused) 2.dp else 1.dp,
+        color =
+          when {
+            isFocused -> Color.White
+            checked -> accentColor.copy(alpha = 0.55f)
+            else -> borderColor
+          },
+      ),
+    modifier =
+      Modifier.fillMaxWidth()
+        .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+          if (isSelect && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+            onCheckedChange(!checked)
+            true
+          } else {
+            false
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { onCheckedChange(!checked) },
+        )
+        .testTag("yandex_instead_of_carousel_switch"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Tv,
+        contentDescription = null,
+        tint = if (checked) accentColor else colors.textSecondary,
+        modifier = Modifier.size(20.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Панель Яндекса вместо карусели",
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text =
+            "Если включена и «Камера вместо карусели», экран разделится: камеры слева, Яндекс справа",
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelSmall,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Switch(
+        checked = checked,
+        onCheckedChange = null,
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = accentColor,
+            uncheckedThumbColor = colors.textSecondary,
+            uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+          ),
+      )
+    }
   }
+}
+

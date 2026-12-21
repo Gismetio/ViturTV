@@ -639,6 +639,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
     observeWeatherCity()
     observeCameraPreferences()
+    observeYandexPreferences()
     observeSnapshotUpdates()
     viewModelScope.launch {
       delay(4_500L)
@@ -1055,6 +1056,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             showWeatherTab = s.showWeatherTab,
             disableCamera = s.disableCamera,
             cameraInsteadOfCarousel = s.cameraInsteadOfCarousel,
+            yandexInsteadOfCarousel = s.yandexInsteadOfCarousel,
             lastSettledAppId = settledAppId.value ?: focusedAppId.value,
             weather = weather.value.takeIf { it.isLive },
             cachedGithubBuild = cachedGithubBuild.value ?: s.cachedGithubBuild,
@@ -1305,6 +1307,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
           }
         }
+    }
+  }
+
+  private fun observeYandexPreferences() {
+    viewModelScope.launch {
+      settingsFlow
+        .map { it.yandexInsteadOfCarousel }
+        .distinctUntilChanged()
+        .collect { enabled ->
+          val hasToken = yandexSmartHomeService.hasToken()
+          if (yandexSmartHomeState.value.hasToken != hasToken) {
+            yandexSmartHomeState.value =
+              yandexSmartHomeState.value.copy(hasToken = hasToken)
+          }
+          if (enabled && hasToken && yandexSmartHomeState.value.devices.isEmpty() && !yandexSmartHomeState.value.isLoading) {
+            refreshYandexSmartHome()
+          }
+        }
+    }
+  }
+
+  fun setYandexInsteadOfCarousel(enabled: Boolean) {
+    viewModelScope.launch {
+      prefsRepo.updateYandexInsteadOfCarousel(enabled)
+      val hasToken = yandexSmartHomeService.hasToken()
+      if (enabled && hasToken && yandexSmartHomeState.value.devices.isEmpty()) {
+        refreshYandexSmartHome()
+      }
+      showBanner(
+        if (enabled) "Панель Яндекса выведена на главный экран"
+        else "Возвращена карусель превью",
+      )
     }
   }
 

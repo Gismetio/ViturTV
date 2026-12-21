@@ -31,6 +31,7 @@ data class StartupSnapshot(
   val showWeatherTab: Boolean = true,
   val disableCamera: Boolean = false,
   val cameraInsteadOfCarousel: Boolean = false,
+  val yandexInsteadOfCarousel: Boolean = false,
   val lastSettledAppId: String? = null,
   val weather: WeatherInfo? = null,
   val cachedGithubBuild: Int? = null,
@@ -52,6 +53,7 @@ data class StartupSnapshot(
       showWeatherTab = showWeatherTab,
       disableCamera = disableCamera,
       cameraInsteadOfCarousel = cameraInsteadOfCarousel,
+      yandexInsteadOfCarousel = yandexInsteadOfCarousel,
       appPreviewSources = appPreviewSources,
       hdmiOverrides = hdmiOverrides,
       cachedGithubBuild = cachedGithubBuild,
@@ -233,6 +235,7 @@ class StartupSnapshotCache(context: Context) {
           showWeatherTab = root.optBoolean("showWeatherTab", true),
           disableCamera = root.optBoolean("disableCamera", false),
           cameraInsteadOfCarousel = root.optBoolean("cameraInsteadOfCarousel", false),
+          yandexInsteadOfCarousel = root.optBoolean("yandexInsteadOfCarousel", false),
           lastSettledAppId = root.optString("lastSettledAppId").takeIf { it.isNotBlank() },
           weather = weather,
           cachedGithubBuild = ghBuild,
@@ -321,6 +324,7 @@ class StartupSnapshotCache(context: Context) {
           put("showWeatherTab", snapshot.showWeatherTab)
           put("disableCamera", snapshot.disableCamera)
           put("cameraInsteadOfCarousel", snapshot.cameraInsteadOfCarousel)
+          put("yandexInsteadOfCarousel", snapshot.yandexInsteadOfCarousel)
           if (!snapshot.lastSettledAppId.isNullOrBlank()) {
             put("lastSettledAppId", snapshot.lastSettledAppId)
           }
