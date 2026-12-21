@@ -1746,7 +1746,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun selectNextCamera() {
-    val selected = resolveSelectedCameras(cameraPlaylist.value, settingsFlow.value)
+    val playlist = cameraPlaylist.value
+    val selected = resolveSelectedCameras(playlist, settingsFlow.value).ifEmpty { playlist }
     if (selected.size <= 1) return
     val nextIdx = (activeCameraIndex.value + 1) % selected.size
     activeCameraIndex.value = nextIdx
@@ -1754,7 +1755,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun selectPreviousCamera() {
-    val selected = resolveSelectedCameras(cameraPlaylist.value, settingsFlow.value)
+    val playlist = cameraPlaylist.value
+    val selected = resolveSelectedCameras(playlist, settingsFlow.value).ifEmpty { playlist }
     if (selected.size <= 1) return
     val prevIdx = if (activeCameraIndex.value <= 0) selected.lastIndex else activeCameraIndex.value - 1
     activeCameraIndex.value = prevIdx

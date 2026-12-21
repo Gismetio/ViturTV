@@ -946,6 +946,13 @@ fun HomeDashboardContent(
     }
   }
 
+  LaunchedEffect(enterCarouselTick) {
+    if (enterCarouselTick > 0 && holdingGroupBridgeFocus) {
+      delay(180L)
+      holdingGroupBridgeFocus = false
+    }
+  }
+
   LaunchedEffect(enterInnerHeroTick) {
     if (enterInnerHeroTick > 0) {
       // Wait 2 frames while holdingGroupBridgeFocus keeps both heroGroupFocusRequester and inner hero focusable
@@ -1753,6 +1760,7 @@ fun HomeDashboardContent(
         if (showSpecialHeroNow && hasPinnedSpecialHeroInit && layoutTheme.layoutId == LayoutThemeId.STANDARD) {
           val outlineActive = showGroupOutline && heroGroupFocused
           val enterCameraFocus = {
+            holdingGroupBridgeFocus = true
             heroGroupState = HeroGroupState.CAMERA_FOCUSED
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
             enterCarouselTick++
@@ -1790,16 +1798,16 @@ fun HomeDashboardContent(
                       k == Key.Enter ||
                       k == Key.NumPadEnter ||
                       nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-                  when {
-                    isSelect -> {
-                      if (keyEvent.type == KeyEventType.KeyDown &&
-                        keyEvent.nativeKeyEvent.repeatCount == 0 &&
-                        showGroupOutline
-                      ) {
-                        latestEnterCameraFocus()
-                      }
-                      true
+                  if (isSelect) {
+                    if (keyEvent.type == KeyEventType.KeyDown &&
+                      keyEvent.nativeKeyEvent.repeatCount == 0 &&
+                      showGroupOutline
+                    ) {
+                      latestEnterCameraFocus()
                     }
+                    return@onPreviewKeyEvent true
+                  }
+                  when {
                     keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionDown && showGroupOutline -> {
                       holdingGroupBridgeFocus = false
                       heroGroupState = HeroGroupState.APP_PREVIEW
