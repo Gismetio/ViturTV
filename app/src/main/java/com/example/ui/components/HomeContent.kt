@@ -2033,21 +2033,6 @@ private fun FavoriteAppTile(
             sawSelectKeyDown = false
           }
         }
-        .pointerInput(app.id) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> {
-                  isHovered = true
-                  onFocused()
-                }
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
-              }
-            }
-          }
-        }
         .onPreviewKeyEvent { keyEvent ->
           val key = keyEvent.key
           val isSelectKey =

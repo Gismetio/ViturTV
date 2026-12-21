@@ -168,6 +168,11 @@ object ViturImageLoader {
       loader.enqueue(req)
     }
   }
+
+  /** Releases RAM preview bitmaps on OS memory pressure without creating ImageLoader or touching icon cache. */
+  fun clearMemoryCacheIfInitialized() {
+    instance?.memoryCache?.clear()
+  }
 }
 
 private data class CachedAppArtwork(

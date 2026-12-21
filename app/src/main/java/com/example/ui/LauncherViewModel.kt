@@ -413,6 +413,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       WeatherDemoSnapshot(active, idx, resetTick, updPhase)
     }
 
+  // Memoized derived collections so D-pad focus changes, carousel ticks, and overlay updates
+  // keep the exact same List instances (===) for Compose Strong Skipping Mode and avoid GC churn.
+  private var lastAppsRef: List<AppItem>? = null
+  private var lastDisableCameraForApps: Boolean? = null
+  private var lastFavIdsRef: List<String>? = null
+  private var memoVisibleApps: List<AppItem> = initialVisibleApps
+  private var memoAppMap: Map<String, AppItem> = initialAppMap
+  private var memoFavorites: List<AppItem> = initialFavoriteApps
+
+  private var lastHdmiRef: List<HdmiInputItem>? = null
+  private var lastDisableCameraForHdmi: Boolean? = null
+  private var lastHdmiOverridesRef: Map<String, com.example.model.HdmiInputOverride>? = null
+  private var memoResolvedHdmi: List<HdmiInputItem> = initialResolvedHdmi
+
+  private var lastCamPlaylistRef: List<CameraEntry>? = null
+  private var lastCamSettingsKey: Pair<String, List<String>>? = null
+  private var memoSelectedCameras: List<CameraEntry> = emptyList()
+
   val uiState: StateFlow<LauncherUiState> =
     combine(coreDataFlow, previewSourceFlow, settingsFlow, overlayDataFlow, modalDataFlow) {
         core,
@@ -420,32 +438,60 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         settings,
         overlay,
         modal ->
-        val visibleApps =
-          if (settings.disableCamera) core.apps.filterNot { it.isCamera } else core.apps
-        val appMap = visibleApps.associateBy { it.id }
-        val favorites = settings.favoriteIds.mapNotNull { appMap[it] }
+        val appsChanged =
+          core.apps !== lastAppsRef || settings.disableCamera != lastDisableCameraForApps
+        if (appsChanged) {
+          lastAppsRef = core.apps
+          lastDisableCameraForApps = settings.disableCamera
+          memoVisibleApps =
+            if (settings.disableCamera) core.apps.filterNot { it.isCamera } else core.apps
+          memoAppMap = memoVisibleApps.associateBy { it.id }
+        }
+        if (appsChanged || settings.favoriteIds != lastFavIdsRef) {
+          lastFavIdsRef = settings.favoriteIds
+          memoFavorites = settings.favoriteIds.mapNotNull { memoAppMap[it] }
+        }
+        val visibleApps = memoVisibleApps
+        val appMap = memoAppMap
+        val favorites = memoFavorites
+
         val resolvedFocusedApp =
           core.focusId?.let { appMap[it] } ?: favorites.firstOrNull() ?: visibleApps.firstOrNull()
         val resolvedSettledApp =
           core.settledId?.let { appMap[it] } ?: favorites.firstOrNull() ?: visibleApps.firstOrNull()
-        val visibleHdmi =
-          if (settings.disableCamera) {
-            overlay.hdmi.filterNot { it.actionKind == QuickActionKind.OPEN_CAMERA }
-          } else {
-            overlay.hdmi
-          }
-        val resolvedHdmi =
-          visibleHdmi.map { item ->
-            val ov = settings.hdmiOverrides[item.id]
-            if (ov != null) {
-              item.copy(
-                title = ov.customTitle.ifBlank { item.title },
-                iconType = ov.iconType,
-              )
+
+        if (
+          overlay.hdmi !== lastHdmiRef ||
+            settings.disableCamera != lastDisableCameraForHdmi ||
+            settings.hdmiOverrides != lastHdmiOverridesRef
+        ) {
+          lastHdmiRef = overlay.hdmi
+          lastDisableCameraForHdmi = settings.disableCamera
+          lastHdmiOverridesRef = settings.hdmiOverrides
+          val visibleHdmi =
+            if (settings.disableCamera) {
+              overlay.hdmi.filterNot { it.actionKind == QuickActionKind.OPEN_CAMERA }
             } else {
-              item
+              overlay.hdmi
             }
-          }
+          memoResolvedHdmi =
+            if (settings.hdmiOverrides.isEmpty()) {
+              visibleHdmi
+            } else {
+              visibleHdmi.map { item ->
+                val ov = settings.hdmiOverrides[item.id]
+                if (ov != null) {
+                  item.copy(
+                    title = ov.customTitle.ifBlank { item.title },
+                    iconType = ov.iconType,
+                  )
+                } else {
+                  item
+                }
+              }
+            }
+        }
+        val resolvedHdmi = memoResolvedHdmi
 
         LauncherUiState(
           activeTab = core.tab,
@@ -470,7 +516,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           contextMenuApp = modal.contextMenuApp,
           isSettingsOpen = modal.isSettingsOpen,
           isAddTileDialogOpen = modal.isAddDialogOpen,
-          statusBanner = statusBanner.value,
         )
       }
       .combine(wifiNetworkName) { state, wifiName -> state.copy(wifiNetworkName = wifiName) }
@@ -484,7 +529,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
       }
       .combine(cameraPlaylistFlow) { state, camSnap ->
-        val selected = resolveSelectedCameras(camSnap.playlist, state.settings)
+        val camKey = state.settings.cameraUrl to state.settings.selectedCameraIds
+        if (camSnap.playlist !== lastCamPlaylistRef || camKey != lastCamSettingsKey) {
+          lastCamPlaylistRef = camSnap.playlist
+          lastCamSettingsKey = camKey
+          memoSelectedCameras = resolveSelectedCameras(camSnap.playlist, state.settings)
+        }
+        val selected = memoSelectedCameras
         val clampedIndex =
           if (selected.isEmpty()) 0 else camSnap.activeIndex.coerceIn(0, selected.lastIndex)
         val activeEntry = selected.getOrNull(clampedIndex)
@@ -531,6 +582,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(isWallpaperOpen) { state, wallpaperOpen -> state.copy(isWallpaperOpen = wallpaperOpen) }
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
+      .distinctUntilChanged()
       .stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),

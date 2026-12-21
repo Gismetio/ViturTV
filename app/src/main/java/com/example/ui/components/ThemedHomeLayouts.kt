@@ -495,7 +495,7 @@ fun MacOsStreakBackdrop(
 
   val currentBmp = streakBitmap
   if (currentBmp != null) {
-    Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+    Canvas(modifier = modifier.fillMaxSize()) {
       drawImage(
         image = currentBmp,
         dstOffset = IntOffset.Zero,
@@ -606,7 +606,7 @@ fun MacOsWallpaperBackdrop(
               StaticWallpaperBitmapCache.cache.put(preset.id, it)
             }
         }
-      Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+      Canvas(modifier = modifier.fillMaxSize()) {
         drawImage(
           image = staticBmp,
           dstOffset = IntOffset.Zero,
@@ -795,15 +795,15 @@ fun PlayStatoonHeroBackdrop(
         fallbackId != null && fallbackApp != null -> {
           // Subtle glowing icon showcase on the right when an app has no previews (e.g. Vitur TV in Video 2)
           Box(modifier = Modifier.fillMaxSize()) {
+            val iconGlowBrush = remember {
+              Brush.radialGradient(listOf(Color(0x383B82F6), Color.Transparent))
+            }
             Box(
               modifier =
                 Modifier.align(Alignment.CenterEnd)
                   .padding(end = 130.dp, bottom = 36.dp)
                   .size(164.dp)
-                  .background(
-                    Brush.radialGradient(listOf(Color(0x383B82F6), Color.Transparent)),
-                    CircleShape,
-                  ),
+                  .background(iconGlowBrush, CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               SquareAppIconArtwork(
@@ -818,16 +818,14 @@ fun PlayStatoonHeroBackdrop(
           }
         }
         else -> {
-          Box(
-            modifier =
-              Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                  0f to baseColor,
-                  0.65f to Color(0xFF10192D),
-                  1f to Color(0xFF162442),
-                )
-              )
-          )
+          val emptyBgBrush = remember(baseColor) {
+            Brush.horizontalGradient(
+              0f to baseColor,
+              0.65f to Color(0xFF10192D),
+              1f to Color(0xFF162442),
+            )
+          }
+          Box(modifier = Modifier.fillMaxSize().background(emptyBgBrush))
         }
       }
     }
@@ -874,14 +872,12 @@ fun SquareAppIconArtwork(
     return
   }
 
-  val shape = RoundedCornerShape(cornerRadius)
+  val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
   Box(modifier = modifier.clip(shape), contentAlignment = Alignment.Center) {
     when {
       app.isCamera -> {
         Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A5F)))),
+          modifier = Modifier.fillMaxSize().background(SquareIconBrushes.camera),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
@@ -894,9 +890,7 @@ fun SquareAppIconArtwork(
       }
       app.presetKey == "smarttube" -> {
         Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Brush.verticalGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))),
+          modifier = Modifier.fillMaxSize().background(SquareIconBrushes.smartTube),
           contentAlignment = Alignment.Center,
         ) {
           Text("S", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
@@ -925,9 +919,7 @@ fun SquareAppIconArtwork(
       }
       app.presetKey == "tv_bro" -> {
         Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Brush.verticalGradient(listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)))),
+          modifier = Modifier.fillMaxSize().background(SquareIconBrushes.tvBro),
           contentAlignment = Alignment.Center,
         ) {
           Text("TV\nBRO", color = Color.White, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.ExtraBold)
@@ -935,9 +927,7 @@ fun SquareAppIconArtwork(
       }
       else -> {
         Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))),
+          modifier = Modifier.fillMaxSize().background(SquareIconBrushes.fallback),
           contentAlignment = Alignment.Center,
         ) {
           Text(
@@ -950,6 +940,13 @@ fun SquareAppIconArtwork(
       }
     }
   }
+}
+
+private object SquareIconBrushes {
+  val camera = Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E3A5F)))
+  val smartTube = Brush.verticalGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
+  val tvBro = Brush.verticalGradient(listOf(Color(0xFF1D4ED8), Color(0xFF1E3A8A)))
+  val fallback = Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A)))
 }
 
 private enum class ThemedZone {
@@ -2582,24 +2579,18 @@ private fun PlayStatoonAppIconTile(
   modifier: Modifier = Modifier,
 ) {
   var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
+  val active = isFocused
   val coroutineScope = rememberCoroutineScope()
   var longPressJob by remember { mutableStateOf<Job?>(null) }
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectDown by remember { mutableStateOf(false) }
 
-  val scale by animateFloatAsState(
-    targetValue = if (active) 1.18f else 1f,
-    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-    label = "ps_icon_scale",
-  )
   val focusProgress = animateFloatAsState(
     targetValue = if (active) 1f else 0f,
-    animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+    animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
     label = "ps_icon_halo",
   )
-  val shape = RoundedCornerShape(14.dp)
+  val shape = remember { RoundedCornerShape(14.dp) }
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -2609,8 +2600,9 @@ private fun PlayStatoonAppIconTile(
       modifier =
         Modifier.size(iconSize)
           .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = 1f + 0.18f * focusProgress.value
+            scaleX = s
+            scaleY = s
           }
           .clip(shape)
           .border(
@@ -2626,21 +2618,6 @@ private fun PlayStatoonAppIconTile(
               longPressJob?.cancel()
               longPressTriggered = false
               sawSelectDown = false
-            }
-          }
-          .pointerInput(app.id) {
-            awaitPointerEventScope {
-              while (true) {
-                val event = awaitPointerEvent()
-                when (event.type) {
-                  PointerEventType.Enter -> {
-                    isHovered = true
-                    onFocused()
-                  }
-                  PointerEventType.Exit -> isHovered = false
-                  else -> Unit
-                }
-              }
             }
           }
           .onPreviewKeyEvent { keyEvent ->
@@ -2731,19 +2708,13 @@ private fun PlayStatoonPreviewCard(
   modifier: Modifier = Modifier,
 ) {
   var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
-  val scale by animateFloatAsState(
-    targetValue = if (active) 1.045f else 1f,
-    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-    label = "ps_card_scale",
-  )
+  val active = isFocused
   val focusProgress = animateFloatAsState(
     targetValue = if (active) 1f else 0f,
-    animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+    animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
     label = "ps_card_focus",
   )
-  val shape = RoundedCornerShape(14.dp)
+  val shape = remember { RoundedCornerShape(14.dp) }
   val cardHeight = if (isCompact) 96.dp else 132.dp
   val scrim = remember {
     Brush.verticalGradient(
@@ -2759,29 +2730,15 @@ private fun PlayStatoonPreviewCard(
         .height(cardHeight)
         .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = 1f + 0.045f * focusProgress.value
+          scaleX = s
+          scaleY = s
         }
         .clip(shape)
         .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (it.isFocused) onFocused()
-        }
-        .pointerInput(preview.id) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> {
-                  isHovered = true
-                  onFocused()
-                }
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
-              }
-            }
-          }
         }
         .clickable(
           interactionSource = remember { MutableInteractionSource() },

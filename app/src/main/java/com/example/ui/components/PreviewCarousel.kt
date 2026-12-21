@@ -647,24 +647,6 @@ private fun PreviewVideoCard(
             isFocused = it.isFocused
             if (it.isFocused) latestOnFocused()
           }
-          .pointerInput(slotIndex) {
-            awaitPointerEventScope {
-              while (true) {
-                val event = awaitPointerEvent()
-                when (event.type) {
-                  PointerEventType.Enter -> {
-                    isHovered = true
-                    latestOnHoverChanged(true)
-                  }
-                  PointerEventType.Exit -> {
-                    isHovered = false
-                    latestOnHoverChanged(false)
-                  }
-                  else -> Unit
-                }
-              }
-            }
-          }
           .onPreviewKeyEvent { keyEvent ->
             val key = keyEvent.key
             val isSelect =
@@ -844,7 +826,7 @@ fun CameraPreviewHero(
     }
   }
 
-  val scale by
+  val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.016f else 1f,
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
@@ -889,8 +871,9 @@ fun CameraPreviewHero(
         Modifier.weight(if (isCompact) 1f else 1.55f)
           .fillMaxHeight()
           .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
           }
           .clip(RoundedCornerShape(16.dp))
           .border(
@@ -900,18 +883,6 @@ fun CameraPreviewHero(
           )
           .focusRequester(cameraCardFocusRequester)
           .onFocusChanged { isFocused = it.isFocused }
-          .pointerInput(Unit) {
-            awaitPointerEventScope {
-              while (true) {
-                val event = awaitPointerEvent()
-                when (event.type) {
-                  PointerEventType.Enter -> isHovered = true
-                  PointerEventType.Exit -> isHovered = false
-                  else -> Unit
-                }
-              }
-            }
-          }
           .clickable(onClick = onOpenFullscreen)
           .testTag("camera_preview_card")
     ) {
@@ -1249,8 +1220,8 @@ private fun CameraActionPillButton(
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
-  val active = enabled && (isFocused || isHovered)
-  val scale by
+  val active = enabled && isFocused
+  val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
@@ -1261,24 +1232,13 @@ private fun CameraActionPillButton(
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
           alpha = if (enabled) 1f else 0.45f
         }
         .focusProperties { canFocus = enabled }
         .onFocusChanged { isFocused = it.isFocused }
-        .pointerInput(label, enabled) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> if (enabled) isHovered = true
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
-              }
-            }
-          }
-        }
         .clickable(
           enabled = enabled,
           interactionSource = remember { MutableInteractionSource() },
