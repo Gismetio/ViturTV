@@ -820,10 +820,12 @@ fun CameraPreviewHero(
   LaunchedEffect(enterCarouselTick) {
     if (enterCarouselTick > lastHandledEnterTick) {
       lastHandledEnterTick = enterCarouselTick
-      runCatching { cameraCardFocusRequester.requestFocus() }
-      delay(40L)
-      if (!heroHasFocus) {
-        runCatching { cameraCardFocusRequester.requestFocus() }
+      repeat(4) { attempt ->
+        withFrameNanos {}
+        if (attempt == 0) withFrameNanos {}
+        val ok = runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess
+        if (ok && heroHasFocus) return@LaunchedEffect
+        delay(40L)
       }
     }
   }
@@ -831,10 +833,11 @@ fun CameraPreviewHero(
   LaunchedEffect(restoreCarouselTick) {
     if (restoreCarouselTick > lastHandledRestoreTick) {
       lastHandledRestoreTick = restoreCarouselTick
-      runCatching { cameraCardFocusRequester.requestFocus() }
-      delay(80L)
-      if (!heroHasFocus) {
-        runCatching { cameraCardFocusRequester.requestFocus() }
+      repeat(4) { attempt ->
+        withFrameNanos {}
+        val ok = runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess
+        if (ok && heroHasFocus) return@LaunchedEffect
+        delay(50L)
       }
     }
   }
@@ -850,7 +853,7 @@ fun CameraPreviewHero(
   if (isSplitCompact) {
     val prevFocusRequester = remember { FocusRequester() }
     val nextFocusRequester = remember { FocusRequester() }
-    Box(
+    Column(
       modifier =
         modifier
           .fillMaxSize()
@@ -867,10 +870,13 @@ fun CameraPreviewHero(
               false
             }
           },
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Box(
         modifier =
-          Modifier.fillMaxSize()
+          Modifier.weight(1f)
+            .fillMaxWidth()
             .graphicsLayer {
               val s = scaleState.value
               scaleX = s
@@ -899,12 +905,13 @@ fun CameraPreviewHero(
                     }
                     true
                   }
+                  Key.DirectionLeft -> true
                   Key.DirectionRight -> {
                     if (onNavigateRight != null) {
                       onNavigateRight()
                       true
                     } else {
-                      false
+                      true
                     }
                   }
                   else -> false
@@ -996,35 +1003,13 @@ fun CameraPreviewHero(
             overflow = TextOverflow.Ellipsis,
           )
         }
-
-        if (active && !noCamerasSelected) {
-          Box(
-            modifier =
-              Modifier.align(Alignment.TopEnd)
-                .padding(8.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.backgroundDeep.copy(alpha = 0.78f))
-                .padding(5.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Fullscreen,
-              contentDescription = "OK — во весь экран",
-              tint = colors.textPrimary,
-              modifier = Modifier.size(16.dp),
-            )
-          }
-        }
       }
 
       if (canSwitchCameras) {
         Row(
-          modifier =
-            Modifier.align(Alignment.BottomCenter)
-              .padding(horizontal = 10.dp)
-              .focusGroup(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth().focusGroup(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+          verticalAlignment = Alignment.Top,
         ) {
           SplitCameraMicroPillButton(
             label = "Пред.",
@@ -1044,6 +1029,7 @@ fun CameraPreviewHero(
                       onReturnToDock()
                       true
                     }
+                    Key.DirectionLeft -> true
                     Key.DirectionRight -> {
                       runCatching { nextFocusRequester.requestFocus() }
                       true
@@ -1078,10 +1064,8 @@ fun CameraPreviewHero(
                     Key.DirectionRight -> {
                       if (onNavigateRight != null) {
                         onNavigateRight()
-                        true
-                      } else {
-                        false
                       }
+                      true
                     }
                     else -> false
                   }
@@ -1559,7 +1543,7 @@ private fun SplitCameraMicroPillButton(
       label = "split_cam_micro_scale",
     )
 
-  // Keep a full 48.dp touch target while displaying a slim 26.dp pill hugging the bottom edge.
+  // Keep a full 48.dp touch target while displaying a slim 22.dp pill hugging right under the camera box.
   Box(
     modifier =
       modifier
@@ -1585,38 +1569,37 @@ private fun SplitCameraMicroPillButton(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = { latestOnClick() },
-        )
-        .padding(bottom = 7.dp),
-    contentAlignment = Alignment.BottomCenter,
+        ),
+    contentAlignment = Alignment.TopCenter,
   ) {
     Surface(
       shape = RoundedCornerShape(999.dp),
       color =
         if (isFocused) colors.activePill.copy(alpha = 0.96f)
-        else colors.backgroundDeep.copy(alpha = 0.78f),
+        else colors.surfaceGlassStrong.copy(alpha = 0.88f),
       border =
         BorderStroke(
-          width = if (isFocused) 2.dp else 1.dp,
-          color = if (isFocused) colors.borderFocus else Color.White.copy(alpha = 0.24f),
+          width = if (isFocused) 1.8.dp else 1.dp,
+          color = if (isFocused) colors.borderFocus else Color.White.copy(alpha = 0.22f),
         ),
       modifier =
-        Modifier.height(26.dp).graphicsLayer {
+        Modifier.height(22.dp).graphicsLayer {
           val s = scaleState.value
           scaleX = s
           scaleY = s
         },
     ) {
       Row(
-        modifier = Modifier.fillMaxHeight().padding(horizontal = 9.dp),
+        modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
       ) {
         if (!iconAfterText) {
           Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (isFocused) Color.White else colors.textPrimary,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(13.dp),
           )
         }
         Text(
@@ -1634,7 +1617,7 @@ private fun SplitCameraMicroPillButton(
             imageVector = icon,
             contentDescription = null,
             tint = if (isFocused) Color.White else colors.textPrimary,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(13.dp),
           )
         }
       }

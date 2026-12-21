@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,28 +136,35 @@ fun HomeYandexSmartHomePanel(
       state.devices.filterNot { it.isPassiveYandexStation() }
     }
 
-  val primaryFocusRequester = remember { FocusRequester() }
+  val refreshBtnFocusRequester = remember { FocusRequester() }
+  val openBtnFocusRequester = remember { FocusRequester() }
   val deviceFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
   var focusedDeviceId by remember { mutableStateOf<String?>(null) }
   var panelHasFocus by remember { mutableStateOf(false) }
   var lastEnterTick by remember { mutableIntStateOf(enterTick) }
   var lastRestoreTick by remember { mutableIntStateOf(restoreTick) }
+  val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
 
   BackHandler(enabled = panelHasFocus, onBack = onHomeBack)
 
   val requestRememberedFocus: () -> Unit = {
     val targetId = focusedDeviceId?.takeIf { id -> visibleDevices.any { it.id == id } }
-    val req = targetId?.let { deviceFocusRequesters[it] } ?: primaryFocusRequester
+    val req =
+      targetId?.let { deviceFocusRequesters[it] }
+        ?: visibleDevices.firstOrNull()?.let { deviceFocusRequesters[it.id] }
+        ?: if (state.hasToken) refreshBtnFocusRequester else openBtnFocusRequester
     runCatching { req.requestFocus() }
   }
 
   LaunchedEffect(enterTick) {
     if (enterTick > lastEnterTick) {
       lastEnterTick = enterTick
-      requestRememberedFocus()
-      delay(40L)
-      if (!panelHasFocus) {
+      repeat(4) { attempt ->
+        withFrameNanos {}
+        if (attempt == 0) withFrameNanos {}
         requestRememberedFocus()
+        if (latestPanelHasFocus) return@LaunchedEffect
+        delay(45L)
       }
     }
   }
@@ -164,10 +172,11 @@ fun HomeYandexSmartHomePanel(
   LaunchedEffect(restoreTick) {
     if (restoreTick > lastRestoreTick) {
       lastRestoreTick = restoreTick
-      requestRememberedFocus()
-      delay(60L)
-      if (!panelHasFocus) {
+      repeat(4) { attempt ->
+        withFrameNanos {}
         requestRememberedFocus()
+        if (latestPanelHasFocus) return@LaunchedEffect
+        delay(50L)
       }
     }
   }
@@ -180,7 +189,19 @@ fun HomeYandexSmartHomePanel(
     }
   }
 
-  val focusFirstDevice = state.hasToken && visibleDevices.isNotEmpty()
+  val deviceCount = visibleDevices.size
+  val useVerticalTiles = !isSplitMode && deviceCount <= 4
+  val columnCount =
+    when {
+      isSplitMode && deviceCount == 1 -> 1
+      isSplitMode && deviceCount in 5..6 -> 3
+      isSplitMode -> 2
+      deviceCount <= 2 -> deviceCount.coerceAtLeast(1)
+      deviceCount <= 4 -> deviceCount
+      deviceCount <= 8 -> 4
+      else -> 3
+    }
+  val rows = remember(visibleDevices, columnCount) { visibleDevices.chunked(columnCount) }
   val activeCount = remember(visibleDevices) { visibleDevices.count { it.isOn } }
 
   Surface(
@@ -291,7 +312,7 @@ fun HomeYandexSmartHomePanel(
               isLoading = state.isLoading,
               onClick = onRefresh,
               modifier =
-                (if (!focusFirstDevice) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+                Modifier.focusRequester(refreshBtnFocusRequester)
                   .onPreviewKeyEvent { keyEvent ->
                     if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (keyEvent.key) {
@@ -300,20 +321,22 @@ fun HomeYandexSmartHomePanel(
                         true
                       }
                       Key.DirectionLeft -> {
-                        if (!focusFirstDevice && onNavigateLeft != null) {
-                          onNavigateLeft()
-                          true
-                        } else {
-                          false
-                        }
+                        onNavigateLeft?.invoke()
+                        true
+                      }
+                      Key.DirectionRight -> {
+                        runCatching { openBtnFocusRequester.requestFocus() }
+                        true
                       }
                       Key.DirectionDown -> {
-                        if (visibleDevices.isEmpty()) {
-                          onNavigateDown()
-                          true
+                        val firstRow = rows.firstOrNull()
+                        val targetId = firstRow?.firstOrNull()?.id
+                        if (targetId != null) {
+                          deviceFocusRequesters[targetId]?.let { runCatching { it.requestFocus() } }
                         } else {
-                          false
+                          onNavigateDown()
                         }
+                        true
                       }
                       else -> false
                     }
@@ -330,7 +353,7 @@ fun HomeYandexSmartHomePanel(
             isPrimary = !state.hasToken,
             onClick = onOpenDialog,
             modifier =
-              (if (!state.hasToken) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+              Modifier.focusRequester(openBtnFocusRequester)
                 .onPreviewKeyEvent { keyEvent ->
                   if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                   when (keyEvent.key) {
@@ -339,20 +362,23 @@ fun HomeYandexSmartHomePanel(
                       true
                     }
                     Key.DirectionLeft -> {
-                      if (!state.hasToken && onNavigateLeft != null) {
-                        onNavigateLeft()
-                        true
+                      if (state.hasToken) {
+                        runCatching { refreshBtnFocusRequester.requestFocus() }
                       } else {
-                        false
+                        onNavigateLeft?.invoke()
                       }
+                      true
                     }
+                    Key.DirectionRight -> true
                     Key.DirectionDown -> {
-                      if (!state.hasToken || visibleDevices.isEmpty()) {
-                        onNavigateDown()
-                        true
+                      val firstRow = rows.firstOrNull()
+                      if (state.hasToken && !firstRow.isNullOrEmpty()) {
+                        val targetDev = firstRow.getOrElse(1) { firstRow.first() }
+                        deviceFocusRequesters[targetDev.id]?.let { runCatching { it.requestFocus() } }
                       } else {
-                        false
+                        onNavigateDown()
                       }
+                      true
                     }
                     else -> false
                   }
@@ -447,19 +473,6 @@ fun HomeYandexSmartHomePanel(
           }
         }
         else -> {
-          val deviceCount = visibleDevices.size
-          val useVerticalTiles = !isSplitMode && deviceCount <= 4
-          val columnCount =
-            when {
-              isSplitMode && deviceCount == 1 -> 1
-              isSplitMode && deviceCount in 5..6 -> 3
-              isSplitMode -> 2
-              deviceCount <= 2 -> deviceCount.coerceAtLeast(1)
-              deviceCount <= 4 -> deviceCount
-              deviceCount <= 8 -> 4
-              else -> 3
-            }
-          val rows = remember(visibleDevices, columnCount) { visibleDevices.chunked(columnCount) }
           val shouldFillHeight = rows.size <= 2
           val gap = if (isSplitMode) 8.dp else 10.dp
 
@@ -485,7 +498,6 @@ fun HomeYandexSmartHomePanel(
                 horizontalArrangement = Arrangement.spacedBy(gap),
               ) {
                 rowItems.forEachIndexed { colIdx, device ->
-                  val isFirstDevice = rowIdx == 0 && colIdx == 0
                   val devReq = remember(device.id) { deviceFocusRequesters.getOrPut(device.id) { FocusRequester() } }
                   HomeYandexDeviceTile(
                     device = device,
@@ -495,34 +507,58 @@ fun HomeYandexSmartHomePanel(
                     accentColor = accentColor,
                     cardColor = cardColor,
                     borderColor = borderColor,
-                    onToggle = { onToggleDevice(device) },
+                    onActivate = {
+                      if (device.supportsOnOff) onToggleDevice(device) else onOpenDialog()
+                    },
                     modifier =
                       Modifier.weight(1f)
                         .fillMaxHeight()
                         .focusRequester(devReq)
-                        .then(
-                          if (isFirstDevice) Modifier.focusRequester(primaryFocusRequester)
-                          else Modifier
-                        )
                         .onFocusChanged { if (it.isFocused) focusedDeviceId = device.id }
                         .onPreviewKeyEvent { keyEvent ->
                           if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                           when (keyEvent.key) {
-                            Key.DirectionLeft -> {
-                              if (colIdx == 0 && onNavigateLeft != null) {
-                                onNavigateLeft()
-                                true
+                            Key.DirectionUp -> {
+                              if (rowIdx > 0) {
+                                val prevRow = rows[rowIdx - 1]
+                                val target = prevRow[colIdx.coerceAtMost(prevRow.lastIndex)]
+                                deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
                               } else {
-                                false
+                                val targetHeader =
+                                  if (state.hasToken && colIdx == 0 && rowItems.size > 1) {
+                                    refreshBtnFocusRequester
+                                  } else {
+                                    openBtnFocusRequester
+                                  }
+                                runCatching { targetHeader.requestFocus() }
                               }
+                              true
                             }
                             Key.DirectionDown -> {
-                              if (isLastRow) {
-                                onNavigateDown()
-                                true
+                              if (!isLastRow) {
+                                val nextRow = rows[rowIdx + 1]
+                                val target = nextRow[colIdx.coerceAtMost(nextRow.lastIndex)]
+                                deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
                               } else {
-                                false
+                                onNavigateDown()
                               }
+                              true
+                            }
+                            Key.DirectionLeft -> {
+                              if (colIdx > 0) {
+                                val target = rowItems[colIdx - 1]
+                                deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
+                              } else {
+                                onNavigateLeft?.invoke()
+                              }
+                              true
+                            }
+                            Key.DirectionRight -> {
+                              if (colIdx < rowItems.lastIndex) {
+                                val target = rowItems[colIdx + 1]
+                                deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
+                              }
+                              true
                             }
                             else -> false
                           }
@@ -668,14 +704,13 @@ private fun HomeYandexDeviceTile(
   accentColor: Color,
   cardColor: Color,
   borderColor: Color,
-  onToggle: () -> Unit,
+  onActivate: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  val latestOnToggle by rememberUpdatedState(onToggle)
+  val latestOnActivate by rememberUpdatedState(onActivate)
   val latestIsBusy by rememberUpdatedState(isBusy)
-  val latestCanToggle by rememberUpdatedState(device.supportsOnOff)
 
   val scaleState =
     animateFloatAsState(
@@ -731,21 +766,21 @@ private fun HomeYandexDeviceTile(
               k == Key.Enter ||
               k == Key.NumPadEnter ||
               keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (latestCanToggle && isSelect) {
+          if (isSelect) {
             if (!latestIsBusy && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-              latestOnToggle()
+              latestOnActivate()
             }
             true
           } else {
             false
           }
         }
-        // Keep clickable enabled while busy so Android TV focus NEVER gets yanked away mid-toggle!
+        // Keep every tile focusable so non-toggleable devices never create holes in D-pad grid navigation
         .clickable(
-          enabled = device.supportsOnOff,
+          enabled = true,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = { if (!latestIsBusy) latestOnToggle() },
+          onClick = { if (!latestIsBusy) latestOnActivate() },
         ),
   ) {
     Box(

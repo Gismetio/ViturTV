@@ -549,7 +549,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 28.dp, vertical = 14.dp)
       ) {
-        val backToHomeCallback = remember(viewModel) { { viewModel.selectTab(LauncherTab.HOME) } }
+        val backToHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
         val retryCameraCallback = remember(viewModel) { { viewModel.probeCameraStream(force = true) } }
         val moveDownToCarouselCallback: () -> Unit = remember {
           {
@@ -581,6 +581,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                 state = state,
                 appsTabFocusRequester = appsTabFocusRequester,
                 returnFromTopBarTick = returnFromTopBarTick,
+                isExternalOverlayOpen = isSettingsMenuOpen,
                 onAppFocused = viewModel::onAppFocused,
                 onAppActivated = viewModel::onAppActivated,
                 onOpenTileConfig = viewModel::openTileConfig,

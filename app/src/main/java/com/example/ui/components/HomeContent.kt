@@ -738,6 +738,7 @@ fun HomeDashboardContent(
   state: LauncherUiState,
   appsTabFocusRequester: FocusRequester,
   returnFromTopBarTick: Int,
+  isExternalOverlayOpen: Boolean = false,
   onAppFocused: (AppItem) -> Unit,
   onAppActivated: (AppItem) -> Unit,
   onOpenTileConfig: (AppItem) -> Unit,
@@ -783,7 +784,8 @@ fun HomeDashboardContent(
   var heroGroupFocused by remember { mutableStateOf(false) }
   var heroGroupState by remember { mutableStateOf(HeroGroupState.GROUP_SELECTED) }
   var heroGroupFocusTick by remember { mutableIntStateOf(0) }
-  var pendingEnterInnerHero by remember { mutableStateOf(false) }
+  var enterInnerHeroTick by remember { mutableIntStateOf(0) }
+  var holdingGroupBridgeFocus by remember { mutableStateOf(false) }
   val dockFocusRef =
     remember {
       DockFocusRef(
@@ -793,7 +795,8 @@ fun HomeDashboardContent(
     }
 
   val isOverlayOpen =
-    state.isCameraFullscreen ||
+    isExternalOverlayOpen ||
+      state.isCameraFullscreen ||
       state.fullscreenPreview != null ||
       state.configuringTileApp != null ||
       state.contextMenuApp != null ||
@@ -807,6 +810,9 @@ fun HomeDashboardContent(
       state.isThemesOpen ||
       state.isWallpaperOpen ||
       state.isAboutOpen ||
+      state.diagnostics.isOpen ||
+      state.systemMonitor.isOpen ||
+      state.yandexSmartHome.isOpen ||
       state.isAddTileDialogOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
   var wasOverlayOpen by remember { mutableStateOf(isOverlayOpen) }
@@ -855,9 +861,29 @@ fun HomeDashboardContent(
       (!state.settings.disableCamera && state.settledApp?.isCamera == true)
   )
 
+  val latestHoldingGroupBridge by rememberUpdatedState(holdingGroupBridgeFocus)
+  val latestHeroGroupFocused by rememberUpdatedState(heroGroupFocused)
+
+  suspend fun requestHeroGroupOutlineFocus() {
+    repeat(5) { attempt ->
+      withFrameNanos {}
+      if (attempt == 0) withFrameNanos {}
+      if (!latestHasPinnedSpecialHero ||
+        currentLayoutId != LayoutThemeId.STANDARD ||
+        latestHeroGroupState != HeroGroupState.GROUP_SELECTED
+      ) {
+        return
+      }
+      val requested = runCatching { heroGroupFocusRequester.requestFocus() }.isSuccess
+      if (requested && latestHeroGroupFocused) return
+      delay(45L)
+    }
+  }
+
   val triggerHomeBackReset = remember {
     {
       if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+        holdingGroupBridgeFocus = false
         currentPage = 0
         heroGroupState = HeroGroupState.GROUP_SELECTED
         dockFocusRef.zone = HomeFocusZone.CAROUSEL
@@ -883,23 +909,24 @@ fun HomeDashboardContent(
 
   LaunchedEffect(heroGroupFocusTick) {
     if (heroGroupFocusTick > 0) {
-      withFrameNanos {}
-      runCatching { heroGroupFocusRequester.requestFocus() }
+      requestHeroGroupOutlineFocus()
     }
   }
 
-  LaunchedEffect(pendingEnterInnerHero) {
-    if (pendingEnterInnerHero) {
-      pendingEnterInnerHero = false
-      // Wait 2 frames so allowInnerHeroFocus (canFocus = true) is committed before requesting inner focus
+  LaunchedEffect(enterInnerHeroTick) {
+    if (enterInnerHeroTick > 0) {
+      // Wait 2 frames while holdingGroupBridgeFocus keeps both heroGroupFocusRequester and inner hero focusable
       withFrameNanos {}
       withFrameNanos {}
-      if (latestHeroGroupState != HeroGroupState.INNER_CONTROL) return@LaunchedEffect
-      val fallbackApp = state.settledApp ?: state.favoriteApps.firstOrNull()
-      val camActive =
-        !state.settings.disableCamera &&
-          (state.settings.cameraInsteadOfCarousel || fallbackApp?.isCamera == true)
-      if (camActive) enterCarouselTick++ else enterYandexTick++
+      if (latestHeroGroupState == HeroGroupState.INNER_CONTROL) {
+        val fallbackApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+        val camActive =
+          !state.settings.disableCamera &&
+            (state.settings.cameraInsteadOfCarousel || fallbackApp?.isCamera == true)
+        if (camActive) enterCarouselTick++ else enterYandexTick++
+      }
+      delay(160L)
+      holdingGroupBridgeFocus = false
     }
   }
 
@@ -907,13 +934,13 @@ fun HomeDashboardContent(
     if (state.homeResetTick > lastHandledHomeResetTick) {
       lastHandledHomeResetTick = state.homeResetTick
       if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+        holdingGroupBridgeFocus = false
         currentPage = 0
         heroGroupState = HeroGroupState.GROUP_SELECTED
         dockFocusRef.zone = HomeFocusZone.CAROUSEL
         allowCarouselBridgeFocus = false
         pendingCarouselFocusAfterLoad = false
-        withFrameNanos {}
-        runCatching { heroGroupFocusRequester.requestFocus() }
+        requestHeroGroupOutlineFocus()
       } else {
         dockFocusRef.zone = HomeFocusZone.DOCK
         dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
@@ -927,8 +954,11 @@ fun HomeDashboardContent(
   }
 
   LaunchedEffect(hasPinnedSpecialHeroInit) {
-    if (hasPinnedSpecialHeroInit) {
+    if (hasPinnedSpecialHeroInit && currentLayoutId == LayoutThemeId.STANDARD) {
+      holdingGroupBridgeFocus = false
       heroGroupState = HeroGroupState.GROUP_SELECTED
+      dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      requestHeroGroupOutlineFocus()
     }
   }
 
@@ -952,14 +982,15 @@ fun HomeDashboardContent(
   }
 
   LaunchedEffect(pageItems.size, hasPinnedSpecialHeroInit) {
-    if (!initialFocusRequested && pageItems.isNotEmpty()) {
+    if (!initialFocusRequested && (pageItems.isNotEmpty() || (hasPinnedSpecialHeroInit && currentLayoutId == LayoutThemeId.STANDARD))) {
       initialFocusRequested = true
-      withFrameNanos {}
       if (hasPinnedSpecialHeroInit && currentLayoutId == LayoutThemeId.STANDARD) {
+        holdingGroupBridgeFocus = false
         heroGroupState = HeroGroupState.GROUP_SELECTED
         dockFocusRef.zone = HomeFocusZone.CAROUSEL
-        runCatching { heroGroupFocusRequester.requestFocus() }
+        requestHeroGroupOutlineFocus()
       } else {
+        withFrameNanos {}
         runCatching { dockFocusRequesters[0].requestFocus() }
       }
     }
@@ -1072,10 +1103,12 @@ fun HomeDashboardContent(
 
   val onDockAppFocused = remember {
     { app: AppItem ->
-      dockFocusRef.zone = HomeFocusZone.DOCK
       dockFocusRef.appId = app.id
-      if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
-        heroGroupState = HeroGroupState.APP_PREVIEW
+      if (!latestHoldingGroupBridge) {
+        dockFocusRef.zone = HomeFocusZone.DOCK
+        if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+          heroGroupState = HeroGroupState.APP_PREVIEW
+        }
       }
       currentOnAppFocused(app)
     }
@@ -1235,7 +1268,7 @@ fun HomeDashboardContent(
       when (dockFocusRef.zone) {
         HomeFocusZone.CAROUSEL ->
           if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD && latestHeroGroupState == HeroGroupState.GROUP_SELECTED) {
-            runCatching { heroGroupFocusRequester.requestFocus() }
+            requestHeroGroupOutlineFocus()
           } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
             if (forceYandexHero && !isCameraMode) restoreYandexTick++
             else restoreCarouselTick++
@@ -1256,7 +1289,7 @@ fun HomeDashboardContent(
         when (dockFocusRef.zone) {
           HomeFocusZone.CAROUSEL ->
             if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD && latestHeroGroupState == HeroGroupState.GROUP_SELECTED) {
-              runCatching { heroGroupFocusRequester.requestFocus() }
+              requestHeroGroupOutlineFocus()
             } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
               if (forceYandexHero && !isCameraMode) restoreYandexTick++
               else restoreCarouselTick++
@@ -1280,6 +1313,11 @@ fun HomeDashboardContent(
 
   LaunchedEffect(state.isCarouselLoading, isCameraMode, state.settledApp?.id, state.activePreviews.size) {
     if (isOverlayOpen || state.activeTab != LauncherTab.HOME) return@LaunchedEffect
+    if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD && latestHeroGroupState != HeroGroupState.INNER_CONTROL) {
+      allowCarouselBridgeFocus = false
+      pendingCarouselFocusAfterLoad = false
+      return@LaunchedEffect
+    }
     if (state.isCarouselLoading) {
       if (dockFocusRef.zone == HomeFocusZone.CAROUSEL) {
         allowCarouselBridgeFocus = true
@@ -1436,10 +1474,15 @@ fun HomeDashboardContent(
       hasPinnedSpecialHeroInit &&
         layoutTheme.layoutId == LayoutThemeId.STANDARD &&
         heroGroupState == HeroGroupState.GROUP_SELECTED
+    val lockDockAndQuickInputs =
+      hasPinnedSpecialHeroInit &&
+        layoutTheme.layoutId == LayoutThemeId.STANDARD &&
+        (heroGroupState == HeroGroupState.INNER_CONTROL || holdingGroupBridgeFocus)
     val allowInnerHeroFocus =
       !hasPinnedSpecialHeroInit ||
         layoutTheme.layoutId != LayoutThemeId.STANDARD ||
-        heroGroupState == HeroGroupState.INNER_CONTROL
+        heroGroupState == HeroGroupState.INNER_CONTROL ||
+        holdingGroupBridgeFocus
 
     val headerSlot: @Composable () -> Unit = {
       HeaderClockWeatherRow(
@@ -1649,17 +1692,23 @@ fun HomeDashboardContent(
 
         if (showSpecialHeroNow && hasPinnedSpecialHeroInit && layoutTheme.layoutId == LayoutThemeId.STANDARD) {
           val outlineActive = showGroupOutline && heroGroupFocused
+          val enterHeroInnerControl = {
+            holdingGroupBridgeFocus = true
+            heroGroupState = HeroGroupState.INNER_CONTROL
+            dockFocusRef.zone = HomeFocusZone.CAROUSEL
+            enterInnerHeroTick++
+          }
           Box(
             modifier =
               Modifier.fillMaxSize()
                 .focusRequester(heroGroupFocusRequester)
-                .focusProperties { canFocus = showGroupOutline }
+                .focusProperties { canFocus = showGroupOutline || holdingGroupBridgeFocus }
                 .onFocusChanged {
                   heroGroupFocused = it.isFocused
                   if (it.isFocused) dockFocusRef.zone = HomeFocusZone.CAROUSEL
                 }
                 .onPreviewKeyEvent { keyEvent ->
-                  if (!showGroupOutline) return@onPreviewKeyEvent false
+                  if (!showGroupOutline && !holdingGroupBridgeFocus) return@onPreviewKeyEvent false
                   val k = keyEvent.key
                   val isSelect =
                     k == Key.DirectionCenter ||
@@ -1669,28 +1718,37 @@ fun HomeDashboardContent(
                   when {
                     isSelect -> {
                       if (keyEvent.type == KeyEventType.KeyDown &&
-                        keyEvent.nativeKeyEvent.repeatCount == 0
+                        keyEvent.nativeKeyEvent.repeatCount == 0 &&
+                        showGroupOutline
                       ) {
-                        heroGroupState = HeroGroupState.INNER_CONTROL
-                        dockFocusRef.zone = HomeFocusZone.CAROUSEL
-                        pendingEnterInnerHero = true
+                        enterHeroInnerControl()
                       }
                       true
                     }
-                    keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionDown -> {
+                    keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionDown && showGroupOutline -> {
+                      holdingGroupBridgeFocus = false
                       heroGroupState = HeroGroupState.APP_PREVIEW
                       currentOnCarouselEntered()
                       onReturnToDockFromCarousel()
                       true
                     }
-                    keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionUp -> {
+                    keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionUp && showGroupOutline -> {
                       navigateUpToAppsTab()
                       true
                     }
                     else -> false
                   }
                 }
-                .focusable()
+                .clickable(
+                  enabled = showGroupOutline || holdingGroupBridgeFocus,
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = {
+                    if (showGroupOutline) {
+                      enterHeroInnerControl()
+                    }
+                  },
+                )
                 .clip(RoundedCornerShape(20.dp))
                 .border(
                   width = if (outlineActive) 3.dp else if (showGroupOutline) 1.5.dp else 0.dp,
@@ -1744,6 +1802,7 @@ fun HomeDashboardContent(
         downRoutesToQuickInputs =
           layoutTheme.layoutId == LayoutThemeId.STANDARD ||
             layoutTheme.layoutId == LayoutThemeId.HORIZON,
+        canFocusTiles = !lockDockAndQuickInputs,
         dockFocusRequesters = dockFocusRequesters,
         dockBridgeFocusRequester = dockBridgeFocusRequester,
         allowDockBridgeFocus = allowDockBridgeFocus,
@@ -1767,6 +1826,7 @@ fun HomeDashboardContent(
         isWifiConnected = state.isWifiConnected,
         wifiNetworkName = state.wifiNetworkName,
         quickInputFocusRequesters = quickInputFocusRequesters,
+        canFocusInputs = !lockDockAndQuickInputs,
         onNavigateUp = onQuickUpAction,
         onNavigateDown = onQuickDownAction,
         onHdmiClick = onHdmiClick,
@@ -2061,6 +2121,7 @@ private fun FavoritesDockBar(
   totalPages: Int,
   showAddTileButton: Boolean,
   downRoutesToQuickInputs: Boolean,
+  canFocusTiles: Boolean = true,
   dockFocusRequesters: List<FocusRequester>,
   dockBridgeFocusRequester: FocusRequester,
   allowDockBridgeFocus: Boolean,
@@ -2217,29 +2278,131 @@ private fun FavoritesDockBar(
                 onClick = tileOnClick,
                 onLongClick = tileOnLongClick,
                 modifier =
-                  Modifier.width(124.dp)
-                    .height(layoutTheme.dockTileHeightCompact)
-                    .focusProperties {
-                      if (downRoutesToQuickInputs) down = downTargetRequester
-                    }
-                    .onPreviewKeyEvent { keyEvent ->
-                      if (keyEvent.type == KeyEventType.KeyDown) {
-                        when {
-                          keyEvent.key == Key.DirectionLeft && index == 0 && currentPage == 0 -> true
-                          keyEvent.key == Key.DirectionRight &&
-                            index == pageItems.lastIndex &&
-                            !showAddTileButton &&
-                            currentPage == totalPages - 1 -> true
-                          else -> false
+                    Modifier.width(124.dp)
+                      .height(layoutTheme.dockTileHeightCompact)
+                      .focusProperties {
+                        canFocus = canFocusTiles
+                        if (downRoutesToQuickInputs) down = downTargetRequester
+                      }
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown) {
+                          when {
+                            keyEvent.key == Key.DirectionLeft && index == 0 && currentPage == 0 -> true
+                            keyEvent.key == Key.DirectionRight &&
+                              index == pageItems.lastIndex &&
+                              !showAddTileButton &&
+                              currentPage == totalPages - 1 -> true
+                            else -> false
+                          }
+                        } else {
+                          false
                         }
-                      } else {
-                        false
+                      },
+                )
+              }
+              if (showAddTileButton) {
+                item(key = "add_tile") {
+                  val addSlot = pageItems.size
+                  val addDownRequester =
+                    quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
+                  AddFavoriteTile(
+                    instantFocus = isFastScrolling,
+                    onFocusedChanged = { focused ->
+                      isAddTileFocused = focused
+                      if (focused) {
+                        focusedSlotIndex = addSlot
+                        onDockSlotFocused(addSlot)
                       }
                     },
-              )
+                    onClick = onOpenAddTile,
+                    modifier =
+                      Modifier.width(124.dp)
+                        .height(layoutTheme.dockTileHeightCompact)
+                        .focusProperties {
+                          canFocus = canFocusTiles
+                          if (downRoutesToQuickInputs) down = addDownRequester
+                        }
+                        .onPreviewKeyEvent { keyEvent ->
+                          if (keyEvent.type == KeyEventType.KeyDown &&
+                            keyEvent.key == Key.DirectionRight &&
+                            currentPage == totalPages - 1
+                          ) {
+                            true
+                          } else {
+                            false
+                          }
+                        },
+                  )
+                }
+              }
             }
-            if (showAddTileButton) {
-              item(key = "add_tile") {
+          } else {
+            Row(
+              modifier = Modifier.weight(1f).graphicsLayer { translationX = dockPageShiftPx.value },
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              pageItems.forEachIndexed { index, app ->
+                // Key by both page and app ID so slot 0 never inherits focus across page flips
+                key(currentPage, app.id) {
+                  val req = dockFocusRequesters[index]
+                  val downTargetRequester =
+                    quickInputFocusRequesters[mapDockSlotToQuickIndex(index, quickInputCount)]
+                  val tileOnFocused = remember(app.id, index) {
+                    {
+                      isAddTileFocused = false
+                      focusedSlotIndex = index
+                      onDockSlotFocused(index)
+                      onAppFocused(app)
+                    }
+                  }
+                  val tileOnClick = remember(app.id) { { onAppActivated(app) } }
+                  val tileOnLongClick = remember(app.id) { { onOpenTileConfig(app) } }
+                  FavoriteAppTile(
+                    app = app,
+                    isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
+                    instantFocus = isFastScrolling,
+                    onFocused = tileOnFocused,
+                    onClick = tileOnClick,
+                    onLongClick = tileOnLongClick,
+                    modifier =
+                      Modifier.weight(1f)
+                        .height(layoutTheme.dockTileHeight)
+                        .focusRequester(req)
+                        .focusProperties {
+                          canFocus = canFocusTiles
+                          if (downRoutesToQuickInputs) down = downTargetRequester
+                        }
+                        .onPreviewKeyEvent { keyEvent ->
+                          if (keyEvent.type == KeyEventType.KeyDown) {
+                            when {
+                              keyEvent.key == Key.DirectionLeft && index == 0 && currentPage > 0 -> {
+                                onPageChange(currentPage - 1, 5)
+                                true
+                              }
+                              keyEvent.key == Key.DirectionLeft && index == 0 && currentPage == 0 -> true
+                              keyEvent.key == Key.DirectionRight &&
+                                index == pageItems.lastIndex &&
+                                !showAddTileButton &&
+                                currentPage < totalPages - 1 -> {
+                                onPageChange(currentPage + 1, 0)
+                                true
+                              }
+                              keyEvent.key == Key.DirectionRight &&
+                                index == pageItems.lastIndex &&
+                                !showAddTileButton &&
+                                currentPage == totalPages - 1 -> true
+                              else -> false
+                            }
+                          } else {
+                            false
+                          }
+                        },
+                  )
+                }
+              }
+
+              if (showAddTileButton) {
                 val addSlot = pageItems.size
                 val addDownRequester =
                   quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
@@ -2254,110 +2417,12 @@ private fun FavoritesDockBar(
                   },
                   onClick = onOpenAddTile,
                   modifier =
-                    Modifier.width(124.dp)
-                      .height(layoutTheme.dockTileHeightCompact)
-                      .focusProperties {
-                        if (downRoutesToQuickInputs) down = addDownRequester
-                      }
-                      .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type == KeyEventType.KeyDown &&
-                          keyEvent.key == Key.DirectionRight &&
-                          currentPage == totalPages - 1
-                        ) {
-                          true
-                        } else {
-                          false
-                        }
-                      },
-                )
-              }
-            }
-          }
-        } else {
-          Row(
-            modifier = Modifier.weight(1f).graphicsLayer { translationX = dockPageShiftPx.value },
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            pageItems.forEachIndexed { index, app ->
-              // Key by both page and app ID so slot 0 never inherits focus across page flips
-              key(currentPage, app.id) {
-                val req = dockFocusRequesters[index]
-                val downTargetRequester =
-                  quickInputFocusRequesters[mapDockSlotToQuickIndex(index, quickInputCount)]
-                val tileOnFocused = remember(app.id, index) {
-                  {
-                    isAddTileFocused = false
-                    focusedSlotIndex = index
-                    onDockSlotFocused(index)
-                    onAppFocused(app)
-                  }
-                }
-                val tileOnClick = remember(app.id) { { onAppActivated(app) } }
-                val tileOnLongClick = remember(app.id) { { onOpenTileConfig(app) } }
-                FavoriteAppTile(
-                  app = app,
-                  isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
-                  instantFocus = isFastScrolling,
-                  onFocused = tileOnFocused,
-                  onClick = tileOnClick,
-                  onLongClick = tileOnLongClick,
-                  modifier =
                     Modifier.weight(1f)
                       .height(layoutTheme.dockTileHeight)
-                      .focusRequester(req)
                       .focusProperties {
-                        if (downRoutesToQuickInputs) down = downTargetRequester
+                        canFocus = canFocusTiles
+                        if (downRoutesToQuickInputs) down = addDownRequester
                       }
-                      .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type == KeyEventType.KeyDown) {
-                          when {
-                            keyEvent.key == Key.DirectionLeft && index == 0 && currentPage > 0 -> {
-                              onPageChange(currentPage - 1, 5)
-                              true
-                            }
-                            keyEvent.key == Key.DirectionLeft && index == 0 && currentPage == 0 -> true
-                            keyEvent.key == Key.DirectionRight &&
-                              index == pageItems.lastIndex &&
-                              !showAddTileButton &&
-                              currentPage < totalPages - 1 -> {
-                              onPageChange(currentPage + 1, 0)
-                              true
-                            }
-                            keyEvent.key == Key.DirectionRight &&
-                              index == pageItems.lastIndex &&
-                              !showAddTileButton &&
-                              currentPage == totalPages - 1 -> true
-                            else -> false
-                          }
-                        } else {
-                          false
-                        }
-                      },
-                )
-              }
-            }
-
-            if (showAddTileButton) {
-              val addSlot = pageItems.size
-              val addDownRequester =
-                quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
-              AddFavoriteTile(
-                instantFocus = isFastScrolling,
-                onFocusedChanged = { focused ->
-                  isAddTileFocused = focused
-                  if (focused) {
-                    focusedSlotIndex = addSlot
-                    onDockSlotFocused(addSlot)
-                  }
-                },
-                onClick = onOpenAddTile,
-                modifier =
-                  Modifier.weight(1f)
-                    .height(layoutTheme.dockTileHeight)
-                    .focusProperties {
-                      if (downRoutesToQuickInputs) down = addDownRequester
-                    }
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type == KeyEventType.KeyDown) {
                         when {
@@ -2688,6 +2753,7 @@ private fun QuickInputsBar(
   isWifiConnected: Boolean,
   wifiNetworkName: String?,
   quickInputFocusRequesters: List<FocusRequester>,
+  canFocusInputs: Boolean = true,
   onNavigateUp: () -> Unit,
   onNavigateDown: (() -> Unit)? = null,
   onHdmiClick: (HdmiInputItem) -> Unit,
@@ -2796,6 +2862,7 @@ private fun QuickInputsBar(
             Modifier.width(150.dp)
               .focusRequester(quickInputFocusRequesters[idx])
               .focusProperties {
+                canFocus = canFocusInputs
                 if (onNavigateDown == null) down = FocusRequester.Cancel
                 if (idx == 0) left = FocusRequester.Cancel
               },
@@ -2812,6 +2879,7 @@ private fun QuickInputsBar(
             Modifier.width(150.dp)
               .focusRequester(quickInputFocusRequesters[volIdx])
               .focusProperties {
+                canFocus = canFocusInputs
                 if (onNavigateDown == null) down = FocusRequester.Cancel
               }
               .testTag("quick_pill_volume"),
@@ -2830,6 +2898,7 @@ private fun QuickInputsBar(
             Modifier.width(150.dp)
               .focusRequester(quickInputFocusRequesters[wifiIdx])
               .focusProperties {
+                canFocus = canFocusInputs
                 if (onNavigateDown == null) down = FocusRequester.Cancel
                 right = FocusRequester.Cancel
               }
@@ -2862,6 +2931,7 @@ private fun QuickInputsBar(
             Modifier.weight(1f)
               .focusRequester(quickInputFocusRequesters[idx])
               .focusProperties {
+                canFocus = canFocusInputs
                 if (onNavigateDown == null) down = FocusRequester.Cancel
                 if (idx == 0) left = FocusRequester.Cancel
               }
@@ -2881,6 +2951,7 @@ private fun QuickInputsBar(
           Modifier.weight(1f)
             .focusRequester(quickInputFocusRequesters[volIdx])
             .focusProperties {
+              canFocus = canFocusInputs
               if (onNavigateDown == null) down = FocusRequester.Cancel
             }
             .testTag("quick_pill_volume"),
@@ -2900,6 +2971,7 @@ private fun QuickInputsBar(
           Modifier.weight(1f)
             .focusRequester(quickInputFocusRequesters[wifiIdx])
             .focusProperties {
+              canFocus = canFocusInputs
               if (onNavigateDown == null) down = FocusRequester.Cancel
               right = FocusRequester.Cancel
             }

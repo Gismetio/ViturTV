@@ -59,6 +59,7 @@ data class SystemMonitorSnapshot(
   val apps: List<ManagedAppEntry> = emptyList(),
   val autostartApps: List<ManagedAppEntry> = emptyList(),
   val systemAutostartCount: Int = 0,
+  val osRestrictsAppRam: Boolean = false,
 )
 
 @Immutable
@@ -142,6 +143,7 @@ class SystemMonitorService(
     var userAppsCount = 0
     var visibleProcCount = 0
     var sysAutostartCount = 0
+    var osRestrictsAppRam = false
 
     if (includeLists) {
       val inspected = inspectAppsAndProcesses(am, frozenSet)
@@ -150,6 +152,8 @@ class SystemMonitorService(
       userAppsCount = inspected.userAppsCount
       visibleProcCount = inspected.runningPackagesCount
       sysAutostartCount = autostartApps.count { it.isSystem && !it.isFrozen }
+      val nonSelfAppsWithRam = apps.count { !it.isSelf && it.ramMb != null }
+      osRestrictsAppRam = userAppsCount > 0 && nonSelfAppsWithRam == 0
     }
 
     return SystemMonitorSnapshot(
@@ -171,6 +175,7 @@ class SystemMonitorService(
       apps = apps,
       autostartApps = autostartApps,
       systemAutostartCount = sysAutostartCount,
+      osRestrictsAppRam = osRestrictsAppRam,
     )
   }
 
@@ -188,7 +193,39 @@ class SystemMonitorService(
     val pm = appContext.packageManager
     val selfPkg = appContext.packageName
 
-    // 1. Collect all real running PIDs exposed by Android TV ROM (self + runningAppProcesses + runningServices)
+    // 2. Installed applications catalog & BOOT_COMPLETED receivers
+    val bootPackages = HashSet<String>()
+    runCatching {
+      val bootIntent = Intent(Intent.ACTION_BOOT_COMPLETED)
+      val receivers = pm.queryBroadcastReceivers(bootIntent, 0)
+      for (ri in receivers) {
+        val pkg = ri.activityInfo?.packageName
+        if (!pkg.isNullOrBlank()) bootPackages.add(pkg)
+      }
+    }
+
+    val appInfoMap = LinkedHashMap<String, ApplicationInfo>()
+    runCatching {
+      @Suppress("DEPRECATION")
+      val installed = pm.getInstalledApplications(0)
+      for (ai in installed) {
+        appInfoMap[ai.packageName] = ai
+      }
+    }
+
+    // Ensure launchable apps discovered via Leanback/Launcher intents are present on Android 11+
+    listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER).forEach { cat ->
+      runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(cat)
+        val resolved = pm.queryIntentActivities(intent, 0)
+        for (ri in resolved) {
+          val ai = ri.activityInfo?.applicationInfo ?: continue
+          appInfoMap.putIfAbsent(ai.packageName, ai)
+        }
+      }
+    }
+
+    // 3. Collect all real running PIDs exposed by Android TV ROM (self + runningAppProcesses + runningServices + readable /proc)
     val pidsByPkg = LinkedHashMap<String, MutableSet<Int>>()
     val fgByPkg = LinkedHashMap<String, Boolean>()
     val allPidsSet = LinkedHashSet<Int>()
@@ -231,7 +268,17 @@ class SystemMonitorService(
       }
     }
 
-    // Read real PSS memory in KB for every exposed PID
+    // Permissive TV ROM fallback: scan readable /proc/<pid>/cmdline entries (fails silently if kernel enforces hidepid=2)
+    val knownPackages = appInfoMap.keys
+    val procRamFallbackKb = HashMap<Int, Int>()
+    scanReadableProcPids(
+      knownPackages = knownPackages,
+      pidsByPkg = pidsByPkg,
+      allPidsSet = allPidsSet,
+      procRamFallbackKb = procRamFallbackKb,
+    )
+
+    // Read real PSS memory in MB for every exposed PID
     val ramByPid = HashMap<Int, Int>()
     if (myPid > 0) {
       val selfMem = Debug.MemoryInfo()
@@ -260,35 +307,17 @@ class SystemMonitorService(
       }
     }
 
-    // 2. Real BOOT_COMPLETED receivers declared by installed apps
-    val bootPackages = HashSet<String>()
-    runCatching {
-      val bootIntent = Intent(Intent.ACTION_BOOT_COMPLETED)
-      val receivers = pm.queryBroadcastReceivers(bootIntent, 0)
-      for (ri in receivers) {
-        val pkg = ri.activityInfo?.packageName
-        if (!pkg.isNullOrBlank()) bootPackages.add(pkg)
+    // Apply /proc VmRSS / statm readings for any PID where ActivityManager returned 0/null
+    for ((pid, rssKb) in procRamFallbackKb) {
+      if (!ramByPid.containsKey(pid) && rssKb > 0) {
+        ramByPid[pid] = (rssKb / 1024).coerceAtLeast(1)
       }
     }
-
-    // 3. Installed applications catalog
-    val appInfoMap = LinkedHashMap<String, ApplicationInfo>()
-    runCatching {
-      @Suppress("DEPRECATION")
-      val installed = pm.getInstalledApplications(0)
-      for (ai in installed) {
-        appInfoMap[ai.packageName] = ai
-      }
-    }
-
-    // Ensure launchable apps discovered via Leanback/Launcher intents are present on Android 11+
-    listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER).forEach { cat ->
-      runCatching {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(cat)
-        val resolved = pm.queryIntentActivities(intent, 0)
-        for (ri in resolved) {
-          val ai = ri.activityInfo?.applicationInfo ?: continue
-          appInfoMap.putIfAbsent(ai.packageName, ai)
+    for (pid in allPidsSet) {
+      if (!ramByPid.containsKey(pid)) {
+        val rssKb = readProcPidRssKb(pid)
+        if (rssKb > 0) {
+          ramByPid[pid] = (rssKb / 1024).coerceAtLeast(1)
         }
       }
     }
@@ -393,6 +422,73 @@ class SystemMonitorService(
     )
   }
 
+  private fun scanReadableProcPids(
+    knownPackages: Set<String>,
+    pidsByPkg: MutableMap<String, MutableSet<Int>>,
+    allPidsSet: MutableSet<Int>,
+    procRamFallbackKb: MutableMap<Int, Int>,
+  ) {
+    if (knownPackages.isEmpty()) return
+    val procDir = File("/proc")
+    val entries = runCatching { procDir.listFiles() }.getOrNull() ?: return
+    for (dir in entries) {
+      val name = dir.name
+      if (name.isEmpty() || !name[0].isDigit()) continue
+      val pid = name.toIntOrNull() ?: continue
+      if (pid <= 0) continue
+      val cmdlineFile = File(dir, "cmdline")
+      if (!cmdlineFile.canRead()) continue
+      val cmdline =
+        runCatching {
+          cmdlineFile.readBytes().takeWhile { it != 0.toByte() }.toByteArray().decodeToString().trim()
+        }.getOrNull() ?: continue
+      if (cmdline.isEmpty()) continue
+      val pkg = cmdline.substringBefore(':').trim()
+      if (!knownPackages.contains(pkg)) continue
+      allPidsSet.add(pid)
+      pidsByPkg.getOrPut(pkg) { LinkedHashSet() }.add(pid)
+      val rssKb = readProcPidRssKb(pid)
+      if (rssKb > 0) {
+        procRamFallbackKb[pid] = rssKb
+      }
+    }
+  }
+
+  private fun readProcPidRssKb(pid: Int): Int {
+    if (pid <= 0) return 0
+    val statusFile = File("/proc/$pid/status")
+    if (statusFile.canRead()) {
+      val rssKb =
+        runCatching {
+          var found = 0
+          statusFile.bufferedReader().useLines { lines ->
+            for (line in lines) {
+              if (line.startsWith("VmRSS:")) {
+                val kb = line.removePrefix("VmRSS:").trim().substringBefore(' ').trim().toIntOrNull()
+                if (kb != null && kb > 0) {
+                  found = kb
+                  break
+                }
+              }
+            }
+          }
+          found
+        }.getOrDefault(0)
+      if (rssKb > 0) return rssKb
+    }
+    val statmFile = File("/proc/$pid/statm")
+    if (statmFile.canRead()) {
+      val rssKb =
+        runCatching {
+          val parts = statmFile.readText().trim().split(Regex("\\s+"))
+          val residentPages = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+          ((residentPages * 4L)).toInt().coerceAtLeast(0)
+        }.getOrDefault(0)
+      if (rssKb > 0) return rssKb
+    }
+    return 0
+  }
+
   private fun isPackageCurrentlyExposedAsRunning(am: ActivityManager?, packageName: String): Boolean {
     if (am == null || packageName.isBlank()) return false
     runCatching {
@@ -405,6 +501,19 @@ class SystemMonitorService(
       if (am.getRunningServices(120)?.any { it.service?.packageName == packageName } == true) {
         return true
       }
+    }
+    val procDir = File("/proc")
+    val entries = runCatching { procDir.listFiles() }.getOrNull().orEmpty()
+    for (dir in entries) {
+      val name = dir.name
+      if (name.isEmpty() || !name[0].isDigit()) continue
+      val cmdlineFile = File(dir, "cmdline")
+      if (!cmdlineFile.canRead()) continue
+      val pkg =
+        runCatching {
+          cmdlineFile.readBytes().takeWhile { it != 0.toByte() }.toByteArray().decodeToString().trim().substringBefore(':')
+        }.getOrNull()
+      if (pkg == packageName) return true
     }
     return false
   }

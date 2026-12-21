@@ -620,10 +620,13 @@ fun SystemMonitorDialog(
         // Subtle single-line footer hint
         Text(
           text =
-            if (activeTab == CleanerTab.AUTOSTART) {
-              "OK на приложении — сведения (отключить), закрыть или заморозить для выгрузки при старте ТВ"
-            } else {
-              "OK на приложении — сведения, закрыть или заморозить • точный расход ОЗУ других программ скрывается Android"
+            when {
+              activeTab == CleanerTab.AUTOSTART ->
+                "OK на приложении — сведения (отключить), закрыть или заморозить для выгрузки при старте ТВ"
+              snap.osRestrictsAppRam ->
+                "Android без root скрывает ОЗУ сторонних программ (доступно только системе) • OK — закрыть / заморозить"
+              else ->
+                "OK на приложении — сведения, закрыть или заморозить • показаны реальные данные ОЗУ процессов"
             },
           color = colors.textSecondary,
           fontSize = 10.sp,
