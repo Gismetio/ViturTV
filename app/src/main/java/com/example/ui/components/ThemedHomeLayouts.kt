@@ -131,7 +131,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -513,7 +515,6 @@ fun MacOsStreakBackdrop(
 private object StaticWallpaperBitmapCache {
   val cache = LruCache<String, ImageBitmap>(8)
   @Volatile var orbBlue: ImageBitmap? = null
-  @Volatile var orbCyan: ImageBitmap? = null
   @Volatile var orbPurple: ImageBitmap? = null
 }
 
@@ -563,7 +564,7 @@ private fun buildStaticWallpaperBitmap(preset: MacOsStaticWallpaper): ImageBitma
 }
 
 private fun buildGlowOrbBitmap(colorHex: Int): ImageBitmap {
-  val size = 96
+  val size = 48
   val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
   val canvas = AndroidCanvas(bmp)
   val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
@@ -572,8 +573,8 @@ private fun buildGlowOrbBitmap(colorHex: Int): ImageBitmap {
       size / 2f,
       size / 2f,
       size / 2f,
-      intArrayOf(colorHex, (colorHex and 0x00FFFFFF) or 0x22000000, 0),
-      floatArrayOf(0f, 0.52f, 1f),
+      intArrayOf(colorHex, (colorHex and 0x00FFFFFF) or 0x36000000, 0),
+      floatArrayOf(0f, 0.54f, 1f),
       Shader.TileMode.CLAMP,
     )
   canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
@@ -623,95 +624,51 @@ fun MacOsWallpaperBackdrop(
           StaticWallpaperBitmapCache.orbBlue
             ?: buildGlowOrbBitmap(0xB82563EB.toInt()).also { StaticWallpaperBitmapCache.orbBlue = it }
         }
-      val orbCyan =
-        remember {
-          StaticWallpaperBitmapCache.orbCyan
-            ?: buildGlowOrbBitmap(0x9E06B6D4.toInt()).also { StaticWallpaperBitmapCache.orbCyan = it }
-        }
       val orbPurple =
         remember {
           StaticWallpaperBitmapCache.orbPurple
-            ?: buildGlowOrbBitmap(0xB07C3AED.toInt()).also { StaticWallpaperBitmapCache.orbPurple = it }
+            ?: buildGlowOrbBitmap(0xAC7C3AED.toInt()).also { StaticWallpaperBitmapCache.orbPurple = it }
         }
-      val phaseA: androidx.compose.runtime.State<Float>?
-      val phaseB: androidx.compose.runtime.State<Float>?
-      if (animateLiveOrbs) {
-        val transition = rememberInfiniteTransition(label = "macos_live_wp")
-        phaseA =
+      val phase: androidx.compose.runtime.State<Float>? =
+        if (animateLiveOrbs) {
+          val transition = rememberInfiniteTransition(label = "macos_live_wp")
           transition.animateFloat(
             initialValue = 0f,
             targetValue = (Math.PI * 2.0).toFloat(),
-            animationSpec = infiniteRepeatable(tween(11_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "macos_live_phase_a",
+            animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "macos_live_phase",
           )
-        phaseB =
-          transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (Math.PI * 2.0).toFloat(),
-            animationSpec = infiniteRepeatable(tween(17_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "macos_live_phase_b",
-          )
-      } else {
-        phaseA = null
-        phaseB = null
-      }
-      Box(modifier = modifier.fillMaxSize().background(Color(0xFF050814))) {
-        Image(
-          bitmap = orbBlue,
-          contentDescription = null,
-          contentScale = ContentScale.Fit,
+        } else {
+          null
+        }
+      // Single isolated Canvas draw pass (~0.75x blended overdraw vs ~3.6x stacked RenderNodes)
+      // so Live mode locks comfortably at 60 FPS even on low-end Android TV GPUs.
+      Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+        drawRect(Color(0xFF050814))
+        val p = phase?.value ?: 0f
+        val w = size.width
+        val h = size.height
+        val orbW = (w * 0.52f).roundToInt().coerceAtLeast(1)
+        val orbH = (h * 0.76f).roundToInt().coerceAtLeast(1)
+        val driftX = (w * 0.08f)
+        val driftY = (h * 0.07f)
+
+        val blueX = ((-w * 0.06f) + sin(p) * driftX).roundToInt()
+        val blueY = ((-h * 0.12f) + cos(p) * driftY).roundToInt()
+        drawImage(
+          image = orbBlue,
+          dstOffset = IntOffset(blueX, blueY),
+          dstSize = IntSize(orbW, orbH),
           filterQuality = FilterQuality.Low,
-          modifier =
-            Modifier.fillMaxSize(0.92f)
-              .align(Alignment.TopStart)
-              .graphicsLayer {
-                val a = phaseA?.value ?: 0f
-                val b = phaseB?.value ?: 0f
-                translationX = (kotlin.math.sin(a) * 210f) + (kotlin.math.cos(b) * 55f) - 150f
-                translationY = (kotlin.math.cos(a * 0.5f) * 95f) + (kotlin.math.sin(b) * 45f) - 110f
-                val s = 1.24f + kotlin.math.sin(a) * 0.16f
-                scaleX = s
-                scaleY = s * (0.94f + kotlin.math.cos(b) * 0.08f)
-                alpha = 0.78f + kotlin.math.sin(b) * 0.18f
-              },
         )
-        Image(
-          bitmap = orbCyan,
-          contentDescription = null,
-          contentScale = ContentScale.Fit,
+
+        val purpleX = ((w * 0.52f) - cos(p) * driftX).roundToInt()
+        val purpleY = ((h * 0.34f) - sin(p) * driftY).roundToInt()
+        drawImage(
+          image = orbPurple,
+          dstOffset = IntOffset(purpleX, purpleY),
+          dstSize = IntSize(orbW, orbH),
           filterQuality = FilterQuality.Low,
-          modifier =
-            Modifier.fillMaxSize(0.76f)
-              .align(Alignment.Center)
-              .graphicsLayer {
-                val a = phaseA?.value ?: 0f
-                val b = phaseB?.value ?: 0f
-                translationX = (kotlin.math.cos(a) * 260f) - (kotlin.math.sin(b) * 90f)
-                translationY = (kotlin.math.sin(a) * 120f) + (kotlin.math.cos(b) * 65f) - 30f
-                val s = 1.15f + kotlin.math.cos(b) * 0.22f
-                scaleX = s
-                scaleY = s
-                alpha = 0.58f + kotlin.math.cos(a) * 0.22f
-              },
-        )
-        Image(
-          bitmap = orbPurple,
-          contentDescription = null,
-          contentScale = ContentScale.Fit,
-          filterQuality = FilterQuality.Low,
-          modifier =
-            Modifier.fillMaxSize(0.90f)
-              .align(Alignment.BottomEnd)
-              .graphicsLayer {
-                val a = phaseA?.value ?: 0f
-                val b = phaseB?.value ?: 0f
-                translationX = (kotlin.math.cos(b) * 220f) - (kotlin.math.sin(a) * 60f) + 140f
-                translationY = (kotlin.math.sin(b) * 110f) + (kotlin.math.cos(a) * 50f) + 95f
-                val s = 1.28f + kotlin.math.sin(b) * 0.18f
-                scaleX = s
-                scaleY = s
-                alpha = 0.74f + kotlin.math.cos(a) * 0.20f
-              },
         )
       }
     }

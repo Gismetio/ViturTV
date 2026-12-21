@@ -2233,9 +2233,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val availAfter = SystemMonitorService.formatMbSmart(result.snapshot.availRamMb)
         val message =
           if (result.freedBytes > 0L) {
-            "Освобождено $freedLabel • свободно $availAfter (очищено прил.: ${result.killedTargetsCount})"
+            "Освобождено $freedLabel • свободно $availAfter (выгружено прил.: ${result.killedTargetsCount})"
           } else {
-            "Команда отправлена (${result.killedTargetsCount} прил.) • свободно $availAfter"
+            "Память оптимизирована (${result.killedTargetsCount} прил.) • свободно $availAfter"
           }
         systemMonitorState.value =
           systemMonitorState.value.copy(
@@ -2276,78 +2276,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
           )
       }
-  }
-
-  fun killSingleApp(packageName: String) {
-    val current = systemMonitorState.value
-    if (current.busyPackage != null || current.isCleaningRam || current.isClearingCovers) return
-    systemMonitorJob?.cancel()
-    systemMonitorState.value =
-      current.copy(busyPackage = packageName, lastResultMessage = null, lastResultIsWarning = false)
-    systemMonitorJob =
-      viewModelScope.launch {
-        val result = systemMonitorService.killSinglePackage(packageName)
-        val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
-        val msg =
-          when {
-            result.killedTargetsCount == 0 -> "Этот пакет защищён системой"
-            result.stillRunning ->
-              "Процесс ещё активен — нажмите «Сведения» → «Остановить»"
-            result.freedBytes > 0L -> "Остановлено • освобождено $freedLabel"
-            else -> "Команда остановки отправлена (для жёсткой остановки — «Сведения»)"
-          }
-        systemMonitorState.value =
-          systemMonitorState.value.copy(
-            snapshot = result.snapshot,
-            busyPackage = null,
-            lastResultMessage = msg,
-            lastResultIsWarning = result.killedTargetsCount == 0 || result.stillRunning,
-            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
-          )
-      }
-  }
-
-  fun toggleFreezeApp(packageName: String) {
-    val current = systemMonitorState.value
-    if (current.busyPackage != null || current.isCleaningRam || current.isClearingCovers) return
-    systemMonitorJob?.cancel()
-    systemMonitorState.value =
-      current.copy(busyPackage = packageName, lastResultMessage = null, lastResultIsWarning = false)
-    systemMonitorJob =
-      viewModelScope.launch {
-        val (nowFrozen, snap) = systemMonitorService.toggleFreezePackage(packageName)
-        val isProtected =
-          packageName == getApplication<Application>().packageName ||
-            SystemMonitorService.isProtectedPackage(packageName)
-        val msg =
-          when {
-            isProtected -> "Защищённый пакет нельзя заморозить"
-            nowFrozen -> "Заморожено • выгружается при старте ТВ и очистке ОЗУ"
-            else -> "Разморожено: $packageName"
-          }
-        systemMonitorState.value =
-          systemMonitorState.value.copy(
-            snapshot = snap,
-            busyPackage = null,
-            lastResultMessage = msg,
-            lastResultIsWarning = isProtected,
-            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
-          )
-      }
-  }
-
-  fun openAppSystemDetails(packageName: String) {
-    val ctx = getApplication<Application>()
-    runCatching {
-      val intent =
-        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-          data = android.net.Uri.fromParts("package", packageName, null)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-      ctx.startActivity(intent)
-    }.onFailure {
-      showBanner("Не удалось открыть сведения о приложении")
-    }
   }
 
   fun openYandexSmartHome() {

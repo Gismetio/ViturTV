@@ -12,11 +12,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -82,6 +86,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.YandexScenario
 import com.example.data.YandexSmartDevice
@@ -216,6 +221,8 @@ fun YandexSmartHomeDialog(
               )
             }
           }
+
+          Spacer(modifier = Modifier.width(12.dp))
 
           Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -895,6 +902,7 @@ private fun SmartHomePillButton(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minWidth = 114.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.03f * focusProgress.value
@@ -929,31 +937,40 @@ private fun SmartHomePillButton(
     color = bg,
     border =
       BorderStroke(
-        width = if (active) 2.dp else 1.dp,
-        color = if (active) Color.White else Color.White.copy(alpha = 0.18f),
+        width = if (active) 2.dp else 1.2.dp,
+        color = if (active) Color.White else Color.White.copy(alpha = 0.22f),
       ),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    Box(
+      modifier = Modifier.defaultMinSize(minWidth = 114.dp).fillMaxHeight(),
+      contentAlignment = Alignment.Center,
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = label,
-        tint = fg,
-        modifier = Modifier.size(18.dp),
-      )
-      Text(
-        text = label,
-        color = fg,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-      )
+      Row(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = fg,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = label,
+          color = fg,
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              lineHeight = 16.sp,
+              platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+        )
+      }
     }
   }
 }

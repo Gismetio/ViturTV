@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -216,7 +217,8 @@ fun LayoutThemesDialog(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 12.dp),
           )
-          ThemeClosePillButton(
+          IconPillButton(
+            icon = Icons.Rounded.Close,
             label = "Закрыть",
             onClick = onDismiss,
             modifier = Modifier.testTag("themes_close_button"),
@@ -778,73 +780,5 @@ private fun MiniQuickInputsRow(
             .border(0.5.dp, Color.White.copy(alpha = 0.16f), pillShape)
       )
     }
-  }
-}
-
-@Composable
-private fun ThemeClosePillButton(
-  label: String,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val colors = ViturTheme.colors
-  var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
-      label = "themes_close_focus",
-    )
-  val pillShape = RoundedCornerShape(12.dp)
-
-  Box(
-    modifier =
-      modifier
-        .height(48.dp)
-        .graphicsLayer {
-          val s = 1f + 0.035f * focusProgressState.value
-          scaleX = s
-          scaleY = s
-        }
-        .background(colors.surfaceGlass, pillShape)
-        .border(1.dp, colors.borderSubtle, pillShape)
-        .onFocusChanged { isFocused = it.isFocused }
-        .pointerInput(label) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> isHovered = true
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
-              }
-            }
-          }
-        }
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onClick,
-        ),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = label,
-      color = if (active) Color.White else colors.textPrimary,
-      style = MaterialTheme.typography.bodyMedium,
-      fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.padding(horizontal = 20.dp),
-    )
-    FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
-      cornerRadius = 12.dp,
-      accentColor = colors.glowAccent,
-      borderColor = colors.borderFocus,
-      borderWidth = 2.5.dp,
-      focusFillColor = colors.glowAccent.copy(alpha = 0.25f),
-      modifier = Modifier.matchParentSize(),
-    )
   }
 }

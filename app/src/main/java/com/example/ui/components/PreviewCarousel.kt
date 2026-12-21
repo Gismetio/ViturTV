@@ -78,10 +78,12 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.model.PreviewItem
 import com.example.model.StreamKind
@@ -853,7 +855,7 @@ fun CameraPreviewHero(
   if (isSplitCompact) {
     val prevFocusRequester = remember { FocusRequester() }
     val nextFocusRequester = remember { FocusRequester() }
-    Column(
+    Box(
       modifier =
         modifier
           .fillMaxSize()
@@ -870,13 +872,88 @@ fun CameraPreviewHero(
               false
             }
           },
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+      // Declare slim Prev/Next controls first (lower z-order) with 48dp touch target aligned to BottomCenter,
+      // while the visual 22dp pills sit flush at the bottom edge matching HomeYandexSmartHomePanel height.
+      if (canSwitchCameras) {
+        Row(
+          modifier =
+            Modifier.align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .focusGroup(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+          verticalAlignment = Alignment.Bottom,
+        ) {
+          SplitCameraMicroPillButton(
+            label = "Пред.",
+            icon = Icons.Rounded.ChevronLeft,
+            iconAfterText = false,
+            contentAlignment = Alignment.BottomCenter,
+            onClick = onPrevCamera,
+            modifier =
+              Modifier.focusRequester(prevFocusRequester)
+                .onPreviewKeyEvent { keyEvent ->
+                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                  when (keyEvent.key) {
+                    Key.DirectionUp -> {
+                      runCatching { cameraCardFocusRequester.requestFocus() }
+                      true
+                    }
+                    Key.DirectionDown -> {
+                      onReturnToDock()
+                      true
+                    }
+                    Key.DirectionLeft -> true
+                    Key.DirectionRight -> {
+                      runCatching { nextFocusRequester.requestFocus() }
+                      true
+                    }
+                    else -> false
+                  }
+                }
+                .testTag("camera_prev_button"),
+          )
+          SplitCameraMicroPillButton(
+            label = "След.",
+            icon = Icons.Rounded.ChevronRight,
+            iconAfterText = true,
+            contentAlignment = Alignment.BottomCenter,
+            onClick = onNextCamera,
+            modifier =
+              Modifier.focusRequester(nextFocusRequester)
+                .onPreviewKeyEvent { keyEvent ->
+                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                  when (keyEvent.key) {
+                    Key.DirectionUp -> {
+                      runCatching { cameraCardFocusRequester.requestFocus() }
+                      true
+                    }
+                    Key.DirectionDown -> {
+                      onReturnToDock()
+                      true
+                    }
+                    Key.DirectionLeft -> {
+                      runCatching { prevFocusRequester.requestFocus() }
+                      true
+                    }
+                    Key.DirectionRight -> {
+                      if (onNavigateRight != null) {
+                        onNavigateRight()
+                      }
+                      true
+                    }
+                    else -> false
+                  }
+                }
+                .testTag("camera_next_button"),
+          )
+        }
+      }
+
       Box(
         modifier =
-          Modifier.weight(1f)
-            .fillMaxWidth()
+          Modifier.fillMaxSize()
+            .padding(bottom = if (canSwitchCameras) 26.dp else 0.dp)
             .graphicsLayer {
               val s = scaleState.value
               scaleX = s
@@ -1001,76 +1078,6 @@ fun CameraPreviewHero(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-
-      if (canSwitchCameras) {
-        Row(
-          modifier = Modifier.fillMaxWidth().focusGroup(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-          verticalAlignment = Alignment.Top,
-        ) {
-          SplitCameraMicroPillButton(
-            label = "Пред.",
-            icon = Icons.Rounded.ChevronLeft,
-            iconAfterText = false,
-            onClick = onPrevCamera,
-            modifier =
-              Modifier.focusRequester(prevFocusRequester)
-                .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                  when (keyEvent.key) {
-                    Key.DirectionUp -> {
-                      runCatching { cameraCardFocusRequester.requestFocus() }
-                      true
-                    }
-                    Key.DirectionDown -> {
-                      onReturnToDock()
-                      true
-                    }
-                    Key.DirectionLeft -> true
-                    Key.DirectionRight -> {
-                      runCatching { nextFocusRequester.requestFocus() }
-                      true
-                    }
-                    else -> false
-                  }
-                }
-                .testTag("camera_prev_button"),
-          )
-          SplitCameraMicroPillButton(
-            label = "След.",
-            icon = Icons.Rounded.ChevronRight,
-            iconAfterText = true,
-            onClick = onNextCamera,
-            modifier =
-              Modifier.focusRequester(nextFocusRequester)
-                .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                  when (keyEvent.key) {
-                    Key.DirectionUp -> {
-                      runCatching { cameraCardFocusRequester.requestFocus() }
-                      true
-                    }
-                    Key.DirectionDown -> {
-                      onReturnToDock()
-                      true
-                    }
-                    Key.DirectionLeft -> {
-                      runCatching { prevFocusRequester.requestFocus() }
-                      true
-                    }
-                    Key.DirectionRight -> {
-                      if (onNavigateRight != null) {
-                        onNavigateRight()
-                      }
-                      true
-                    }
-                    else -> false
-                  }
-                }
-                .testTag("camera_next_button"),
           )
         }
       }
@@ -1532,6 +1539,7 @@ private fun SplitCameraMicroPillButton(
   iconAfterText: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  contentAlignment: Alignment = Alignment.BottomCenter,
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
@@ -1543,7 +1551,7 @@ private fun SplitCameraMicroPillButton(
       label = "split_cam_micro_scale",
     )
 
-  // Keep a full 48.dp touch target while displaying a slim 22.dp pill hugging right under the camera box.
+  // Keep a full 48.dp touch target while displaying a slim 22.dp pill flush at the bottom edge.
   Box(
     modifier =
       modifier
@@ -1570,7 +1578,7 @@ private fun SplitCameraMicroPillButton(
           indication = null,
           onClick = { latestOnClick() },
         ),
-    contentAlignment = Alignment.TopCenter,
+    contentAlignment = contentAlignment,
   ) {
     Surface(
       shape = RoundedCornerShape(999.dp),
@@ -1605,7 +1613,11 @@ private fun SplitCameraMicroPillButton(
         Text(
           text = label,
           color = if (isFocused) Color.White else colors.textPrimary,
-          style = MaterialTheme.typography.labelSmall,
+          style =
+            MaterialTheme.typography.labelSmall.copy(
+              lineHeight = 13.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           softWrap = false,

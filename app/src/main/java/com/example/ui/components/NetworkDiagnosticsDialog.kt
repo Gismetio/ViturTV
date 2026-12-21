@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.CameraCheckStatus
 import com.example.data.CameraStatusItem
@@ -179,7 +182,13 @@ fun NetworkDiagnosticsDialog(
               )
             }
           }
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+          Spacer(modifier = Modifier.width(12.dp))
+          IconPillButton(
+            icon = Icons.Rounded.Close,
+            label = "Закрыть",
+            onClick = onDismiss,
+            modifier = Modifier.testTag("diagnostics_header_close_button"),
+          )
         }
 
         // Connection info banner
@@ -626,6 +635,7 @@ private fun DiagnosticsActionButton(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minWidth = 136.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.04f * focusProgress
@@ -656,25 +666,34 @@ private fun DiagnosticsActionButton(
     border =
       BorderStroke(
         width = if (active) 2.dp else 1.dp,
-        color = if (active) Color.White else Color.White.copy(alpha = 0.18f),
+        color = if (active) Color.White else Color.White.copy(alpha = 0.22f),
       ),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 20.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    Box(
+      modifier = Modifier.defaultMinSize(minWidth = 136.dp).fillMaxHeight(),
+      contentAlignment = Alignment.Center,
     ) {
-      Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
-      Text(
-        text = label,
-        color = fg,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-      )
+      Row(
+        modifier = Modifier.padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+      ) {
+        Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+        Text(
+          text = label,
+          color = fg,
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              lineHeight = 16.sp,
+              platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            ),
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+        )
+      }
     }
   }
 }

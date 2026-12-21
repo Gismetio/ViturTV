@@ -1,24 +1,17 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
-import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,13 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -40,10 +28,12 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SettingsEthernet
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -65,35 +54,27 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
-import com.example.data.CleanerTab
-import com.example.data.ManagedAppEntry
 import com.example.data.SystemMonitorService
 import com.example.data.SystemMonitorState
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.ViturTheme
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-
-private val CleanerIconCache = LruCache<String, ImageBitmap>(48)
 
 @Composable
 fun SystemMonitorDialog(
@@ -101,9 +82,6 @@ fun SystemMonitorDialog(
   onRefresh: () -> Unit,
   onFreeRam: () -> Unit,
   onClearCovers: () -> Unit,
-  onKillApp: (String) -> Unit,
-  onToggleFreezeApp: (String) -> Unit,
-  onOpenAppDetails: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -113,31 +91,18 @@ fun SystemMonitorDialog(
 
   val latestOnRefresh by rememberUpdatedState(onRefresh)
   val freeRamFocus = remember { FocusRequester() }
-  val firstTabFocus = remember { FocusRequester() }
-  val listState = rememberLazyListState()
-
-  var activeTab by remember { mutableStateOf(CleanerTab.APPS) }
-  var showSystemAutostart by remember { mutableStateOf(false) }
-  var selectedEntry by remember { mutableStateOf<ManagedAppEntry?>(null) }
 
   LaunchedEffect(Unit) {
-    delay(100L)
+    delay(90L)
     runCatching { freeRamFocus.requestFocus() }
   }
 
-  // Gentle refresh while open and no action submenu is covering the list
-  LaunchedEffect(selectedEntry, state.isCleaningRam, state.isClearingCovers, state.busyPackage) {
-    if (selectedEntry != null || state.isCleaningRam || state.isClearingCovers || state.busyPackage != null) {
-      return@LaunchedEffect
-    }
+  LaunchedEffect(state.isCleaningRam, state.isClearingCovers) {
+    if (state.isCleaningRam || state.isClearingCovers) return@LaunchedEffect
     while (true) {
-      delay(4_000L)
+      delay(3_500L)
       latestOnRefresh()
     }
-  }
-
-  LaunchedEffect(activeTab, showSystemAutostart) {
-    runCatching { listState.scrollToItem(0) }
   }
 
   val surfaceColor =
@@ -152,7 +117,7 @@ fun SystemMonitorDialog(
       isPsStyle -> Color(0xC00E2147)
       else -> Color(0xE6151B26)
     }
-  val borderColor = Color.White.copy(alpha = 0.12f)
+  val borderColor = Color.White.copy(alpha = 0.13f)
   val accentColor =
     when {
       isMacOs -> Color(0xFF0A84FF)
@@ -167,6 +132,13 @@ fun SystemMonitorDialog(
       snap.usedPercent >= 65 -> Color(0xFFFBBF24)
       else -> Color(0xFF4ADE80)
     }
+  val ramStatusText =
+    when {
+      snap.isLowMemory -> "Мало ОЗУ"
+      snap.usedPercent >= 82 -> "Высокая нагрузка"
+      snap.usedPercent >= 65 -> "Умеренно"
+      else -> "Оптимально"
+    }
 
   val tempCelsius = snap.cpuTempCelsius
   val tempColor =
@@ -176,22 +148,39 @@ fun SystemMonitorDialog(
       tempCelsius >= 60f -> Color(0xFFFBBF24)
       else -> Color(0xFF4ADE80)
     }
+  val tempBadge =
+    when {
+      tempCelsius == null -> "Нет датчика"
+      tempCelsius >= 75f -> "Горячий"
+      tempCelsius >= 60f -> "Тёплый"
+      else -> "Норма"
+    }
   val tempText =
     if (tempCelsius != null) String.format(Locale.US, "%.0f°C", tempCelsius) else "Н/Д"
 
-  val visibleAutostart =
-    remember(snap.autostartApps, showSystemAutostart) {
-      if (showSystemAutostart) snap.autostartApps
-      else snap.autostartApps.filter { !it.isSystem || it.isFrozen }
+  val storageColor =
+    when {
+      snap.storageUsedPercent >= 88 -> Color(0xFFF87171)
+      snap.storageUsedPercent >= 75 -> Color(0xFFFBBF24)
+      else -> Color(0xFF38BDF8)
     }
 
-  val displayedList =
-    when (activeTab) {
-      CleanerTab.APPS -> snap.apps
-      CleanerTab.AUTOSTART -> visibleAutostart
+  val net = snap.network
+  val netColor = if (net.isConnected) Color(0xFF4ADE80) else Color(0xFFF87171)
+  val netIcon =
+    when {
+      !net.isConnected -> Icons.Rounded.WifiOff
+      net.isEthernet -> Icons.Rounded.SettingsEthernet
+      else -> Icons.Rounded.Wifi
+    }
+  val netHeadline =
+    when {
+      !net.isConnected -> "Нет подключения к сети"
+      !net.ssidOrName.isNullOrBlank() -> "${net.transportLabel} • ${net.ssidOrName}"
+      else -> net.transportLabel
     }
 
-  val busy = state.isCleaningRam || state.isClearingCovers || state.busyPackage != null
+  val busy = state.isCleaningRam || state.isClearingCovers
 
   ViturDialog(
     onDismissRequest = onDismiss,
@@ -200,9 +189,9 @@ fun SystemMonitorDialog(
     Surface(
       modifier =
         Modifier.widthIn(max = 880.dp)
-          .fillMaxWidth(0.95f)
-          .fillMaxHeight(0.92f)
-          .heightIn(max = 660.dp)
+          .fillMaxWidth(0.94f)
+          .fillMaxHeight(0.88f)
+          .heightIn(max = 600.dp)
           .testTag("system_monitor_dialog"),
       shape = RoundedCornerShape(22.dp),
       color = surfaceColor,
@@ -210,16 +199,16 @@ fun SystemMonitorDialog(
     ) {
       Column(
         modifier =
-          Modifier.fillMaxHeight()
+          Modifier.fillMaxSize()
             .background(
               Brush.verticalGradient(
                 colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent)
               )
             )
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // 1. Compact Header Row (48dp)
+        // 1. Clean Header Row
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -227,176 +216,65 @@ fun SystemMonitorDialog(
         ) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
           ) {
             Box(
               modifier =
-                Modifier.size(34.dp)
-                  .clip(RoundedCornerShape(10.dp))
-                  .background(accentColor.copy(alpha = 0.28f)),
+                Modifier.size(40.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(accentColor.copy(alpha = 0.24f)),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.CleaningServices,
                 contentDescription = "Чистка ТВ",
                 tint = Color.White,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(21.dp),
               )
             }
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = "Чистка ТВ",
                 color = colors.textPrimary,
-                fontSize = 20.sp,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               val subtitle =
-                buildString {
-                  if (snap.frozenCount > 0) append("Заморожено: ${snap.frozenCount}")
-                  else append("Управление ОЗУ и автозагрузкой")
-                  if (state.lastUpdatedLabel.isNotBlank()) append(" • ${state.lastUpdatedLabel}")
+                if (state.lastUpdatedLabel.isNotBlank()) {
+                  "Состояние памяти, накопителя и охлаждения • обновлено ${state.lastUpdatedLabel}"
+                } else {
+                  "Состояние памяти, накопителя и охлаждения Android TV"
                 }
               Text(
                 text = subtitle,
                 color = colors.textSecondary,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
             }
           }
-
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            CleanerHeaderButton(
-              icon = Icons.Rounded.CleaningServices,
-              label = if (state.isCleaningRam) "Очистка…" else "Очистить ОЗУ",
-              contentDescription = "Очистить ОЗУ",
-              enabled = !busy,
-              accentColor = accentColor,
-              isPrimary = true,
-              onClick = onFreeRam,
-              modifier = Modifier.focusRequester(freeRamFocus).testTag("monitor_free_ram_button"),
-            )
-            CleanerHeaderButton(
-              icon = Icons.Rounded.DeleteSweep,
-              label = if (state.isClearingCovers) "…" else "Обложки",
-              contentDescription = "Очистить кэш обложек",
-              enabled = !busy,
-              accentColor = accentColor,
-              onClick = onClearCovers,
-              modifier = Modifier.testTag("monitor_clear_covers_button"),
-            )
-            CleanerHeaderButton(
-              icon = Icons.Rounded.Refresh,
-              label = null,
-              contentDescription = "Обновить",
-              enabled = !busy,
-              accentColor = accentColor,
-              onClick = onRefresh,
-              modifier = Modifier.testTag("monitor_refresh_button"),
-            )
-            CleanerHeaderButton(
-              icon = Icons.Rounded.Close,
-              label = null,
-              contentDescription = "Закрыть",
-              enabled = true,
-              accentColor = accentColor,
-              onClick = onDismiss,
-              modifier = Modifier.testTag("monitor_close_button"),
-            )
-          }
+          Spacer(modifier = Modifier.width(12.dp))
+          StatusBadgeChip(
+            text = ramStatusText,
+            tint = ramBarColor,
+          )
         }
 
-        // 2. Slim single-line Stats Strip (~40dp total height so apps sit HIGH on screen)
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = cardColor,
-          border = BorderStroke(1.dp, borderColor),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-          ) {
-            // RAM meter with progress bar
-            Row(
-              modifier = Modifier.weight(1.55f),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Memory,
-                contentDescription = "ОЗУ",
-                tint = Color(0xFF818CF8),
-                modifier = Modifier.size(16.dp),
-              )
-              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Text(
-                    text = "ОЗУ: ${SystemMonitorService.formatMbSmart(snap.usedRamMb)} / ${SystemMonitorService.formatMbSmart(snap.totalRamMb)}",
-                    color = Color.White,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                  )
-                  Text(
-                    text = "своб. ${SystemMonitorService.formatMbSmart(snap.availRamMb)}",
-                    color = ramBarColor,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                  )
-                }
-                LinearProgressIndicator(
-                  progress = { (snap.usedPercent / 100f).coerceIn(0f, 1f) },
-                  modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                  color = ramBarColor,
-                  trackColor = Color.White.copy(alpha = 0.12f),
-                  strokeCap = StrokeCap.Round,
-                )
-              }
-            }
-
-            InlineStatChip(
-              icon = Icons.Rounded.Speed,
-              tint = Color(0xFF22D3EE),
-              text = snap.cpuPercent?.let { "ЦП $it%" } ?: "${snap.cpuCores} ядра",
-            )
-            InlineStatChip(
-              icon = Icons.Rounded.DeviceThermostat,
-              tint = tempColor,
-              text = tempText,
-            )
-            InlineStatChip(
-              icon = Icons.Rounded.DeleteSweep,
-              tint = Color(0xFFFB923C),
-              text = "Кэш ${SystemMonitorService.formatBytesAsMb(snap.coverCacheBytes)}",
-            )
-          }
-        }
-
-        // 3. Optional single-line result banner
+        // 2. Optional result banner after cleanup
         if (!state.lastResultMessage.isNullOrBlank()) {
           val bannerColor = if (state.lastResultIsWarning) Color(0xFFFBBF24) else Color(0xFF4ADE80)
           Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = bannerColor.copy(alpha = 0.14f),
             border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.42f)),
             modifier = Modifier.fillMaxWidth().testTag("monitor_result_banner"),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -404,12 +282,12 @@ fun SystemMonitorDialog(
                 imageVector = if (state.lastResultIsWarning) Icons.Rounded.Info else Icons.Rounded.CheckCircle,
                 contentDescription = null,
                 tint = bannerColor,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(17.dp),
               )
               Text(
                 text = state.lastResultMessage,
                 color = colors.textPrimary,
-                fontSize = 11.5.sp,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -418,490 +296,450 @@ fun SystemMonitorDialog(
           }
         }
 
-        // 4. Compact Tabs Row (NO search bar, NO sort dropdown, working System toggle only on Autostart when relevant)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
+        // 3. Full-space 2x2 Bento System Health Grid
+        Column(
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           Row(
-            modifier =
-              Modifier.weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.05f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            CleanerTab.entries.forEachIndexed { idx, tab ->
-              val selected = activeTab == tab
-              var tabFocused by remember { mutableStateOf(false) }
-              val tabCount =
-                when (tab) {
-                  CleanerTab.APPS -> snap.apps.size
-                  CleanerTab.AUTOSTART -> visibleAutostart.size
-                }
-              Surface(
-                shape = RoundedCornerShape(9.dp),
-                color =
-                  when {
-                    selected -> accentColor.copy(alpha = 0.34f)
-                    tabFocused -> Color.White.copy(alpha = 0.14f)
-                    else -> Color.Transparent
-                  },
-                border =
-                  when {
-                    tabFocused -> BorderStroke(2.dp, Color.White)
-                    selected -> BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
-                    else -> null
-                  },
-                modifier =
-                  Modifier.weight(1f)
-                    .height(48.dp)
-                    .then(if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier)
-                    .onFocusChanged { tabFocused = it.isFocused }
-                    .onPreviewKeyEvent { keyEvent ->
-                      val k = keyEvent.key
-                      val isSelect =
-                        k == Key.DirectionCenter ||
-                          k == Key.Enter ||
-                          k == Key.NumPadEnter ||
-                          keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                      if (isSelect) {
-                        if (keyEvent.type == KeyEventType.KeyDown &&
-                          keyEvent.nativeKeyEvent.repeatCount == 0
-                        ) {
-                          activeTab = tab
-                        }
-                        true
-                      } else {
-                        false
-                      }
-                    }
-                    .clickable(
-                      interactionSource = remember { MutableInteractionSource() },
-                      indication = null,
-                      onClick = { activeTab = tab },
-                    )
-                    .testTag("cleaner_tab_${tab.name.lowercase(Locale.ROOT)}"),
-              ) {
-                Row(
-                  horizontalArrangement = Arrangement.Center,
-                  verticalAlignment = Alignment.CenterVertically,
-                  modifier = Modifier.padding(horizontal = 8.dp),
-                ) {
-                  Text(
-                    text = tab.label,
-                    color = if (selected || tabFocused) Color.White else colors.textSecondary,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                  )
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(
-                    text = "$tabCount",
-                    color = if (selected) Color.White.copy(alpha = 0.85f) else colors.textSecondary.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                  )
-                }
-              }
-            }
-          }
-
-          if (activeTab == CleanerTab.AUTOSTART && snap.systemAutostartCount > 0) {
-            var sysFocused by remember { mutableStateOf(false) }
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color =
-                when {
-                  showSystemAutostart && sysFocused -> accentColor.copy(alpha = 0.42f)
-                  showSystemAutostart -> accentColor.copy(alpha = 0.24f)
-                  sysFocused -> Color.White.copy(alpha = 0.16f)
-                  else -> Color.White.copy(alpha = 0.06f)
-                },
-              border =
-                BorderStroke(
-                  width = if (sysFocused) 2.dp else 1.dp,
-                  color =
-                    when {
-                      sysFocused -> Color.White
-                      showSystemAutostart -> accentColor.copy(alpha = 0.65f)
-                      else -> borderColor
-                    },
-                ),
-              modifier =
-                Modifier.height(48.dp)
-                  .onFocusChanged { sysFocused = it.isFocused }
-                  .onPreviewKeyEvent { keyEvent ->
-                    val k = keyEvent.key
-                    val isSelect =
-                      k == Key.DirectionCenter ||
-                        k == Key.Enter ||
-                        k == Key.NumPadEnter ||
-                        keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                    if (isSelect) {
-                      if (keyEvent.type == KeyEventType.KeyDown &&
-                        keyEvent.nativeKeyEvent.repeatCount == 0
-                      ) {
-                        showSystemAutostart = !showSystemAutostart
-                      }
-                      true
-                    } else {
-                      false
-                    }
-                  }
-                  .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { showSystemAutostart = !showSystemAutostart },
-                  )
-                  .testTag("cleaner_system_autostart_toggle"),
+            // Card 1: RAM
+            CleanerCardShell(
+              cardColor = cardColor,
+              borderColor = borderColor,
+              modifier = Modifier.weight(1f).fillMaxHeight(),
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                Text(
-                  text =
-                    if (showSystemAutostart) "Системные: Вкл (+${snap.systemAutostartCount})"
-                    else "Системные: Выкл (+${snap.systemAutostartCount})",
-                  color = Color.White,
-                  fontSize = 11.5.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = "ОЗУ",
+                    tint = Color(0xFF818CF8),
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = "Оперативная память (ОЗУ)",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                StatusBadgeChip(text = "${snap.usedPercent}%", tint = ramBarColor)
               }
-            }
-          }
-        }
 
-        // 5. High-placement full-height apps / autostart list (6–8 rows visible on TV!)
-        LazyColumn(
-          state = listState,
-          modifier = Modifier.fillMaxWidth().weight(1f),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-          contentPadding = PaddingValues(top = 2.dp, bottom = 6.dp),
-        ) {
-          if (displayedList.isEmpty()) {
-            item(key = "empty_row") {
-              Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                contentAlignment = Alignment.Center,
-              ) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                   text =
-                    if (activeTab == CleanerTab.AUTOSTART) {
-                      "Сторонних приложений в автозагрузке не найдено"
-                    } else {
-                      "Список приложений пуст"
-                    },
-                  color = colors.textSecondary,
-                  style = MaterialTheme.typography.bodySmall,
+                    "${SystemMonitorService.formatMbSmart(snap.usedRamMb)} / ${SystemMonitorService.formatMbSmart(snap.totalRamMb)}",
+                  color = Color.White,
+                  fontSize = 24.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = "Свободно: ${SystemMonitorService.formatMbSmart(snap.availRamMb)}",
+                  color = ramBarColor,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.SemiBold,
                 )
               }
+
+              LinearProgressIndicator(
+                progress = { (snap.usedPercent / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)),
+                color = ramBarColor,
+                trackColor = Color.White.copy(alpha = 0.12f),
+                strokeCap = StrokeCap.Round,
+              )
+
+              Text(
+                text =
+                  if (snap.isLowMemory) "Нехватка памяти — рекомендуется очистить ОЗУ"
+                  else "Очистка выгружает фоновые приложения и освобождает буферы",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
-          } else {
-            items(
-              items = displayedList,
-              key = { "${activeTab.name}_${it.packageName}" },
-            ) { entry ->
-              CleanerAppRow(
-                entry = entry,
-                cardColor = cardColor,
-                borderColor = borderColor,
-                accentColor = accentColor,
-                onAction = { selectedEntry = entry },
+
+            // Card 2: CPU & Temperature
+            CleanerCardShell(
+              cardColor = cardColor,
+              borderColor = borderColor,
+              modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.DeviceThermostat,
+                    contentDescription = "Процессор и нагрев",
+                    tint = tempColor,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = "Процессор и нагрев",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                StatusBadgeChip(text = tempBadge, tint = tempColor)
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Bottom,
+              ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = tempText,
+                    color = tempColor,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = "Датчик: ${snap.tempSourceLabel}",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = snap.cpuPercent?.let { "$it%" } ?: "—",
+                    color = Color(0xFF22D3EE),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  val abiSuffix = snap.cpuAbi.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                  Text(
+                    text = "${snap.cpuCores} ядра$abiSuffix",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+
+              LinearProgressIndicator(
+                progress = { ((snap.cpuPercent ?: 0) / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)),
+                color = Color(0xFF22D3EE),
+                trackColor = Color.White.copy(alpha = 0.12f),
+                strokeCap = StrokeCap.Round,
+              )
+
+              val modelLabel = snap.deviceModel.ifBlank { "Android TV" }
+              Text(
+                text = "Устройство: $modelLabel",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
+
+          Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            // Card 3: Internal Storage & Caches
+            CleanerCardShell(
+              cardColor = cardColor,
+              borderColor = borderColor,
+              modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Storage,
+                    contentDescription = "Накопитель и кэш",
+                    tint = storageColor,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = "Накопитель и кэш",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                StatusBadgeChip(text = "${snap.storageUsedPercent}%", tint = storageColor)
+              }
+
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.Bottom,
+                ) {
+                  Text(
+                    text =
+                      "${SystemMonitorService.formatBytesGb(snap.storageUsedBytes)} / ${SystemMonitorService.formatBytesGb(snap.storageTotalBytes)}",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = "Своб. ${SystemMonitorService.formatBytesGb(snap.storageFreeBytes)}",
+                    color = storageColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                LinearProgressIndicator(
+                  progress = { (snap.storageUsedPercent / 100f).coerceIn(0f, 1f) },
+                  modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                  color = storageColor,
+                  trackColor = Color.White.copy(alpha = 0.12f),
+                  strokeCap = StrokeCap.Round,
+                )
+              }
+
+              HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+              Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                KeyValueStatLine(
+                  label = "Кэш обложек и превью",
+                  value = SystemMonitorService.formatBytesAsMb(snap.coverCacheBytes),
+                  valueColor = Color(0xFFFB923C),
+                )
+                KeyValueStatLine(
+                  label = "Кэш иконок (сохраняется)",
+                  value = SystemMonitorService.formatBytesAsMb(snap.iconsCacheBytes),
+                  valueColor = colors.textSecondary,
+                )
+              }
+            }
+
+            // Card 4: Network & System Summary
+            CleanerCardShell(
+              cardColor = cardColor,
+              borderColor = borderColor,
+              modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = netIcon,
+                    contentDescription = "Сеть и система",
+                    tint = netColor,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = "Сеть и система",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+                StatusBadgeChip(
+                  text = if (net.isConnected) "Онлайн" else "Офлайн",
+                  tint = netColor,
+                )
+              }
+
+              Text(
+                text = netHeadline,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+
+              HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val linkDetails =
+                  listOfNotNull(
+                    net.ssidOrName?.takeIf { it.isNotBlank() },
+                    net.frequencyLabel,
+                    net.linkSpeedMbps?.let { "$it Мбит/с" },
+                    net.signalQuality,
+                  ).joinToString(" • ").ifBlank { net.transportLabel }
+                KeyValueStatLine(
+                  label = "Подключение",
+                  value = linkDetails,
+                  valueColor = Color.White,
+                )
+                KeyValueStatLine(
+                  label = "Версия Android",
+                  value = snap.androidVersion.ifBlank { "TV" },
+                  valueColor = colors.textPrimary,
+                )
+                KeyValueStatLine(
+                  label = "Время работы ТВ",
+                  value = SystemMonitorService.formatUptime(snap.uptimeMillis),
+                  valueColor = colors.textSecondary,
+                )
+              }
+            }
+          }
         }
 
-        // Subtle single-line footer hint
-        Text(
-          text =
-            when {
-              activeTab == CleanerTab.AUTOSTART ->
-                "OK на приложении — сведения (отключить), закрыть или заморозить для выгрузки при старте ТВ"
-              snap.osRestrictsAppRam ->
-                "Android без root скрывает ОЗУ сторонних программ (доступно только системе) • OK — закрыть / заморозить"
-              else ->
-                "OK на приложении — сведения, закрыть или заморозить • показаны реальные данные ОЗУ процессов"
-            },
-          color = colors.textSecondary,
-          fontSize = 10.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        // 4. Centered Equal-Height Bottom Action Bar
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          CleanerActionButton(
+            icon = Icons.Rounded.CleaningServices,
+            label = if (state.isCleaningRam) "Очистка…" else "Очистить ОЗУ",
+            enabled = !busy,
+            accentColor = accentColor,
+            isPrimary = true,
+            onClick = onFreeRam,
+            modifier =
+              Modifier.weight(1.3f)
+                .focusRequester(freeRamFocus)
+                .testTag("monitor_free_ram_button"),
+          )
+          CleanerActionButton(
+            icon = Icons.Rounded.DeleteSweep,
+            label = if (state.isClearingCovers) "Очистка…" else "Очистить обложки",
+            enabled = !busy,
+            accentColor = accentColor,
+            onClick = onClearCovers,
+            modifier = Modifier.weight(1.25f).testTag("monitor_clear_covers_button"),
+          )
+          CleanerActionButton(
+            icon = Icons.Rounded.Refresh,
+            label = "Обновить",
+            enabled = !busy,
+            accentColor = accentColor,
+            onClick = onRefresh,
+            modifier = Modifier.weight(0.95f).testTag("monitor_refresh_button"),
+          )
+          CleanerActionButton(
+            icon = Icons.Rounded.Close,
+            label = "Закрыть",
+            enabled = true,
+            accentColor = accentColor,
+            onClick = onDismiss,
+            modifier = Modifier.weight(0.95f).testTag("monitor_close_button"),
+          )
+        }
       }
     }
   }
+}
 
-  selectedEntry?.let { entry ->
-    CleanerAppActionDialog(
-      entry = entry,
-      isBusy = state.busyPackage == entry.packageName,
-      accentColor = accentColor,
-      onOpenDetails = {
-        onOpenAppDetails(entry.packageName)
-        selectedEntry = null
-      },
-      onKill = {
-        onKillApp(entry.packageName)
-        selectedEntry = null
-      },
-      onToggleFreeze = {
-        onToggleFreezeApp(entry.packageName)
-        selectedEntry = null
-      },
-      onDismiss = { selectedEntry = null },
+@Composable
+private fun CleanerCardShell(
+  cardColor: Color,
+  borderColor: Color,
+  modifier: Modifier = Modifier,
+  content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = cardColor,
+    border = BorderStroke(1.dp, borderColor),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.SpaceBetween,
+      content = content,
     )
   }
 }
 
 @Composable
-private fun InlineStatChip(
-  icon: ImageVector,
-  tint: Color,
+private fun StatusBadgeChip(
   text: String,
+  tint: Color,
 ) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  Surface(
+    shape = RoundedCornerShape(9.dp),
+    color = tint.copy(alpha = 0.16f),
+    border = BorderStroke(1.dp, tint.copy(alpha = 0.42f)),
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = text,
-      tint = tint,
-      modifier = Modifier.size(15.dp),
-    )
     Text(
       text = text,
-      color = Color.White,
-      fontSize = 11.5.sp,
+      color = tint,
+      style =
+        MaterialTheme.typography.labelMedium.copy(
+          lineHeight = 14.sp,
+          platformStyle = PlatformTextStyle(includeFontPadding = false),
+        ),
+      fontWeight = FontWeight.Bold,
+      maxLines = 1,
+      modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+    )
+  }
+}
+
+@Composable
+private fun KeyValueStatLine(
+  label: String,
+  value: String,
+  valueColor: Color,
+) {
+  val colors = ViturTheme.colors
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = label,
+      color = colors.textSecondary,
+      style = MaterialTheme.typography.labelMedium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f).padding(end = 8.dp),
+    )
+    Text(
+      text = value,
+      color = valueColor,
+      style = MaterialTheme.typography.labelLarge,
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
     )
   }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CleanerAppRow(
-  entry: ManagedAppEntry,
-  cardColor: Color,
-  borderColor: Color,
-  accentColor: Color,
-  onAction: () -> Unit,
-) {
-  val colors = ViturTheme.colors
-  var isFocused by remember { mutableStateOf(false) }
-
-  Surface(
-    shape = RoundedCornerShape(13.dp),
-    color =
-      when {
-        isFocused -> accentColor.copy(alpha = 0.22f)
-        entry.isFrozen -> Color(0xFF0284C7).copy(alpha = 0.11f)
-        else -> cardColor
-      },
-    border =
-      BorderStroke(
-        width = if (isFocused) 2.dp else 1.dp,
-        color =
-          when {
-            isFocused -> Color.White
-            entry.isFrozen -> Color(0xFF38BDF8).copy(alpha = 0.45f)
-            else -> borderColor
-          },
-      ),
-    modifier =
-      Modifier.fillMaxWidth()
-        .onFocusChanged { isFocused = it.isFocused }
-        .combinedClickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onAction,
-          onLongClick = onAction,
-        )
-        .testTag("cleaner_app_${entry.packageName}"),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      AppMiniIcon(packageName = entry.packageName, label = entry.label)
-
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(
-          text = entry.label,
-          color = Color.White,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          when {
-            entry.isFrozen -> StatusPill(text = "заморожено", bg = Color(0xFF0284C7).copy(alpha = 0.30f), fg = Color(0xFF7DD3FC))
-            entry.isForeground -> StatusPill(text = "работает", bg = Color(0xFF16A34A).copy(alpha = 0.30f), fg = Color(0xFF86EFAC))
-            entry.isRunning -> StatusPill(text = "в фоне", bg = Color.White.copy(alpha = 0.14f), fg = Color(0xFFE2E8F0))
-            entry.isSystem -> StatusPill(text = "система", bg = Color.White.copy(alpha = 0.10f), fg = Color(0xFFCBD5E1))
-            else -> StatusPill(text = "установлено", bg = Color(0xFF2563EB).copy(alpha = 0.24f), fg = Color(0xFF93C5FD))
-          }
-          if (entry.hasBootReceiver) {
-            StatusPill(text = "автостарт", bg = Color(0xFFD97706).copy(alpha = 0.26f), fg = Color(0xFFFCD34D))
-          }
-          Text(
-            text = entry.packageName,
-            color = colors.textSecondary,
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-
-      Column(horizontalAlignment = Alignment.End) {
-        when {
-          entry.ramMb != null -> {
-            Text(
-              text = "${entry.ramMb} МБ",
-              color = if (entry.ramMb >= 100) Color(0xFFFBBF24) else Color.White,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "ОЗУ",
-              color = colors.textSecondary,
-              fontSize = 9.5.sp,
-            )
-          }
-          entry.isFrozen -> {
-            Text(
-              text = "Заморожено",
-              color = Color(0xFF7DD3FC),
-              fontSize = 11.5.sp,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = "автовыгрузка",
-              color = colors.textSecondary,
-              fontSize = 9.5.sp,
-            )
-          }
-          entry.isRunning -> {
-            Text(
-              text = "Активно",
-              color = Color(0xFF86EFAC),
-              fontSize = 11.5.sp,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = "в памяти",
-              color = colors.textSecondary,
-              fontSize = 9.5.sp,
-            )
-          }
-          else -> {
-            Text(
-              text = "Скрыто ОС",
-              color = colors.textSecondary,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
-            )
-            Text(
-              text = "OK — меню",
-              color = colors.textSecondary.copy(alpha = 0.7f),
-              fontSize = 9.5.sp,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun StatusPill(text: String, bg: Color, fg: Color) {
-  Surface(
-    shape = RoundedCornerShape(6.dp),
-    color = bg,
-  ) {
-    Text(
-      text = text,
-      color = fg,
-      fontSize = 9.5.sp,
-      fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-    )
-  }
-}
-
-@Composable
-private fun AppMiniIcon(packageName: String, label: String) {
-  val context = LocalContext.current
-  val bitmap by
-    produceState<ImageBitmap?>(initialValue = CleanerIconCache.get(packageName), packageName) {
-      if (value != null) return@produceState
-      value =
-        withContext(Dispatchers.IO) {
-          runCatching {
-            val drawable = context.packageManager.getApplicationIcon(packageName)
-            drawableToSmallBitmap(drawable, 64).asImageBitmap().also {
-              CleanerIconCache.put(packageName, it)
-            }
-          }.getOrNull()
-        }
-    }
-
-  val icon = bitmap
-  if (icon != null) {
-    Image(
-      bitmap = icon,
-      contentDescription = label,
-      modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
-    )
-  } else {
-    Box(
-      modifier =
-        Modifier.size(34.dp)
-          .clip(RoundedCornerShape(9.dp))
-          .background(Color.White.copy(alpha = 0.10f)),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = label.take(1).uppercase(Locale.getDefault()).ifBlank { "?" },
-        color = Color.White,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-      )
-    }
-  }
-}
-
-private fun drawableToSmallBitmap(drawable: Drawable, sizePx: Int): Bitmap {
-  if (drawable is BitmapDrawable && drawable.bitmap != null) {
-    return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
-  }
-  val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-  val canvas = Canvas(bmp)
-  drawable.setBounds(0, 0, canvas.width, canvas.height)
-  drawable.draw(canvas)
-  return bmp
-}
-
-@Composable
-private fun CleanerHeaderButton(
+private fun CleanerActionButton(
   icon: ImageVector,
-  label: String?,
-  contentDescription: String,
+  label: String,
   enabled: Boolean,
   accentColor: Color,
   onClick: () -> Unit,
@@ -915,6 +753,7 @@ private fun CleanerHeaderButton(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minWidth = 112.dp, minHeight = 48.dp)
         .height(48.dp)
         .onFocusChanged { isFocused = it.isFocused }
         .onPreviewKeyEvent { keyEvent ->
@@ -939,241 +778,48 @@ private fun CleanerHeaderButton(
           indication = null,
           onClick = { latestOnClick() },
         ),
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(14.dp),
     color =
       when {
         !enabled -> Color.White.copy(alpha = 0.06f)
         active -> accentColor
-        isPrimary -> accentColor.copy(alpha = 0.85f)
-        else -> Color.White.copy(alpha = 0.10f)
+        isPrimary -> accentColor.copy(alpha = 0.86f)
+        else -> Color.White.copy(alpha = 0.11f)
       },
     border =
       BorderStroke(
-        width = if (active) 2.dp else 1.dp,
-        color = if (active) Color.White else Color.White.copy(alpha = 0.16f),
+        width = if (active) 2.dp else 1.2.dp,
+        color = if (active) Color.White else Color.White.copy(alpha = 0.22f),
       ),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = if (label != null) 12.dp else 13.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
+    Box(
+      modifier = Modifier.fillMaxHeight(),
+      contentAlignment = Alignment.Center,
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = contentDescription,
-        tint = if (enabled) Color.White else Color.White.copy(alpha = 0.4f),
-        modifier = Modifier.size(18.dp),
-      )
-      if (!label.isNullOrBlank()) {
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text = label,
-          color = if (enabled) Color.White else Color.White.copy(alpha = 0.4f),
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun CleanerAppActionDialog(
-  entry: ManagedAppEntry,
-  isBusy: Boolean,
-  accentColor: Color,
-  onOpenDetails: () -> Unit,
-  onKill: () -> Unit,
-  onToggleFreeze: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  val colors = ViturTheme.colors
-  val isProtected = entry.isSelf || SystemMonitorService.isProtectedPackage(entry.packageName)
-  val firstFocus = remember { FocusRequester() }
-  LaunchedEffect(Unit) {
-    delay(80L)
-    runCatching { firstFocus.requestFocus() }
-  }
-
-  ViturDialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
-      modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.9f).testTag("cleaner_app_action_dialog"),
-      shape = RoundedCornerShape(20.dp),
-      color = Color(0xF512161F),
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-    ) {
-      Column(
-        modifier = Modifier.padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          AppMiniIcon(packageName = entry.packageName, label = entry.label)
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = entry.label,
-              color = Color.White,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = entry.packageName,
-              color = colors.textSecondary,
-              fontSize = 11.sp,
-              fontFamily = FontFamily.Monospace,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-
-        ActionOptionRow(
-          icon = Icons.Rounded.Settings,
-          title = "Сведения (Остановить / Отключить)",
-          subtitle = "Системный экран для полной остановки, отключения или очистки кэша",
-          tint = accentColor,
-          enabled = true,
-          onClick = onOpenDetails,
-          modifier = Modifier.focusRequester(firstFocus).testTag("cleaner_action_details"),
-        )
-
-        ActionOptionRow(
-          icon = Icons.Rounded.PowerSettingsNew,
-          title = "Закрыть (выгрузить из ОЗУ)",
-          subtitle =
-            if (isProtected) "Защищённый системный пакет"
-            else "Двойная команда выгрузки фоновых процессов приложения",
-          tint = Color(0xFFF87171),
-          enabled = !isProtected && !isBusy,
-          onClick = onKill,
-          modifier = Modifier.testTag("cleaner_action_kill"),
-        )
-
-        ActionOptionRow(
-          icon = Icons.Rounded.AcUnit,
-          title = if (entry.isFrozen) "Разморозить приложение" else "Заморозить в авточистке",
-          subtitle =
-            if (isProtected) "Нельзя заморозить защищённый системный пакет"
-            else "Автовыгрузка при старте ТВ, запуске Vitur и очистке ОЗУ",
-          tint = Color(0xFF38BDF8),
-          enabled = !isProtected && !isBusy,
-          onClick = onToggleFreeze,
-          modifier = Modifier.testTag("cleaner_action_freeze"),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-          horizontalArrangement = Arrangement.End,
-        ) {
-          CleanerHeaderButton(
-            icon = Icons.Rounded.Close,
-            label = "Отмена",
-            contentDescription = "Отмена",
-            enabled = true,
-            accentColor = accentColor,
-            onClick = onDismiss,
-            modifier = Modifier.testTag("cleaner_action_cancel"),
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun ActionOptionRow(
-  icon: ImageVector,
-  title: String,
-  subtitle: String,
-  tint: Color,
-  enabled: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val colors = ViturTheme.colors
-  var isFocused by remember { mutableStateOf(false) }
-  val latestEnabled by rememberUpdatedState(enabled)
-  val latestOnClick by rememberUpdatedState(onClick)
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color =
-      when {
-        !enabled -> Color.White.copy(alpha = 0.04f)
-        isFocused -> tint.copy(alpha = 0.22f)
-        else -> Color.White.copy(alpha = 0.08f)
-      },
-    border =
-      BorderStroke(
-        width = if (isFocused && enabled) 2.dp else 1.dp,
-        color = if (isFocused && enabled) Color.White else Color.White.copy(alpha = 0.12f),
-      ),
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .onFocusChanged { isFocused = it.isFocused }
-        .onPreviewKeyEvent { keyEvent ->
-          val k = keyEvent.key
-          val isSelect =
-            k == Key.DirectionCenter ||
-              k == Key.Enter ||
-              k == Key.NumPadEnter ||
-              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (latestEnabled && isSelect) {
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-              latestOnClick()
-            }
-            true
-          } else {
-            false
-          }
-        }
-        .clickable(
-          enabled = enabled,
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = { latestOnClick() },
-        ),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Box(
-        modifier =
-          Modifier.size(34.dp)
-            .clip(CircleShape)
-            .background(tint.copy(alpha = if (enabled) 0.18f else 0.08f)),
-        contentAlignment = Alignment.Center,
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
       ) {
         Icon(
           imageVector = icon,
-          contentDescription = title,
-          tint = if (enabled) tint else colors.textSecondary,
+          contentDescription = label,
+          tint = if (enabled) Color.White else Color.White.copy(alpha = 0.4f),
           modifier = Modifier.size(18.dp),
         )
-      }
-      Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = title,
-          color = if (enabled) Color.White else colors.textSecondary,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-          text = subtitle,
-          color = colors.textSecondary,
-          fontSize = 10.5.sp,
-          maxLines = 2,
+          text = label,
+          color = if (enabled) Color.White else Color.White.copy(alpha = 0.4f),
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              lineHeight = 16.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
         )
       }
     }

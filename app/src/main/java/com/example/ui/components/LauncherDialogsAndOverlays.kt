@@ -137,10 +137,12 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -618,6 +620,7 @@ fun AppContextMenuDialog(
               )
             }
           }
+          Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
@@ -846,7 +849,11 @@ fun AddFavoriteDialog(
             text = "Добавить в избранное",
             color = colors.textPrimary,
             style = MaterialTheme.typography.headlineMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
+          Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
@@ -1138,7 +1145,6 @@ fun SettingsDialog(
   onRequestTvPermission: () -> Unit,
   onOpenHomeSettings: () -> Unit,
   onPreviewNavSound: (Int) -> Unit = {},
-  onOpenNetworkDiagnostics: () -> Unit = {},
   onSave: (
     autoplayPreviews: Boolean,
     showTrailers: Boolean,
@@ -1188,8 +1194,17 @@ fun SettingsDialog(
             text = "Настройки Vitur TV",
             color = colors.textPrimary,
             style = MaterialTheme.typography.headlineMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
+          Spacer(modifier = Modifier.width(12.dp))
+          IconPillButton(
+            icon = Icons.Rounded.Close,
+            label = "Закрыть",
+            onClick = onDismiss,
+            modifier = Modifier.testTag("settings_close_button"),
+          )
         }
 
         Surface(
@@ -1332,16 +1347,6 @@ fun SettingsDialog(
           }
         }
 
-        SettingClickableItem(
-          title = "Проверка сети и статуса камер",
-          value = "Скорость Wi-Fi/Ethernet, пинг и доступность камер",
-          hint = "Нажмите OK для диагностики",
-          icon = Icons.Rounded.NetworkCheck,
-          actionLabel = "Открыть (OK)",
-          onClick = onOpenNetworkDiagnostics,
-          modifier = Modifier.testTag("settings_network_diagnostics_row"),
-        )
-
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = colors.surfaceGlass,
@@ -1407,7 +1412,7 @@ fun SettingsDialog(
             onClick = {
               onSave(autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, navSoundVolume, maxPreviews)
             },
-            modifier = Modifier.testTag("settings_save_button"),
+            modifier = Modifier.widthIn(min = 210.dp).testTag("settings_save_button"),
           )
         }
       }
@@ -1466,6 +1471,7 @@ fun WeatherSettingsDialog(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
@@ -1487,8 +1493,11 @@ fun WeatherSettingsDialog(
               text = "Прогноз погоды",
               color = colors.textPrimary,
               style = MaterialTheme.typography.headlineMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
+          Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
@@ -1535,7 +1544,7 @@ fun WeatherSettingsDialog(
             label = "Сохранить",
             primary = true,
             onClick = { onSave(city, showWeather, animated, newYear) },
-            modifier = Modifier.testTag("weather_settings_save_button"),
+            modifier = Modifier.widthIn(min = 210.dp).testTag("weather_settings_save_button"),
           )
         }
       }
@@ -1609,6 +1618,7 @@ fun CameraSettingsDialog(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
@@ -1630,8 +1640,11 @@ fun CameraSettingsDialog(
               text = "Настройки камеры",
               color = colors.textPrimary,
               style = MaterialTheme.typography.headlineMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
+          Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
@@ -1682,7 +1695,7 @@ fun CameraSettingsDialog(
             label = "Сохранить",
             primary = true,
             onClick = { onSave(disable, replaceCarousel) },
-            modifier = Modifier.testTag("camera_settings_save_button"),
+            modifier = Modifier.widthIn(min = 210.dp).testTag("camera_settings_save_button"),
           )
         }
       }
@@ -1805,6 +1818,7 @@ fun CameraSelectionDialog(
               style = MaterialTheme.typography.bodySmall,
             )
           }
+          Spacer(modifier = Modifier.width(12.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconPillButton(
               icon = Icons.Rounded.Refresh,
@@ -2371,6 +2385,7 @@ fun CameraReorderDialog(
               )
             }
           }
+          Spacer(modifier = Modifier.width(12.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconPillButton(
               icon = Icons.Rounded.Refresh,
@@ -2929,6 +2944,7 @@ fun HdmiInputConfigDialog(
               style = MaterialTheme.typography.bodySmall,
             )
           }
+          Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
@@ -3979,6 +3995,7 @@ private fun PermissionStatusPillButton(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.045f * focusProgressState.value
@@ -4008,7 +4025,7 @@ private fun PermissionStatusPillButton(
     border = BorderStroke(width = 1.5.dp, color = baseBorder),
   ) {
     Box(
-      modifier = Modifier.fillMaxHeight().background(bgBrush),
+      modifier = Modifier.defaultMinSize(minWidth = 128.dp).fillMaxHeight().background(bgBrush),
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
@@ -4021,8 +4038,8 @@ private fun PermissionStatusPillButton(
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
@@ -4031,11 +4048,14 @@ private fun PermissionStatusPillButton(
           tint = Color.White,
           modifier = Modifier.size(18.dp),
         )
-        Spacer(modifier = Modifier.width(8.dp))
         Text(
           text = label,
           color = Color.White,
-          style = MaterialTheme.typography.labelLarge,
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              lineHeight = 16.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           softWrap = false,
@@ -4085,6 +4105,7 @@ private fun DialogPillButton(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.04f * focusProgressState.value
@@ -4117,7 +4138,7 @@ private fun DialogPillButton(
     border = BorderStroke(width = 1.2.dp, color = baseBorder),
   ) {
     Box(
-      modifier = Modifier.fillMaxHeight().background(bgBrush),
+      modifier = Modifier.defaultMinSize(minWidth = 128.dp).fillMaxHeight().background(bgBrush),
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
@@ -4132,8 +4153,8 @@ private fun DialogPillButton(
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         val resolvedIcon = icon ?: if (primary) Icons.Rounded.Check else null
@@ -4142,9 +4163,8 @@ private fun DialogPillButton(
             imageVector = resolvedIcon,
             contentDescription = null,
             tint = if (active) Color.White else colors.glowAccent,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(18.dp),
           )
-          Spacer(modifier = Modifier.width(6.dp))
         }
         Text(
           text = label,
@@ -4155,7 +4175,11 @@ private fun DialogPillButton(
               accentOutline -> colors.glowAccent
               else -> colors.textPrimary
             },
-          style = MaterialTheme.typography.labelLarge,
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              lineHeight = 16.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
           fontWeight = if (active || primary) FontWeight.Bold else FontWeight.SemiBold,
           maxLines = 1,
           softWrap = false,
@@ -4666,15 +4690,21 @@ internal fun IconPillButton(
     )
   val bgBrush =
     remember(colors) {
-      Brush.horizontalGradient(listOf(colors.surfaceGlassStrong, colors.surfaceGlass))
+      Brush.horizontalGradient(
+        listOf(
+          colors.surfaceGlassStrong.copy(alpha = 0.94f),
+          colors.surfaceGlass.copy(alpha = 0.88f),
+        )
+      )
     }
 
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.05f * focusProgressState.value
+          val s = 1f + 0.045f * focusProgressState.value
           scaleX = s
           scaleY = s
         }
@@ -4698,10 +4728,10 @@ internal fun IconPillButton(
         ),
     shape = RoundedCornerShape(14.dp),
     color = Color.Transparent,
-    border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
+    border = BorderStroke(width = 1.2.dp, color = Color.White.copy(alpha = 0.22f)),
   ) {
     Box(
-      modifier = Modifier.fillMaxHeight().background(bgBrush),
+      modifier = Modifier.defaultMinSize(minWidth = 128.dp).fillMaxHeight().background(bgBrush),
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
@@ -4709,13 +4739,13 @@ internal fun IconPillButton(
         cornerRadius = 14.dp,
         accentColor = colors.glowAccent,
         borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
+        borderWidth = 2.8.dp,
         focusFillColor = colors.pillGradientStart.copy(alpha = 0.48f),
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
@@ -4724,11 +4754,14 @@ internal fun IconPillButton(
           tint = if (active) Color.White else colors.textPrimary,
           modifier = Modifier.size(18.dp),
         )
-        Spacer(modifier = Modifier.width(6.dp))
         Text(
           text = label,
           color = if (active) Color.White else colors.textPrimary,
-          style = MaterialTheme.typography.labelMedium,
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              lineHeight = 16.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
           fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
           maxLines = 1,
           softWrap = false,
@@ -4916,19 +4949,24 @@ fun AppearanceDialog(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column {
+          Column(modifier = Modifier.weight(1f)) {
             Text(
               text = "Оформление интерфейса",
               color = colors.textPrimary,
               style = MaterialTheme.typography.headlineMedium,
               fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
             Text(
               text = "Выберите визуальную тему оформления Vitur TV",
               color = colors.textSecondary,
               style = MaterialTheme.typography.bodyMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
+          Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 

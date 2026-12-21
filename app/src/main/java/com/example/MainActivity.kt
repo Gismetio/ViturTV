@@ -497,8 +497,18 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             state.activeTab == LauncherTab.HOME &&
               !isSettingsMenuOpen &&
               !state.isSettingsOpen &&
+              !state.isWeatherSettingsOpen &&
+              !state.isCameraSettingsOpen &&
+              !state.isCameraSelectionOpen &&
+              !state.isCameraReorderOpen &&
               !state.isAppearanceOpen &&
-              !state.isThemesOpen
+              !state.isThemesOpen &&
+              !state.isAboutOpen &&
+              !state.diagnostics.isOpen &&
+              !state.systemMonitor.isOpen &&
+              !state.yandexSmartHome.isOpen &&
+              !state.isCameraFullscreen &&
+              state.fullscreenPreview == null
           MacOsWallpaperBackdrop(
             modeId = state.settings.macOsWallpaperMode,
             staticPresetId = state.settings.macOsStaticWallpaperId,
@@ -765,7 +775,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onRequestTvPermission = viewModel::requestTvListingsAccess,
           onOpenHomeSettings = viewModel::openHomeSettings,
           onPreviewNavSound = viewModel::previewNavSound,
-          onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
           onSave = viewModel::saveSettings,
           onDismiss = viewModel::closeSettings,
         )
@@ -914,9 +923,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onRefresh = viewModel::refreshSystemMonitor,
           onFreeRam = viewModel::freeBackgroundRam,
           onClearCovers = viewModel::clearCoverCacheKeepIcons,
-          onKillApp = viewModel::killSingleApp,
-          onToggleFreezeApp = viewModel::toggleFreezeApp,
-          onOpenAppDetails = viewModel::openAppSystemDetails,
           onDismiss = viewModel::closeSystemMonitor,
         )
       }

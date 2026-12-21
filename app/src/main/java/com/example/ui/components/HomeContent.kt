@@ -1575,7 +1575,7 @@ fun HomeDashboardContent(
                   isCompact = isCompact,
                   isSplitCompact = true,
                   onNavigateRight = { enterYandexTick++ },
-                  modifier = Modifier.weight(0.47f),
+                  modifier = Modifier.weight(0.47f).fillMaxHeight(),
                 )
                 HomeYandexSmartHomePanel(
                   state = state.yandexSmartHome,
