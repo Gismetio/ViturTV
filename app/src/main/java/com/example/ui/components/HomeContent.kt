@@ -307,7 +307,7 @@ fun SettingsMenuOverlay(
         SettingsMenuEntry("menu_themes", Icons.Rounded.DashboardCustomize, "Темы", onClick = onOpenThemes),
         SettingsMenuEntry("menu_wallpaper", Icons.Rounded.Wallpaper, "Обои", onClick = onOpenWallpaper),
         SettingsMenuEntry("menu_network_diagnostics", Icons.Rounded.NetworkCheck, "Сеть и камеры", onClick = onOpenNetworkDiagnostics),
-        SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Память и система", onClick = onOpenSystemMonitor),
+        SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Чистка ТВ", onClick = onOpenSystemMonitor),
         SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
         SettingsMenuEntry("menu_appearance", Icons.Rounded.Palette, "Оформление", onClick = onOpenAppearance),
         SettingsMenuEntry("menu_android_settings", Icons.Rounded.Tv, "Настройки Андроид", onClick = onOpenSystemSettings),

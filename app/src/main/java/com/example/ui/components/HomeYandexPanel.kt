@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -22,15 +21,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CoffeeMaker
 import androidx.compose.material.icons.rounded.DevicesOther
@@ -39,10 +35,8 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -57,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,6 +70,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,9 +114,9 @@ fun HomeYandexSmartHomePanel(
     }
   val cardColor =
     when {
-      isMacOs -> Color(0x781A2236)
-      isPsStyle -> Color(0x6610244E)
-      else -> colors.surfaceElevated.copy(alpha = 0.65f)
+      isMacOs -> Color(0x881A2236)
+      isPsStyle -> Color(0x7010244E)
+      else -> colors.surfaceElevated.copy(alpha = 0.72f)
     }
   val borderColor =
     when {
@@ -131,6 +128,11 @@ fun HomeYandexSmartHomePanel(
       isMacOs -> Color(0xFF8B5CF6)
       isPsStyle -> Color(0xFF60A5FA)
       else -> colors.glowAccent
+    }
+
+  val visibleDevices =
+    remember(state.devices) {
+      state.devices.filterNot { it.isPassiveYandexStation() }
     }
 
   val primaryFocusRequester = remember { FocusRequester() }
@@ -158,17 +160,8 @@ fun HomeYandexSmartHomePanel(
     }
   }
 
-  val filteredDevices =
-    remember(state.devices, state.selectedRoomId) {
-      if (state.selectedRoomId == null) state.devices
-      else state.devices.filter { it.roomId == state.selectedRoomId }
-    }
-  val columnCount = if (isSplitMode || isCompact) 2 else 3
-  val deviceRows =
-    remember(filteredDevices, columnCount) { filteredDevices.chunked(columnCount) }
-
-  val hasScenarios = state.hasToken && state.scenarios.isNotEmpty()
-  val hasRoomFilters = state.hasToken && state.rooms.size > 1
+  val focusFirstDevice = state.hasToken && visibleDevices.isNotEmpty()
+  val activeCount = remember(visibleDevices) { visibleDevices.count { it.isOn } }
 
   Surface(
     modifier =
@@ -191,24 +184,29 @@ fun HomeYandexSmartHomePanel(
     Column(
       modifier =
         Modifier.fillMaxSize()
-          .padding(horizontal = if (isSplitMode) 12.dp else 14.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+          .padding(
+            start = if (isSplitMode) 10.dp else 14.dp,
+            end = if (isSplitMode) 10.dp else 14.dp,
+            top = 4.dp,
+            bottom = if (isSplitMode) 10.dp else 12.dp,
+          ),
+      verticalArrangement = Arrangement.spacedBy(if (isSplitMode) 4.dp else 8.dp),
     ) {
-      // Header bar with Refresh and Open/Settings buttons
+      // Compact single-line header: icon + title + status chip on left, Refresh & Expand on right
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f).padding(start = 2.dp),
         ) {
           Box(
             modifier =
-              Modifier.size(32.dp)
-                .clip(CircleShape)
+              Modifier.size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(accentColor.copy(alpha = 0.22f)),
             contentAlignment = Alignment.Center,
           ) {
@@ -216,53 +214,63 @@ fun HomeYandexSmartHomePanel(
               imageVector = Icons.Rounded.Home,
               contentDescription = "Умный дом Яндекс",
               tint = accentColor,
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.size(16.dp),
             )
           }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Умный дом",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            val subtitle =
+          Text(
+            text = "Умный дом",
+            color = colors.textPrimary,
+            fontSize = if (isSplitMode) 14.sp else 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (state.hasToken) {
+            val statusText =
               when {
-                !state.hasToken -> "Нужно подключить аккаунт"
-                state.isLoading && state.devices.isEmpty() -> "Загрузка устройств…"
-                state.statusIsError && !state.statusMessage.isNullOrBlank() -> "Ошибка обновления"
-                state.lastUpdatedLabel.isNotBlank() ->
-                  "Устройств: ${state.devices.size} • ${state.lastUpdatedLabel}"
-                else -> "Устройств: ${state.devices.size}"
+                state.isLoading && visibleDevices.isEmpty() -> "Загрузка…"
+                state.statusIsError && !state.statusMessage.isNullOrBlank() -> "Ошибка"
+                activeCount > 0 -> "Вкл: $activeCount/${visibleDevices.size}"
+                else -> "${visibleDevices.size} устр."
               }
-            Text(
-              text = subtitle,
-              color =
-                if (state.statusIsError && state.hasToken) Color(0xFFF87171)
-                else colors.textSecondary,
-              fontSize = 10.5.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            val statusTint =
+              when {
+                state.statusIsError -> Color(0xFFF87171)
+                activeCount > 0 -> Color(0xFF4ADE80)
+                else -> colors.textSecondary
+              }
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = statusTint.copy(alpha = 0.14f),
+              border = BorderStroke(1.dp, statusTint.copy(alpha = 0.30f)),
+            ) {
+              Text(
+                text = statusText,
+                color = statusTint,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
           }
         }
 
         Row(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           if (state.hasToken) {
-            HomeYandexActionPill(
+            HomeYandexHeaderIconButton(
               icon = Icons.Rounded.Refresh,
               label = if (isSplitMode) null else "Обновить",
               contentDescription = "Обновить устройства",
               enabled = !state.isLoading,
               accentColor = accentColor,
+              isLoading = state.isLoading,
               onClick = onRefresh,
               modifier =
-                Modifier.focusRequester(primaryFocusRequester)
+                (if (!focusFirstDevice) Modifier.focusRequester(primaryFocusRequester) else Modifier)
                   .onPreviewKeyEvent { keyEvent ->
                     if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (keyEvent.key) {
@@ -271,7 +279,7 @@ fun HomeYandexSmartHomePanel(
                         true
                       }
                       Key.DirectionLeft -> {
-                        if (onNavigateLeft != null) {
+                        if (!focusFirstDevice && onNavigateLeft != null) {
                           onNavigateLeft()
                           true
                         } else {
@@ -279,7 +287,7 @@ fun HomeYandexSmartHomePanel(
                         }
                       }
                       Key.DirectionDown -> {
-                        if (!hasScenarios && !hasRoomFilters && deviceRows.isEmpty()) {
+                        if (visibleDevices.isEmpty()) {
                           onNavigateDown()
                           true
                         } else {
@@ -292,7 +300,7 @@ fun HomeYandexSmartHomePanel(
                   .testTag("home_yandex_refresh_button"),
             )
           }
-          HomeYandexActionPill(
+          HomeYandexHeaderIconButton(
             icon = if (state.hasToken) Icons.Rounded.OpenInFull else Icons.Rounded.Key,
             label = if (!state.hasToken) "Подключить" else if (isSplitMode) null else "Открыть",
             contentDescription = if (state.hasToken) "Открыть панель Яндекса" else "Подключить Яндекс",
@@ -318,7 +326,7 @@ fun HomeYandexSmartHomePanel(
                       }
                     }
                     Key.DirectionDown -> {
-                      if (!state.hasToken || (!hasScenarios && !hasRoomFilters && deviceRows.isEmpty())) {
+                      if (!state.hasToken || visibleDevices.isEmpty()) {
                         onNavigateDown()
                         true
                       } else {
@@ -341,30 +349,32 @@ fun HomeYandexSmartHomePanel(
           ) {
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.padding(10.dp),
             ) {
               Icon(
                 imageVector = Icons.Rounded.Key,
                 contentDescription = null,
                 tint = accentColor,
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(28.dp),
               )
               Text(
-                text = "Войдите в Яндекс Умный дом",
+                text = "Подключите Яндекс Умный дом",
                 color = colors.textPrimary,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
               )
               Text(
-                text = "Нажмите «Подключить», чтобы вывести устройства и сценарии прямо сюда",
+                text = "Нажмите «Подключить», чтобы управлять устройствами здесь",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
               )
             }
           }
         }
-        state.isLoading && state.devices.isEmpty() -> {
+        state.isLoading && visibleDevices.isEmpty() -> {
           Box(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
@@ -372,11 +382,11 @@ fun HomeYandexSmartHomePanel(
             CircularProgressIndicator(
               color = accentColor,
               strokeWidth = 2.5.dp,
-              modifier = Modifier.size(30.dp),
+              modifier = Modifier.size(28.dp),
             )
           }
         }
-        state.devices.isEmpty() && state.statusIsError -> {
+        visibleDevices.isEmpty() && state.statusIsError -> {
           Box(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
@@ -384,171 +394,120 @@ fun HomeYandexSmartHomePanel(
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(6.dp),
-              modifier = Modifier.padding(12.dp),
+              modifier = Modifier.padding(10.dp),
             ) {
               Icon(
                 imageVector = Icons.Rounded.ErrorOutline,
                 contentDescription = null,
                 tint = Color(0xFFF87171),
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(26.dp),
               )
               Text(
                 text = state.statusMessage ?: "Не удалось загрузить устройства",
                 color = colors.textPrimary,
                 style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
             }
           }
         }
+        visibleDevices.isEmpty() -> {
+          Box(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "Нет подключённых устройств",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.labelMedium,
+            )
+          }
+        }
         else -> {
-          if (hasScenarios) {
-            LazyRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              contentPadding = PaddingValues(vertical = 1.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              itemsIndexed(state.scenarios, key = { _, s -> s.id }) { idx, scenario ->
-                val running = state.runningScenarioId == scenario.id
-                HomeYandexScenarioChip(
-                  label = if (running) "Запуск…" else scenario.name,
-                  enabled = state.runningScenarioId == null,
-                  accentColor = accentColor,
-                  onClick = { onRunScenario(scenario) },
-                  modifier =
-                    Modifier.onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (keyEvent.key) {
-                          Key.DirectionLeft -> {
-                            if (idx == 0 && onNavigateLeft != null) {
-                              onNavigateLeft()
-                              true
-                            } else {
-                              false
-                            }
-                          }
-                          Key.DirectionDown -> {
-                            if (!hasRoomFilters && deviceRows.isEmpty()) {
-                              onNavigateDown()
-                              true
-                            } else {
-                              false
-                            }
-                          }
-                          else -> false
-                        }
-                      }
-                      .testTag("home_yandex_scenario_${scenario.id}"),
-                )
-              }
+          val deviceCount = visibleDevices.size
+          val useVerticalTiles = !isSplitMode && deviceCount <= 4
+          val columnCount =
+            when {
+              isSplitMode && deviceCount == 1 -> 1
+              isSplitMode && deviceCount in 5..6 -> 3
+              isSplitMode -> 2
+              deviceCount <= 2 -> deviceCount.coerceAtLeast(1)
+              deviceCount <= 4 -> deviceCount
+              deviceCount <= 8 -> 4
+              else -> 3
             }
-          }
+          val rows = remember(visibleDevices, columnCount) { visibleDevices.chunked(columnCount) }
+          val shouldFillHeight = rows.size <= 2
+          val gap = if (isSplitMode) 8.dp else 10.dp
 
-          if (hasRoomFilters) {
-            LazyRow(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              contentPadding = PaddingValues(vertical = 1.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              item(key = "room_all") {
-                HomeYandexRoomChip(
-                  label = "Все (${state.devices.size})",
-                  selected = state.selectedRoomId == null,
-                  accentColor = accentColor,
-                  onClick = { onSelectRoom(null) },
-                  modifier =
-                    Modifier.onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type == KeyEventType.KeyDown &&
-                          keyEvent.key == Key.DirectionLeft &&
-                          onNavigateLeft != null
-                        ) {
-                          onNavigateLeft()
-                          true
-                        } else {
-                          false
-                        }
-                      }
-                      .testTag("home_yandex_room_all"),
-                )
-              }
-              itemsIndexed(state.rooms, key = { _, r -> r.id }) { _, room ->
-                HomeYandexRoomChip(
-                  label = room.name,
-                  selected = state.selectedRoomId == room.id,
-                  accentColor = accentColor,
-                  onClick = { onSelectRoom(room.id) },
-                  modifier = Modifier.testTag("home_yandex_room_${room.id}"),
-                )
-              }
-            }
-          }
-
-          if (deviceRows.isEmpty()) {
-            Box(
-              modifier = Modifier.weight(1f).fillMaxWidth(),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = "В выбранной комнате нет устройств",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelMedium,
-              )
-            }
-          } else {
-            Column(
-              modifier =
-                Modifier.weight(1f)
-                  .fillMaxWidth()
-                  .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              deviceRows.forEachIndexed { rowIdx, rowItems ->
-                val isLastRow = rowIdx == deviceRows.lastIndex
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  rowItems.forEachIndexed { colIdx, device ->
-                    HomeYandexDeviceCard(
-                      device = device,
-                      isBusy = state.busyDeviceIds.contains(device.id),
-                      isSplitMode = isSplitMode,
-                      accentColor = accentColor,
-                      cardColor = cardColor,
-                      borderColor = borderColor,
-                      onToggle = { onToggleDevice(device) },
-                      onChangeBrightness = { next -> onChangeBrightness(device, next) },
-                      modifier =
-                        Modifier.weight(1f)
-                          .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (keyEvent.key) {
-                              Key.DirectionLeft -> {
-                                if (colIdx == 0 && onNavigateLeft != null) {
-                                  onNavigateLeft()
-                                  true
-                                } else {
-                                  false
-                                }
+          Column(
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxWidth()
+                .then(
+                  if (shouldFillHeight) Modifier
+                  else Modifier.verticalScroll(rememberScrollState())
+                ),
+            verticalArrangement = Arrangement.spacedBy(gap),
+          ) {
+            rows.forEachIndexed { rowIdx, rowItems ->
+              val isLastRow = rowIdx == rows.lastIndex
+              Row(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .then(
+                      if (shouldFillHeight) Modifier.weight(1f)
+                      else Modifier.height(if (isSplitMode) 74.dp else 88.dp)
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+              ) {
+                rowItems.forEachIndexed { colIdx, device ->
+                  val isFirstDevice = rowIdx == 0 && colIdx == 0
+                  HomeYandexDeviceTile(
+                    device = device,
+                    isBusy = state.busyDeviceIds.contains(device.id),
+                    isVerticalTile = useVerticalTiles,
+                    isDense = isSplitMode && columnCount >= 3,
+                    accentColor = accentColor,
+                    cardColor = cardColor,
+                    borderColor = borderColor,
+                    onToggle = { onToggleDevice(device) },
+                    modifier =
+                      Modifier.weight(1f)
+                        .fillMaxHeight()
+                        .then(
+                          if (isFirstDevice) Modifier.focusRequester(primaryFocusRequester)
+                          else Modifier
+                        )
+                        .onPreviewKeyEvent { keyEvent ->
+                          if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                          when (keyEvent.key) {
+                            Key.DirectionLeft -> {
+                              if (colIdx == 0 && onNavigateLeft != null) {
+                                onNavigateLeft()
+                                true
+                              } else {
+                                false
                               }
-                              Key.DirectionDown -> {
-                                if (isLastRow) {
-                                  onNavigateDown()
-                                  true
-                                } else {
-                                  false
-                                }
-                              }
-                              else -> false
                             }
+                            Key.DirectionDown -> {
+                              if (isLastRow) {
+                                onNavigateDown()
+                                true
+                              } else {
+                                false
+                              }
+                            }
+                            else -> false
                           }
-                          .testTag("home_yandex_device_${device.id}"),
-                    )
-                  }
-                  repeat(columnCount - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                  }
+                        }
+                        .testTag("home_yandex_device_${device.id}"),
+                  )
+                }
+                repeat(columnCount - rowItems.size) {
+                  Spacer(modifier = Modifier.weight(1f))
                 }
               }
             }
@@ -560,7 +519,7 @@ fun HomeYandexSmartHomePanel(
 }
 
 @Composable
-private fun HomeYandexActionPill(
+private fun HomeYandexHeaderIconButton(
   icon: ImageVector,
   label: String?,
   contentDescription: String,
@@ -569,27 +528,165 @@ private fun HomeYandexActionPill(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   isPrimary: Boolean = false,
+  isLoading: Boolean = false,
 ) {
   var isFocused by remember { mutableStateOf(false) }
+  val latestOnClick by rememberUpdatedState(onClick)
+  val latestEnabled by rememberUpdatedState(enabled)
   val active = isFocused && enabled
   val scaleState =
     animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
+      targetValue = if (active) 1.05f else 1f,
       animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
-      label = "hy_pill_scale",
+      label = "hy_hdr_scale",
     )
   val bg =
     when {
-      !enabled -> Color.White.copy(alpha = 0.06f)
+      !enabled -> Color.White.copy(alpha = 0.05f)
       active -> accentColor
       isPrimary -> accentColor.copy(alpha = 0.85f)
       else -> Color.White.copy(alpha = 0.10f)
     }
 
-  Surface(
+  // Reserve a full 48.dp touch target while keeping the visual pill sleek (34.dp high).
+  Box(
     modifier =
       modifier
         .height(48.dp)
+        .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+          if (latestEnabled && isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              latestOnClick()
+            }
+            true
+          } else {
+            false
+          }
+        }
+        .clickable(
+          enabled = enabled,
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { latestOnClick() },
+        )
+        .padding(horizontal = 3.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      color = bg,
+      border =
+        BorderStroke(
+          width = if (active) 2.dp else 1.dp,
+          color = if (active) Color.White else Color.White.copy(alpha = 0.16f),
+        ),
+      modifier =
+        Modifier.height(34.dp)
+          .graphicsLayer {
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
+          },
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = if (label != null) 11.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+      ) {
+        if (isLoading) {
+          CircularProgressIndicator(
+            color = Color.White,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(15.dp),
+          )
+        } else {
+          Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.size(16.dp),
+          )
+        }
+        if (!label.isNullOrBlank()) {
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = label,
+            color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeYandexDeviceTile(
+  device: YandexSmartDevice,
+  isBusy: Boolean,
+  isVerticalTile: Boolean,
+  isDense: Boolean,
+  accentColor: Color,
+  cardColor: Color,
+  borderColor: Color,
+  onToggle: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  val latestOnToggle by rememberUpdatedState(onToggle)
+  val latestEnabled by rememberUpdatedState(device.supportsOnOff && !isBusy)
+
+  val scaleState =
+    animateFloatAsState(
+      targetValue = if (isFocused) 1.03f else 1f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "hy_tile_scale",
+    )
+
+  val deviceAccent = remember(device.type, accentColor) { accentColorForYandexDevice(device.type, accentColor) }
+  val icon = remember(device.type) { iconForYandexDeviceType(device.type) }
+  val isOn = device.isOn
+
+  val bgBrush =
+    remember(isOn, deviceAccent, cardColor) {
+      if (isOn) {
+        Brush.linearGradient(
+          colors = listOf(deviceAccent.copy(alpha = 0.34f), deviceAccent.copy(alpha = 0.14f))
+        )
+      } else {
+        Brush.linearGradient(colors = listOf(cardColor, cardColor.copy(alpha = 0.85f)))
+      }
+    }
+
+  val iconWellBg = if (isOn) deviceAccent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f)
+  val iconTint = if (isOn) deviceAccent else colors.textSecondary
+  val statusColor = if (isOn) deviceAccent else colors.textSecondary
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = Color.Transparent,
+    border =
+      BorderStroke(
+        width = if (isFocused) 2.dp else 1.dp,
+        color =
+          when {
+            isFocused -> Color.White
+            isOn -> deviceAccent.copy(alpha = 0.65f)
+            else -> borderColor
+          },
+      ),
+    modifier =
+      modifier
         .graphicsLayer {
           val s = scaleState.value
           scaleX = s
@@ -603,328 +700,240 @@ private fun HomeYandexActionPill(
               k == Key.Enter ||
               k == Key.NumPadEnter ||
               keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (enabled && isSelect && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-            onClick()
+          if (latestEnabled && isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              latestOnToggle()
+            }
             true
           } else {
             false
           }
         }
         .clickable(
-          enabled = enabled,
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onClick,
-        ),
-    shape = RoundedCornerShape(12.dp),
-    color = bg,
-    border =
-      BorderStroke(
-        width = if (active) 2.dp else 1.dp,
-        color = if (active) Color.White else Color.White.copy(alpha = 0.16f),
-      ),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = if (label != null) 12.dp else 13.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = contentDescription,
-        tint = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-        modifier = Modifier.size(18.dp),
-      )
-      if (!label.isNullOrBlank()) {
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text = label,
-          color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun HomeYandexScenarioChip(
-  label: String,
-  enabled: Boolean,
-  accentColor: Color,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  var isFocused by remember { mutableStateOf(false) }
-  val active = isFocused && enabled
-  Surface(
-    modifier =
-      modifier
-        .height(48.dp)
-        .onFocusChanged { isFocused = it.isFocused }
-        .clickable(
-          enabled = enabled,
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onClick,
-        ),
-    shape = RoundedCornerShape(12.dp),
-    color =
-      when {
-        !enabled -> Color.White.copy(alpha = 0.06f)
-        active -> accentColor
-        else -> accentColor.copy(alpha = 0.30f)
-      },
-    border =
-      BorderStroke(
-        width = if (active) 2.dp else 1.dp,
-        color = if (active) Color.White else accentColor.copy(alpha = 0.55f),
-      ),
-  ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-      Icon(
-        imageVector = Icons.Rounded.PlayArrow,
-        contentDescription = label,
-        tint = Color.White,
-        modifier = Modifier.size(16.dp),
-      )
-      Text(
-        text = label,
-        color = Color.White,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
-}
-
-@Composable
-private fun HomeYandexRoomChip(
-  label: String,
-  selected: Boolean,
-  accentColor: Color,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  var isFocused by remember { mutableStateOf(false) }
-  Surface(
-    modifier =
-      modifier
-        .height(48.dp)
-        .onFocusChanged { isFocused = it.isFocused }
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onClick,
-        ),
-    shape = RoundedCornerShape(12.dp),
-    color =
-      when {
-        selected -> accentColor.copy(alpha = 0.78f)
-        isFocused -> Color.White.copy(alpha = 0.18f)
-        else -> Color.White.copy(alpha = 0.08f)
-      },
-    border =
-      BorderStroke(
-        width = if (isFocused) 2.dp else 1.dp,
-        color = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
-      ),
-  ) {
-    Box(
-      contentAlignment = Alignment.Center,
-      modifier = Modifier.padding(horizontal = 12.dp),
-    ) {
-      Text(
-        text = label,
-        color = Color.White,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
-}
-
-@Composable
-private fun HomeYandexDeviceCard(
-  device: YandexSmartDevice,
-  isBusy: Boolean,
-  isSplitMode: Boolean,
-  accentColor: Color,
-  cardColor: Color,
-  borderColor: Color,
-  onToggle: () -> Unit,
-  onChangeBrightness: (Int) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val colors = ViturTheme.colors
-  var isFocused by remember { mutableStateOf(false) }
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.02f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
-      label = "hy_dev_scale",
-    )
-  val stateColor = if (device.isOn) Color(0xFF4ADE80) else colors.textSecondary
-  val icon = remember(device.type) { iconForYandexDeviceType(device.type) }
-
-  Surface(
-    shape = RoundedCornerShape(12.dp),
-    color = if (device.isOn) accentColor.copy(alpha = 0.18f) else cardColor,
-    border =
-      BorderStroke(
-        width = if (isFocused) 2.dp else 1.dp,
-        color =
-          when {
-            isFocused -> Color.White
-            device.isOn -> stateColor.copy(alpha = 0.50f)
-            else -> borderColor
-          },
-      ),
-    modifier =
-      modifier
-        .graphicsLayer {
-          val s = scaleState.value
-          scaleX = s
-          scaleY = s
-        }
-        .onFocusChanged { isFocused = it.isFocused }
-        .clickable(
           enabled = device.supportsOnOff && !isBusy,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onToggle,
+          onClick = { latestOnToggle() },
         ),
   ) {
-    Column(
-      modifier = Modifier.padding(horizontal = if (isSplitMode) 10.dp else 12.dp, vertical = 9.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+    Box(
+      modifier = Modifier.fillMaxSize().background(bgBrush),
+      contentAlignment = Alignment.Center,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Box(
-          modifier =
-            Modifier.size(30.dp)
-              .clip(CircleShape)
-              .background(
-                if (device.isOn) stateColor.copy(alpha = 0.22f)
-                else Color.White.copy(alpha = 0.08f)
-              ),
-          contentAlignment = Alignment.Center,
+      if (isVerticalTile) {
+        // Full-width mode: square-ish showcase card with centered icon well & clean labels
+        Column(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.SpaceBetween,
         ) {
-          if (isBusy) {
-            CircularProgressIndicator(
-              color = accentColor,
-              strokeWidth = 2.dp,
-              modifier = Modifier.size(16.dp),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier.size(44.dp)
+                  .clip(RoundedCornerShape(13.dp))
+                  .background(iconWellBg),
+              contentAlignment = Alignment.Center,
+            ) {
+              if (isBusy) {
+                CircularProgressIndicator(
+                  color = deviceAccent,
+                  strokeWidth = 2.dp,
+                  modifier = Modifier.size(20.dp),
+                )
+              } else {
+                Icon(
+                  imageVector = icon,
+                  contentDescription = device.name,
+                  tint = iconTint,
+                  modifier = Modifier.size(24.dp),
+                )
+              }
+            }
+            if (device.supportsOnOff) {
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color =
+                  if (isOn) deviceAccent.copy(alpha = 0.25f)
+                  else Color.White.copy(alpha = 0.08f),
+              ) {
+                Text(
+                  text = if (isOn) "ВКЛ" else "ВЫКЛ",
+                  color = if (isOn) Color.White else colors.textSecondary,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
+          }
+          Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = device.name,
+              color = colors.textPrimary,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
-          } else {
-            Icon(
-              imageVector = icon,
-              contentDescription = device.name,
-              tint = if (device.isOn) stateColor else colors.textSecondary,
-              modifier = Modifier.size(17.dp),
+            Text(
+              text = device.roomName,
+              color = colors.textSecondary,
+              fontSize = 11.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
-        Column(modifier = Modifier.weight(1f)) {
+      } else if (isDense) {
+        // Split mode with 5-6 devices (3x2 grid): crisp centered icon + short title + state dot
+        Column(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Box(
+            modifier =
+              Modifier.size(30.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconWellBg),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (isBusy) {
+              CircularProgressIndicator(
+                color = deviceAccent,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(15.dp),
+              )
+            } else {
+              Icon(
+                imageVector = icon,
+                contentDescription = device.name,
+                tint = iconTint,
+                modifier = Modifier.size(17.dp),
+              )
+            }
+          }
+          Spacer(modifier = Modifier.height(4.dp))
           Text(
             text = device.name,
             color = colors.textPrimary,
-            fontSize = if (isSplitMode) 12.sp else 13.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
           )
-          Text(
-            text = device.roomName,
-            color = colors.textSecondary,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        if (device.supportsOnOff) {
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color =
-              if (device.isOn) Color(0xFF4ADE80).copy(alpha = 0.22f)
-              else Color.White.copy(alpha = 0.08f),
-          ) {
+          if (device.supportsOnOff) {
             Text(
-              text = if (device.isOn) "ВКЛ" else "ВЫКЛ",
-              color = if (device.isOn) Color(0xFF4ADE80) else colors.textSecondary,
+              text = if (isOn) "ВКЛ" else "ВЫКЛ",
+              color = statusColor,
               fontSize = 9.5.sp,
               fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
             )
           }
         }
-      }
-
-      if (device.supportsBrightness && device.brightnessPercent != null && !isSplitMode) {
-        val current = device.brightnessPercent
+      } else {
+        // Split mode 2x2 grid (ideal for 4 devices): wide glass tile with icon well, name/room, status pill
         Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-          Text(
-            text = "Яркость: $current%",
-            color = colors.textSecondary,
-            fontSize = 10.5.sp,
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-              modifier =
-                Modifier.size(48.dp)
-                  .clip(CircleShape)
-                  .clickable(
-                    enabled = !isBusy && current > device.brightnessMin,
-                    onClick = { onChangeBrightness((current - 15).coerceAtLeast(device.brightnessMin)) },
-                  ),
-              contentAlignment = Alignment.Center,
-            ) {
+          Box(
+            modifier =
+              Modifier.size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(iconWellBg),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (isBusy) {
+              CircularProgressIndicator(
+                color = deviceAccent,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp),
+              )
+            } else {
               Icon(
-                imageVector = Icons.Rounded.Remove,
-                contentDescription = "Уменьшить яркость",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(16.dp),
+                imageVector = icon,
+                contentDescription = device.name,
+                tint = iconTint,
+                modifier = Modifier.size(21.dp),
               )
             }
-            Box(
-              modifier =
-                Modifier.size(48.dp)
-                  .clip(CircleShape)
-                  .clickable(
-                    enabled = !isBusy && current < device.brightnessMax,
-                    onClick = { onChangeBrightness((current + 15).coerceAtMost(device.brightnessMax)) },
-                  ),
-              contentAlignment = Alignment.Center,
+          }
+
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+          ) {
+            Text(
+              text = device.name,
+              color = colors.textPrimary,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-              Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = "Увеличить яркость",
-                tint = colors.textPrimary,
-                modifier = Modifier.size(16.dp),
+              if (device.supportsOnOff) {
+                Box(
+                  modifier =
+                    Modifier.size(6.dp)
+                      .clip(CircleShape)
+                      .background(if (isOn) deviceAccent else Color.White.copy(alpha = 0.28f)),
+                )
+              }
+              Text(
+                text =
+                  if (device.supportsOnOff) {
+                    if (isOn) "Вкл" else "Выкл"
+                  } else {
+                    device.roomName
+                  },
+                color = if (isOn) Color.White.copy(alpha = 0.90f) else colors.textSecondary,
+                fontSize = 10.5.sp,
+                fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }
         }
       }
     }
+  }
+}
+
+internal fun YandexSmartDevice.isPassiveYandexStation(): Boolean {
+  val t = type.lowercase()
+  val n = name.lowercase()
+  return !supportsOnOff &&
+    !supportsBrightness &&
+    (t.contains("smart_speaker") ||
+      t.contains("station") ||
+      n.contains("яндекс станция") ||
+      n.contains("яндекс.станция") ||
+      n.contains("станция"))
+}
+
+private fun accentColorForYandexDevice(type: String, fallback: Color): Color {
+  val t = type.lowercase()
+  return when {
+    t.contains("humidifier") || t.contains("purifier") -> Color(0xFF38BDF8)
+    t.contains("kettle") -> Color(0xFFFBBF24)
+    t.contains("vacuum") -> Color(0xFFA78BFA)
+    t.contains("light") -> Color(0xFFFDE047)
+    t.contains("socket") || t.contains("switch") -> Color(0xFF4ADE80)
+    t.contains("thermostat") || t.contains("ac") -> Color(0xFF22D3EE)
+    else -> fallback
   }
 }
 

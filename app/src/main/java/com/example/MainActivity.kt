@@ -899,6 +899,9 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onRefresh = viewModel::refreshSystemMonitor,
           onFreeRam = viewModel::freeBackgroundRam,
           onClearCovers = viewModel::clearCoverCacheKeepIcons,
+          onKillApp = viewModel::killSingleApp,
+          onToggleFreezeApp = viewModel::toggleFreezeApp,
+          onOpenAppDetails = viewModel::openAppSystemDetails,
           onDismiss = viewModel::closeSystemMonitor,
         )
       }

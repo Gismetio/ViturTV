@@ -342,6 +342,16 @@ class YandexSmartHomeService(context: Context) {
         }
       }
 
+      val isPassiveSpeaker =
+        !supportsOnOff &&
+          !supportsBrightness &&
+          (type.contains("smart_speaker", ignoreCase = true) ||
+            type.contains("station", ignoreCase = true) ||
+            name.contains("яндекс станция", ignoreCase = true) ||
+            name.contains("яндекс.станция", ignoreCase = true) ||
+            name.contains("станция", ignoreCase = true))
+      if (isPassiveSpeaker) continue
+
       devices.add(
         YandexSmartDevice(
           id = id,

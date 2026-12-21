@@ -892,8 +892,11 @@ private fun SmartHomePillButton(
               k == Key.Enter ||
               k == Key.NumPadEnter ||
               keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (enabled && isSelect && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-            onClick()
+          if (enabled && isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              onClick()
+            }
+            // Consume KeyUp as well so Modifier.clickable does not fire a second time on remote release.
             true
           } else {
             false
@@ -946,6 +949,8 @@ private fun YandexHomePanelToggleRow(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
+  val latestChecked by androidx.compose.runtime.rememberUpdatedState(checked)
+  val latestOnCheckedChange by androidx.compose.runtime.rememberUpdatedState(onCheckedChange)
   Surface(
     shape = RoundedCornerShape(14.dp),
     color = if (checked) accentColor.copy(alpha = 0.16f) else cardColor,
@@ -969,8 +974,11 @@ private fun YandexHomePanelToggleRow(
               k == Key.Enter ||
               k == Key.NumPadEnter ||
               keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (isSelect && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-            onCheckedChange(!checked)
+          if (isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              latestOnCheckedChange(!latestChecked)
+            }
+            // Consume KeyUp too — otherwise KeyDown flips ON and KeyUp's clickable flips it right back OFF.
             true
           } else {
             false
@@ -979,7 +987,7 @@ private fun YandexHomePanelToggleRow(
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = { onCheckedChange(!checked) },
+          onClick = { latestOnCheckedChange(!latestChecked) },
         )
         .testTag("yandex_instead_of_carousel_switch"),
   ) {
