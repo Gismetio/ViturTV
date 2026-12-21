@@ -96,19 +96,26 @@ class YandexSmartHomeService(context: Context) {
       val decrypted = decryptFromStorage(encrypted)
       if (!decrypted.isNullOrBlank()) return decrypted
     }
-    return null
+    val fallback = prefs.getString(KEY_TOKEN_FALLBACK, null)
+    return fallback?.takeIf { it.isNotBlank() }
   }
 
   fun saveToken(rawToken: String): Boolean {
-    val cleaned = rawToken.trim().removePrefix("Bearer ").removePrefix("OAuth ").trim()
+    val cleaned = sanitizeToken(rawToken)
     if (cleaned.isBlank()) return false
-    val encoded = encryptForStorage(cleaned) ?: return false
-    prefs.edit().putString(KEY_TOKEN_ENC, encoded).apply()
-    return true
+    val encoded = encryptForStorage(cleaned)
+    return if (!encoded.isNullOrBlank()) {
+      prefs.edit().putString(KEY_TOKEN_ENC, encoded).remove(KEY_TOKEN_FALLBACK).apply()
+      true
+    } else {
+      // Some low-end Android TV firmwares have broken AndroidKeyStore providers; keep local private fallback.
+      prefs.edit().putString(KEY_TOKEN_FALLBACK, cleaned).remove(KEY_TOKEN_ENC).apply()
+      true
+    }
   }
 
   fun clearToken() {
-    prefs.edit().remove(KEY_TOKEN_ENC).apply()
+    prefs.edit().remove(KEY_TOKEN_ENC).remove(KEY_TOKEN_FALLBACK).apply()
   }
 
   fun currentTimeLabel(): String =
@@ -116,20 +123,26 @@ class YandexSmartHomeService(context: Context) {
 
   suspend fun fetchHomeInfo(tokenOverride: String? = null): Result<YandexSmartHomeSnapshot> =
     withContext(Dispatchers.IO) {
-      val token = tokenOverride?.trim()?.removePrefix("Bearer ")?.removePrefix("OAuth ")?.trim()
-        ?: readToken()
-      if (token.isNullOrBlank()) {
+      val token = sanitizeToken(tokenOverride ?: readToken().orEmpty())
+      if (token.isBlank()) {
         return@withContext Result.failure(IllegalStateException("Не задан OAuth-токен Яндекса"))
       }
-
-      val req =
-        Request.Builder()
-          .url("$BASE_URL/user/info")
-          .header("Authorization", "Bearer $token")
-          .get()
-          .build()
+      if (isLikelyClientId(token)) {
+        return@withContext Result.failure(
+          IllegalStateException(
+            "Вместо OAuth-токена (y0_...) указан ClientID приложения (32 символа). Откройте в браузере:\n${oauthAuthorizeUrl(token)}"
+          )
+        )
+      }
 
       runCatching {
+        val req =
+          Request.Builder()
+            .url("$BASE_URL/user/info")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
           if (!resp.isSuccessful) {
@@ -137,6 +150,8 @@ class YandexSmartHomeService(context: Context) {
           }
           parseHomeInfo(body)
         }
+      }.recoverCatching { err ->
+        throw IOException(friendlyExceptionMessage(err), err)
       }
     }
 
@@ -158,17 +173,17 @@ class YandexSmartHomeService(context: Context) {
 
   suspend fun runScenario(scenarioId: String): Result<Unit> =
     withContext(Dispatchers.IO) {
-      val token = readToken()
-      if (token.isNullOrBlank()) {
+      val token = sanitizeToken(readToken().orEmpty())
+      if (token.isBlank()) {
         return@withContext Result.failure(IllegalStateException("Не задан OAuth-токен Яндекса"))
       }
-      val req =
-        Request.Builder()
-          .url("$BASE_URL/scenarios/$scenarioId/actions")
-          .header("Authorization", "Bearer $token")
-          .post("{}".toRequestBody(JSON_MEDIA_TYPE))
-          .build()
       runCatching {
+        val req =
+          Request.Builder()
+            .url("$BASE_URL/scenarios/$scenarioId/actions")
+            .header("Authorization", "Bearer $token")
+            .post("{}".toRequestBody(JSON_MEDIA_TYPE))
+            .build()
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
           if (!resp.isSuccessful) {
@@ -180,6 +195,8 @@ class YandexSmartHomeService(context: Context) {
             throw IOException(msg.ifBlank { "Не удалось запустить сценарий" })
           }
         }
+      }.recoverCatching { err ->
+        throw IOException(friendlyExceptionMessage(err), err)
       }
     }
 
@@ -190,41 +207,41 @@ class YandexSmartHomeService(context: Context) {
     value: Any,
   ): Result<Unit> =
     withContext(Dispatchers.IO) {
-      val token = readToken()
-      if (token.isNullOrBlank()) {
+      val token = sanitizeToken(readToken().orEmpty())
+      if (token.isBlank()) {
         return@withContext Result.failure(IllegalStateException("Не задан OAuth-токен Яндекса"))
       }
 
-      val payload =
-        JSONObject().put(
-          "devices",
-          JSONArray().put(
-            JSONObject()
-              .put("id", deviceId)
-              .put(
-                "actions",
-                JSONArray().put(
-                  JSONObject()
-                    .put("type", actionType)
-                    .put(
-                      "state",
-                      JSONObject()
-                        .put("instance", instance)
-                        .put("value", value),
-                    )
-                ),
-              )
-          ),
-        )
-
-      val req =
-        Request.Builder()
-          .url("$BASE_URL/devices/actions")
-          .header("Authorization", "Bearer $token")
-          .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-          .build()
-
       runCatching {
+        val payload =
+          JSONObject().put(
+            "devices",
+            JSONArray().put(
+              JSONObject()
+                .put("id", deviceId)
+                .put(
+                  "actions",
+                  JSONArray().put(
+                    JSONObject()
+                      .put("type", actionType)
+                      .put(
+                        "state",
+                        JSONObject()
+                          .put("instance", instance)
+                          .put("value", value),
+                      )
+                  ),
+                )
+            ),
+          )
+
+        val req =
+          Request.Builder()
+            .url("$BASE_URL/devices/actions")
+            .header("Authorization", "Bearer $token")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
         httpClient.newCall(req).execute().use { resp ->
           val body = resp.body?.string().orEmpty()
           if (!resp.isSuccessful) {
@@ -249,6 +266,8 @@ class YandexSmartHomeService(context: Context) {
             )
           }
         }
+      }.recoverCatching { err ->
+        throw IOException(friendlyExceptionMessage(err), err)
       }
     }
 
@@ -378,6 +397,16 @@ class YandexSmartHomeService(context: Context) {
     }
   }
 
+  private fun friendlyExceptionMessage(err: Throwable): String {
+    if (err is IOException && !err.message.isNullOrBlank()) return err.message!!
+    return when (err) {
+      is IllegalArgumentException -> "Токен содержит недопустимые символы — проверьте, что вставлен только сам токен"
+      is java.net.UnknownHostException -> "Нет доступа к api.iot.yandex.net — проверьте интернет"
+      is java.net.SocketTimeoutException -> "Превышено время ожидания ответа от Яндекса"
+      else -> err.message?.takeIf { it.isNotBlank() } ?: "Ошибка соединения с Яндексом"
+    }
+  }
+
   private fun getOrCreateKey(): SecretKey? =
     runCatching {
       val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -424,9 +453,34 @@ class YandexSmartHomeService(context: Context) {
     private const val BASE_URL = "https://api.iot.yandex.net/v1.0"
     private const val PREFS_NAME = "vitur_yandex_smart_home_prefs"
     private const val KEY_TOKEN_ENC = "oauth_token_enc"
+    private const val KEY_TOKEN_FALLBACK = "oauth_token_fallback"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val KEYSTORE_ALIAS = "vitur_yandex_iot_key_v1"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val WHITESPACE_AND_INVISIBLE = Regex("[\\s\\u200B-\\u200D\\uFEFF]+")
+    private val CLIENT_ID_HEX_REGEX = Regex("^[0-9a-fA-F]{32}$")
+    private val ACCESS_TOKEN_URL_REGEX = Regex("[#?&]access_token=([^&\\s]+)", RegexOption.IGNORE_CASE)
+    private val AUTH_SCHEME_PREFIX_REGEX = Regex("^(?:bearer|oauth)\\s+", RegexOption.IGNORE_CASE)
+
+    fun sanitizeToken(raw: String): String {
+      val trimmed = raw.trim().trim('"', '\'')
+      val urlMatch = ACCESS_TOKEN_URL_REGEX.find(trimmed)
+      val extracted =
+        if (urlMatch != null) {
+          val encoded = urlMatch.groupValues[1]
+          runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+        } else {
+          trimmed.replace(AUTH_SCHEME_PREFIX_REGEX, "")
+        }
+      return extracted
+        .trim('"', '\'')
+        .replace(WHITESPACE_AND_INVISIBLE, "")
+    }
+
+    fun isLikelyClientId(token: String): Boolean = CLIENT_ID_HEX_REGEX.matches(token)
+
+    fun oauthAuthorizeUrl(clientId: String): String =
+      "https://oauth.yandex.ru/authorize?response_type=token&client_id=$clientId"
   }
 }

@@ -67,6 +67,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -77,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.YandexScenario
 import com.example.data.YandexSmartDevice
+import com.example.data.YandexSmartHomeService
 import com.example.data.YandexSmartHomeState
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.ViturTheme
@@ -250,6 +256,8 @@ fun YandexSmartHomeDialog(
           YandexTokenSetupSection(
             hasExistingToken = state.hasToken,
             isLoading = state.isLoading,
+            statusMessage = state.statusMessage,
+            statusIsError = state.statusIsError,
             accentColor = accentColor,
             cardColor = cardColor,
             borderColor = borderColor,
@@ -375,8 +383,8 @@ fun YandexSmartHomeDialog(
           }
         }
 
-        // Status / error banner
-        if (!state.statusMessage.isNullOrBlank()) {
+        // Status / error banner (connected mode; setup mode shows it right inside setup card above the fold)
+        if (state.hasToken && !state.showTokenSetup && !state.statusMessage.isNullOrBlank()) {
           val bannerColor = if (state.statusIsError) Color(0xFFF87171) else Color(0xFF4ADE80)
           Surface(
             shape = RoundedCornerShape(12.dp),
@@ -414,6 +422,8 @@ fun YandexSmartHomeDialog(
 private fun YandexTokenSetupSection(
   hasExistingToken: Boolean,
   isLoading: Boolean,
+  statusMessage: String?,
+  statusIsError: Boolean,
   accentColor: Color,
   cardColor: Color,
   borderColor: Color,
@@ -426,6 +436,9 @@ private fun YandexTokenSetupSection(
   val colors = ViturTheme.colors
   var tokenInput by remember { mutableStateOf("") }
   var showPlain by remember { mutableStateOf(false) }
+  val cleanedInput = remember(tokenInput) { YandexSmartHomeService.sanitizeToken(tokenInput) }
+  val looksLikeClientId =
+    remember(cleanedInput) { YandexSmartHomeService.isLikelyClientId(cleanedInput) }
 
   Surface(
     shape = RoundedCornerShape(16.dp),
@@ -445,19 +458,19 @@ private fun YandexTokenSetupSection(
       )
       Text(
         text =
-          "1. Создайте приложение на oauth.yandex.ru с правами iot:view и iot:control.\n" +
-            "2. Получите личный OAuth-токен в браузере на телефоне или ПК.\n" +
-            "3. Вставьте токен ниже — он сохранится зашифрованно только на этом ТВ.",
+          "1. Создайте приложение на oauth.yandex.ru с правами iot:view и iot:control и скопируйте его ClientID (32 символа).\n" +
+            "2. Откройте на телефоне или ПК: oauth.yandex.ru/authorize?response_type=token&client_id=<ClientID> и нажмите «Разрешить».\n" +
+            "3. Вставьте ниже полученный токен y0_... (или всю адресную строку после перехода — лаунчер сам достанет токен).",
         color = colors.textSecondary,
         style = MaterialTheme.typography.bodySmall,
       )
 
       OutlinedTextField(
         value = tokenInput,
-        onValueChange = { tokenInput = it },
+        onValueChange = { raw -> tokenInput = raw.replace("\n", "").replace("\r", "") },
         singleLine = true,
-        label = { Text("OAuth-токен Яндекс") },
-        placeholder = { Text("y0_AgAAAA...") },
+        label = { Text("OAuth-токен Яндекс (y0_...)") },
+        placeholder = { Text("y0_AgAAAA... или вся ссылка") },
         visualTransformation =
           if (showPlain) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
@@ -473,7 +486,7 @@ private fun YandexTokenSetupSection(
         keyboardActions =
           KeyboardActions(
             onDone = {
-              if (tokenInput.isNotBlank() && !isLoading) onSaveToken(tokenInput)
+              if (!isLoading) onSaveToken(tokenInput)
             }
           ),
         colors =
@@ -490,6 +503,81 @@ private fun YandexTokenSetupSection(
             .focusRequester(inputFocusRequester)
             .testTag("yandex_token_input"),
       )
+
+      if (isLoading) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          CircularProgressIndicator(
+            color = accentColor,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = "Проверяем токен и загружаем устройства…",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+      } else if (looksLikeClientId && statusMessage.isNullOrBlank()) {
+        val hintColor = Color(0xFFFBBF24)
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = hintColor.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, hintColor.copy(alpha = 0.4f)),
+          modifier = Modifier.fillMaxWidth().testTag("yandex_client_id_hint"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ErrorOutline,
+              contentDescription = null,
+              tint = hintColor,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text =
+                "Похоже, это ClientID (32 символа), а не OAuth-токен (y0_...). Откройте в браузере:\n${YandexSmartHomeService.oauthAuthorizeUrl(cleanedInput)}",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
+      } else if (!statusMessage.isNullOrBlank()) {
+        val bannerColor = if (statusIsError) Color(0xFFF87171) else Color(0xFF4ADE80)
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = bannerColor.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.4f)),
+          modifier = Modifier.fillMaxWidth().testTag("yandex_status_banner"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector =
+                if (statusIsError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+              contentDescription = null,
+              tint = bannerColor,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = statusMessage,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
+      }
 
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -521,7 +609,7 @@ private fun YandexTokenSetupSection(
         SmartHomePillButton(
           icon = Icons.Rounded.CheckCircle,
           label = if (isLoading) "Проверка…" else "Подключить",
-          enabled = tokenInput.isNotBlank() && !isLoading,
+          enabled = !isLoading,
           accentColor = accentColor,
           isMacOs = isMacOs,
           onClick = { onSaveToken(tokenInput) },
@@ -784,6 +872,20 @@ private fun SmartHomePillButton(
           scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+          if (enabled && isSelect && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+            onClick()
+            true
+          } else {
+            false
+          }
+        }
         .clickable(
           enabled = enabled,
           interactionSource = remember { MutableInteractionSource() },

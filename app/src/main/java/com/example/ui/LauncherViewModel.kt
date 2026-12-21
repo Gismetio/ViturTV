@@ -2267,11 +2267,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun saveYandexTokenAndLoad(rawToken: String) {
-    val cleaned = rawToken.trim().removePrefix("Bearer ").removePrefix("OAuth ").trim()
+    val cleaned = YandexSmartHomeService.sanitizeToken(rawToken)
     if (cleaned.isBlank()) {
       yandexSmartHomeState.value =
         yandexSmartHomeState.value.copy(
           statusMessage = "Введите OAuth-токен Яндекса",
+          statusIsError = true,
+        )
+      return
+    }
+    if (YandexSmartHomeService.isLikelyClientId(cleaned)) {
+      yandexSmartHomeState.value =
+        yandexSmartHomeState.value.copy(
+          isLoading = false,
+          statusMessage =
+            "Вы ввели ClientID приложения (32 символа), а не OAuth-токен (он начинается с y0_). Откройте в браузере:\n${YandexSmartHomeService.oauthAuthorizeUrl(cleaned)}\nи вставьте сюда токен y0_... (или всю ссылку после входа).",
           statusIsError = true,
         )
       return
