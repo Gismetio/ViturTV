@@ -927,7 +927,7 @@ fun CameraPreviewHero(
                 nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
             if (keyEvent.type == KeyEventType.KeyDown) {
               when {
-                isSelect && isCameraFocused && !isInnerControlActive -> {
+                isSelect && !isInnerControlActive -> {
                   if (keyEvent.nativeKeyEvent.repeatCount == 0) {
                     onEnterInnerControl()
                   }
@@ -981,9 +981,9 @@ fun CameraPreviewHero(
             }
           }
           .clickable(onClick = {
-            if (isCameraFocused && !isInnerControlActive) {
+            if (!isInnerControlActive) {
               onEnterInnerControl()
-            } else if (isInnerControlActive) {
+            } else {
               onOpenFullscreen()
             }
           })
@@ -1139,37 +1139,6 @@ fun CameraPreviewHero(
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.95f),
                 modifier = Modifier.size(24.dp),
-              )
-            }
-          }
-        }
-      } else if (!noCamerasSelected) {
-        // Default subtle center fullscreen badge when not in inner control mode
-        Box(
-          modifier = Modifier.align(Alignment.Center).zIndex(1f),
-          contentAlignment = Alignment.Center,
-        ) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = Color.Black.copy(alpha = 0.38f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Fullscreen,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier.size(15.dp),
-              )
-              Text(
-                text = "OK • На весь экран",
-                color = Color.White.copy(alpha = 0.9f),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
               )
             }
           }

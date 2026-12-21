@@ -892,6 +892,8 @@ fun HomeDashboardContent(
   val exitInnerHeroToGroupOutline = remember {
     {
       if (latestHeroGroupState == HeroGroupState.INNER_CONTROL ||
+        latestHeroGroupState == HeroGroupState.CAMERA_FOCUSED ||
+        latestHeroGroupState == HeroGroupState.YANDEX_FOCUSED ||
         dockFocusRef.zone == HomeFocusZone.CAROUSEL
       ) {
         holdingGroupBridgeFocus = true
@@ -905,12 +907,19 @@ fun HomeDashboardContent(
     }
   }
 
-  val triggerHomeBackReset = remember {
+  val triggerHomeBackReset: () -> Unit = remember {
     {
       if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
         val wasInnerControl = latestHeroGroupState == HeroGroupState.INNER_CONTROL
-        exitInnerHeroToGroupOutline()
-        if (!wasInnerControl) {
+        val wasCameraFocused = latestHeroGroupState == HeroGroupState.CAMERA_FOCUSED
+        val wasYandexFocused = latestHeroGroupState == HeroGroupState.YANDEX_FOCUSED
+        if (wasInnerControl) {
+          heroGroupState = HeroGroupState.CAMERA_FOCUSED
+          enterCarouselTick++
+        } else if (wasCameraFocused || wasYandexFocused) {
+          exitInnerHeroToGroupOutline()
+        } else {
+          exitInnerHeroToGroupOutline()
           currentOnHomeBack()
         }
       } else {
@@ -922,6 +931,7 @@ fun HomeDashboardContent(
         currentPage = 0
         currentOnHomeBack()
       }
+      Unit
     }
   }
 
@@ -1499,6 +1509,8 @@ fun HomeDashboardContent(
       !hasPinnedSpecialHeroInit ||
         layoutTheme.layoutId != LayoutThemeId.STANDARD ||
         heroGroupState == HeroGroupState.INNER_CONTROL ||
+        heroGroupState == HeroGroupState.CAMERA_FOCUSED ||
+        heroGroupState == HeroGroupState.YANDEX_FOCUSED ||
         holdingGroupBridgeFocus
 
     val headerSlot: @Composable () -> Unit = {
@@ -1568,156 +1580,57 @@ fun HomeDashboardContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                val isGroupSelected = heroGroupState == HeroGroupState.GROUP_SELECTED
-                val outlineActive = isGroupSelected && heroGroupFocused
-                val enterCameraFocus = {
-                  heroGroupState = HeroGroupState.CAMERA_FOCUSED
-                }
-                val enterInnerControl = {
-                  heroGroupState = HeroGroupState.INNER_CONTROL
-                }
-                val exitToGroup = {
-                  heroGroupState = HeroGroupState.GROUP_SELECTED
-                }
-                val exitToCameraFocus = {
-                  heroGroupState = HeroGroupState.CAMERA_FOCUSED
-                }
-
-                val latestIsGroupSelected by rememberUpdatedState(isGroupSelected)
-                val latestEnterCameraFocus by rememberUpdatedState(enterCameraFocus)
-
                 Box(
-                  modifier =
-                    Modifier.weight(0.47f)
-                      .fillMaxHeight()
-                      .focusRequester(heroGroupFocusRequester)
-                      .focusProperties { canFocus = isGroupSelected || holdingGroupBridgeFocus || heroGroupState == HeroGroupState.CAMERA_FOCUSED || heroGroupState == HeroGroupState.INNER_CONTROL }
-                      .onFocusChanged {
-                        heroGroupFocused = it.isFocused
-                        if (it.isFocused) dockFocusRef.zone = HomeFocusZone.CAROUSEL
-                      }
-                      .onPreviewKeyEvent { keyEvent ->
-                        val k = keyEvent.key
-                        val nativeCode = keyEvent.nativeKeyEvent.keyCode
-                        val isBackKey =
-                          k == Key.Back ||
-                            k == Key.Escape ||
-                            nativeCode == AndroidKeyEvent.KEYCODE_BACK
-                        if (isBackKey) {
-                          if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                            when (heroGroupState) {
-                              HeroGroupState.INNER_CONTROL -> heroGroupState = HeroGroupState.CAMERA_FOCUSED
-                              HeroGroupState.CAMERA_FOCUSED -> heroGroupState = HeroGroupState.GROUP_SELECTED
-                              HeroGroupState.GROUP_SELECTED -> triggerHomeBackReset()
-                              else -> triggerHomeBackReset()
-                            }
-                          }
-                          return@onPreviewKeyEvent true
-                        }
-
-                        val isSelect =
-                          k == Key.DirectionCenter ||
-                            k == Key.Enter ||
-                            k == Key.NumPadEnter ||
-                            nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-                        when {
-                          isSelect && isGroupSelected -> {
-                            if (keyEvent.type == KeyEventType.KeyDown &&
-                              keyEvent.nativeKeyEvent.repeatCount == 0
-                            ) {
-                              latestEnterCameraFocus()
-                            }
-                            true
-                          }
-                          isSelect && heroGroupState == HeroGroupState.CAMERA_FOCUSED -> {
-                            if (keyEvent.type == KeyEventType.KeyDown &&
-                              keyEvent.nativeKeyEvent.repeatCount == 0
-                            ) {
-                              heroGroupState = HeroGroupState.INNER_CONTROL
-                            }
-                            true
-                          }
-                          keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionDown && (isGroupSelected || heroGroupState == HeroGroupState.CAMERA_FOCUSED) -> {
-                            holdingGroupBridgeFocus = false
-                            heroGroupState = HeroGroupState.APP_PREVIEW
-                            currentOnCarouselEntered()
-                            onReturnToDockFromCarousel()
-                            true
-                          }
-                          keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionUp && (isGroupSelected || heroGroupState == HeroGroupState.CAMERA_FOCUSED) -> {
-                            navigateUpToAppsTab()
-                            true
-                          }
-                          keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionRight && (isGroupSelected || heroGroupState == HeroGroupState.CAMERA_FOCUSED) -> {
-                            heroGroupState = HeroGroupState.YANDEX_FOCUSED
-                            true
-                          }
-                          else -> false
-                        }
-                      }
-                      .pointerInput(Unit) {
-                        detectTapGestures(
-                          onTap = {
-                            if (latestIsGroupSelected) {
-                              latestEnterCameraFocus()
-                            } else if (heroGroupState == HeroGroupState.CAMERA_FOCUSED) {
-                              heroGroupState = HeroGroupState.INNER_CONTROL
-                            }
-                          }
-                        )
-                      }
-                      .focusable()
-                      .clip(RoundedCornerShape(20.dp))
-                      .border(
-                        width = if (outlineActive) 3.dp else if (isGroupSelected) 1.5.dp else 0.dp,
-                        color =
-                          when {
-                            outlineActive -> Color.White
-                            isGroupSelected -> Color.White.copy(alpha = 0.28f)
-                            else -> Color.Transparent
-                          },
-                        shape = RoundedCornerShape(20.dp),
-                      )
-                      .padding(if (isGroupSelected) 4.dp else 0.dp)
-                      .testTag("home_hero_unified_wrapper"),
+                  modifier = Modifier.weight(0.47f).fillMaxHeight(),
                 ) {
-                  Box(
-                    modifier =
-                      Modifier.fillMaxSize()
-                        .focusProperties { canFocus = allowInnerHeroFocus },
-                  ) {
-                    CameraPreviewHero(
-                      cameraResolution = state.cameraResolution,
-                      activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-                      activeCameraIndex = state.activeCameraIndex,
-                      selectedCameraCount = state.selectedCameras.size,
-                      hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-                      suppressStream =
-                        state.isCameraSelectionOpen ||
-                          state.isCameraReorderOpen ||
-                          state.isCameraFullscreen ||
-                          heroGroupState == HeroGroupState.APP_PREVIEW,
-                      enterCarouselTick = enterCarouselTick,
-                      restoreCarouselTick = restoreCarouselTick,
-                      onOpenFullscreen = onOpenCameraFullscreen,
-                      onRetry = onRetryCamera,
-                      onPrevCamera = onPrevCamera,
-                      onNextCamera = onNextCamera,
-                      onNavigateUpToTopBar = onCarouselUpAction,
-                      onReturnToDock = onCarouselDownAction,
-                      onHomeBack = triggerHomeBackReset,
-                      onCarouselFocusChanged = onCarouselFocusChanged,
-                      isCompact = isCompact,
-                      isSplitCompact = true,
-                      isCameraFocused = heroGroupState == HeroGroupState.CAMERA_FOCUSED,
-                      isInnerControlActive = heroGroupState == HeroGroupState.INNER_CONTROL,
-                      onEnterInnerControl = enterInnerControl,
-                      onExitInnerControl = exitToCameraFocus,
-                      onExitCameraFocus = exitToGroup,
-                      onNavigateRight = { heroGroupState = HeroGroupState.YANDEX_FOCUSED },
-                      modifier = Modifier.fillMaxSize(),
-                    )
-                  }
+                  CameraPreviewHero(
+                    cameraResolution = state.cameraResolution,
+                    activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                    activeCameraIndex = state.activeCameraIndex,
+                    selectedCameraCount = state.selectedCameras.size,
+                    hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                    suppressStream =
+                      state.isCameraSelectionOpen ||
+                        state.isCameraReorderOpen ||
+                        state.isCameraFullscreen ||
+                        heroGroupState == HeroGroupState.APP_PREVIEW,
+                    enterCarouselTick = enterCarouselTick,
+                    restoreCarouselTick = restoreCarouselTick,
+                    onOpenFullscreen = onOpenCameraFullscreen,
+                    onRetry = onRetryCamera,
+                    onPrevCamera = onPrevCamera,
+                    onNextCamera = onNextCamera,
+                    onNavigateUpToTopBar = onCarouselUpAction,
+                    onReturnToDock = onCarouselDownAction,
+                    onHomeBack = {
+                      if (heroGroupState == HeroGroupState.INNER_CONTROL) {
+                        heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                        enterCarouselTick++
+                      } else {
+                        exitInnerHeroToGroupOutline()
+                      }
+                    },
+                    onCarouselFocusChanged = onCarouselFocusChanged,
+                    isCompact = isCompact,
+                    isSplitCompact = true,
+                    isCameraFocused = heroGroupState == HeroGroupState.CAMERA_FOCUSED,
+                    isInnerControlActive = heroGroupState == HeroGroupState.INNER_CONTROL,
+                    onEnterInnerControl = {
+                      heroGroupState = HeroGroupState.INNER_CONTROL
+                    },
+                    onExitInnerControl = {
+                      heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                      enterCarouselTick++
+                    },
+                    onExitCameraFocus = {
+                      exitInnerHeroToGroupOutline()
+                    },
+                    onNavigateRight = {
+                      heroGroupState = HeroGroupState.YANDEX_FOCUSED
+                      enterYandexTick++
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                  )
                 }
                 HomeYandexSmartHomePanel(
                   state = state.yandexSmartHome,
@@ -1733,8 +1646,13 @@ fun HomeDashboardContent(
                   onRunScenario = onRunYandexScenario,
                   onNavigateUp = onCarouselUpAction,
                   onNavigateDown = onCarouselDownAction,
-                  onNavigateLeft = { heroGroupState = HeroGroupState.CAMERA_FOCUSED },
-                  onHomeBack = triggerHomeBackReset,
+                  onNavigateLeft = {
+                    heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                    enterCarouselTick++
+                  },
+                  onHomeBack = {
+                    exitInnerHeroToGroupOutline()
+                  },
                   onPanelFocusChanged = onCarouselFocusChanged,
                   modifier = Modifier.weight(0.53f),
                 )
@@ -1834,14 +1752,13 @@ fun HomeDashboardContent(
 
         if (showSpecialHeroNow && hasPinnedSpecialHeroInit && layoutTheme.layoutId == LayoutThemeId.STANDARD) {
           val outlineActive = showGroupOutline && heroGroupFocused
-          val enterHeroInnerControl = {
-            holdingGroupBridgeFocus = true
-            heroGroupState = HeroGroupState.INNER_CONTROL
+          val enterCameraFocus = {
+            heroGroupState = HeroGroupState.CAMERA_FOCUSED
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
-            enterInnerHeroTick++
+            enterCarouselTick++
           }
           val latestShowGroupOutline by rememberUpdatedState(showGroupOutline)
-          val latestEnterHeroInnerControl by rememberUpdatedState(enterHeroInnerControl)
+          val latestEnterCameraFocus by rememberUpdatedState(enterCameraFocus)
           Box(
             modifier =
               Modifier.fillMaxSize()
@@ -1879,7 +1796,7 @@ fun HomeDashboardContent(
                         keyEvent.nativeKeyEvent.repeatCount == 0 &&
                         showGroupOutline
                       ) {
-                        enterHeroInnerControl()
+                        latestEnterCameraFocus()
                       }
                       true
                     }
@@ -1901,7 +1818,7 @@ fun HomeDashboardContent(
                   detectTapGestures(
                     onTap = {
                       if (latestShowGroupOutline) {
-                        latestEnterHeroInnerControl()
+                        latestEnterCameraFocus()
                       }
                     }
                   )
