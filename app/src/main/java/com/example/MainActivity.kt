@@ -561,59 +561,51 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp)) {
-          AnimatedContent(
-            targetState = state.activeTab,
-            transitionSpec = {
-              fadeIn(tween(80)).togetherWith(fadeOut(tween(55)))
-            },
-            label = "launcher_tab_switch",
-          ) { tab ->
-            when (tab) {
-              LauncherTab.HOME -> {
-                HomeDashboardContent(
-                  state = state,
-                  appsTabFocusRequester = appsTabFocusRequester,
-                  returnFromTopBarTick = returnFromTopBarTick,
-                  onAppFocused = viewModel::onAppFocused,
-                  onAppActivated = viewModel::onAppActivated,
-                  onOpenTileConfig = viewModel::openTileConfig,
-                  onOpenAddTile = viewModel::openAddTileDialog,
-                  onCarouselEntered = viewModel::settleFocusedAppOnCarouselEnter,
-                  onPreviewFocused = viewModel::onPreviewFocused,
-                  onPreviewActivated = viewModel::onPreviewActivated,
-                  onOpenCameraFullscreen = viewModel::openCameraFullscreen,
-                  onRetryCamera = retryCameraCallback,
-                  onPrevCamera = viewModel::selectPreviousCamera,
-                  onNextCamera = viewModel::selectNextCamera,
-                  onHdmiClick = viewModel::onHdmiInputClicked,
-                  onOpenHdmiConfig = viewModel::openHdmiConfig,
-                  onOpenWifiSettings = viewModel::openWifiSettings,
-                  onAdjustVolume = viewModel::adjustVolume,
-                  onStopVolumeAdjust = viewModel::cancelPendingVolumeAdjust,
-                  onAmbientArtworkChanged = onAmbientArtworkChanged,
-                  onHomeBack = viewModel::resetHomeToFirstFavorite,
-                )
-              }
-              LauncherTab.APPS -> {
-                AppsLibraryScreen(
-                  apps = state.allApps,
-                  homeTabFocusRequester = homeTabFocusRequester,
-                  onAppClick = viewModel::onAppActivated,
-                  onOpenAppMenu = viewModel::openAppContextMenu,
-                  onBackToHome = backToHomeCallback,
-                )
-              }
-              LauncherTab.WEATHER -> {
-                WeatherScreen(
-                  weather = state.weather,
-                  weatherDemoActive = state.weatherDemoActive,
-                  weatherDemoEffectIndex = state.weatherDemoEffectIndex,
-                  onThreeDaysDemoClick = viewModel::startOrAdvanceWeatherDemo,
-                  onNextDemoEffect = viewModel::nextWeatherDemoEffect,
-                  onStopDemo = viewModel::stopWeatherDemo,
-                  onBackToHome = backToHomeCallback,
-                )
-              }
+          when (state.activeTab) {
+            LauncherTab.HOME -> {
+              HomeDashboardContent(
+                state = state,
+                appsTabFocusRequester = appsTabFocusRequester,
+                returnFromTopBarTick = returnFromTopBarTick,
+                onAppFocused = viewModel::onAppFocused,
+                onAppActivated = viewModel::onAppActivated,
+                onOpenTileConfig = viewModel::openTileConfig,
+                onOpenAddTile = viewModel::openAddTileDialog,
+                onCarouselEntered = viewModel::settleFocusedAppOnCarouselEnter,
+                onPreviewFocused = viewModel::onPreviewFocused,
+                onPreviewActivated = viewModel::onPreviewActivated,
+                onOpenCameraFullscreen = viewModel::openCameraFullscreen,
+                onRetryCamera = retryCameraCallback,
+                onPrevCamera = viewModel::selectPreviousCamera,
+                onNextCamera = viewModel::selectNextCamera,
+                onHdmiClick = viewModel::onHdmiInputClicked,
+                onOpenHdmiConfig = viewModel::openHdmiConfig,
+                onOpenWifiSettings = viewModel::openWifiSettings,
+                onAdjustVolume = viewModel::adjustVolume,
+                onStopVolumeAdjust = viewModel::cancelPendingVolumeAdjust,
+                onAmbientArtworkChanged = onAmbientArtworkChanged,
+                onHomeBack = viewModel::resetHomeToFirstFavorite,
+              )
+            }
+            LauncherTab.APPS -> {
+              AppsLibraryScreen(
+                apps = state.allApps,
+                homeTabFocusRequester = homeTabFocusRequester,
+                onAppClick = viewModel::onAppActivated,
+                onOpenAppMenu = viewModel::openAppContextMenu,
+                onBackToHome = backToHomeCallback,
+              )
+            }
+            LauncherTab.WEATHER -> {
+              WeatherScreen(
+                weather = state.weather,
+                weatherDemoActive = state.weatherDemoActive,
+                weatherDemoEffectIndex = state.weatherDemoEffectIndex,
+                onThreeDaysDemoClick = viewModel::startOrAdvanceWeatherDemo,
+                onNextDemoEffect = viewModel::nextWeatherDemoEffect,
+                onStopDemo = viewModel::stopWeatherDemo,
+                onBackToHome = backToHomeCallback,
+              )
             }
           }
         }

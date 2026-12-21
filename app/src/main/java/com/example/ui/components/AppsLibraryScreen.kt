@@ -124,7 +124,8 @@ fun AppsLibraryScreen(
   val isMacOs = layoutTheme.isMacOsStyle
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-    val columns = if (maxWidth < 680.dp) 3 else 6
+    val outerMaxWidth = maxWidth
+    val columns = if (outerMaxWidth < 680.dp) 3 else 6
     val rows = 3
     val pageSize = columns * rows // 18 apps per page on TV (6x3), 9 on compact screens
 
@@ -306,10 +307,31 @@ fun AppsLibraryScreen(
       }
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         if (isMacOs) {
-          Column(
+          val innerPadH = 6.dp
+          val innerPadV = 6.dp
+          val cellWidth = ((outerMaxWidth - innerPadH * 2 - colSpacing * (columns - 1)) / columns).coerceAtLeast(48.dp)
+          val density = androidx.compose.ui.platform.LocalDensity.current
+          val cellStepXPx = with(density) { (cellWidth + colSpacing).toPx() }
+          val cellStepYPx = with(density) { (cardHeight + rowSpacing).toPx() }
+          val selRow = (macSelectedSlot / columns).coerceIn(0, rows - 1)
+          val selCol = (macSelectedSlot % columns).coerceIn(0, columns - 1)
+          val macPillXState =
+            animateFloatAsState(
+              targetValue = selCol.toFloat(),
+              animationSpec = tween(durationMillis = 60, easing = FastOutSlowInEasing),
+              label = "mac_lp_pill_x",
+            )
+          val macPillYState =
+            animateFloatAsState(
+              targetValue = selRow.toFloat(),
+              animationSpec = tween(durationMillis = 60, easing = FastOutSlowInEasing),
+              label = "mac_lp_pill_y",
+            )
+
+          Box(
             modifier =
               Modifier.fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = innerPadH, vertical = innerPadV)
                 .focusRequester(macGridFocusRequester)
                 .onFocusChanged {
                   macGridFocused = it.isFocused
@@ -430,34 +452,55 @@ fun AppsLibraryScreen(
                   }
                 }
                 .testTag("apps_library_grid"),
-            verticalArrangement = Arrangement.spacedBy(rowSpacing),
           ) {
-            for (rowIndex in 0 until rows) {
-              val rowItems = rowChunks.getOrElse(rowIndex) { emptyList() }
-              Row(
-                modifier = Modifier.fillMaxWidth().height(cardHeight),
-                horizontalArrangement = Arrangement.spacedBy(colSpacing),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                for (colIndex in 0 until columns) {
-                  val item = rowItems.getOrNull(colIndex)
-                  val slotIndex = rowIndex * columns + colIndex
-                  if (item != null) {
-                    MacOsLaunchpadTile(
-                      app = item,
-                      selected = macGridFocused && macSelectedSlot == slotIndex,
-                      onOpen = {
-                        macSelectedSlot = slotIndex
-                        latestOnAppClick(item)
-                      },
-                      onLongPressMenu = {
-                        macSelectedSlot = slotIndex
-                        latestOnOpenAppMenu(item)
-                      },
-                      modifier = Modifier.weight(1f).height(cardHeight),
-                    )
-                  } else {
-                    Spacer(modifier = Modifier.weight(1f))
+            if (macGridFocused && pageApps.isNotEmpty()) {
+              Box(
+                modifier =
+                  Modifier.size(width = cellWidth, height = cardHeight)
+                    .graphicsLayer {
+                      translationX = macPillXState.value * cellStepXPx
+                      translationY = macPillYState.value * cellStepYPx
+                    }
+                    .background(Color(0xFFEEF2F7), MacOsAppCardShape)
+              )
+            }
+            Column(
+              modifier = Modifier.fillMaxSize(),
+              verticalArrangement = Arrangement.spacedBy(rowSpacing),
+            ) {
+              for (rowIndex in 0 until rows) {
+                val rowItems = rowChunks.getOrElse(rowIndex) { emptyList() }
+                Row(
+                  modifier = Modifier.fillMaxWidth().height(cardHeight),
+                  horizontalArrangement = Arrangement.spacedBy(colSpacing),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  for (colIndex in 0 until columns) {
+                    val item = rowItems.getOrNull(colIndex)
+                    val slotIndex = rowIndex * columns + colIndex
+                    if (item != null) {
+                      val tileOpen = remember(item.id, slotIndex) {
+                        {
+                          macSelectedSlot = slotIndex
+                          latestOnAppClick(item)
+                        }
+                      }
+                      val tileMenu = remember(item.id, slotIndex) {
+                        {
+                          macSelectedSlot = slotIndex
+                          latestOnOpenAppMenu(item)
+                        }
+                      }
+                      MacOsLaunchpadTile(
+                        app = item,
+                        selected = macGridFocused && macSelectedSlot == slotIndex,
+                        onOpen = tileOpen,
+                        onLongPressMenu = tileMenu,
+                        modifier = Modifier.weight(1f).height(cardHeight),
+                      )
+                    } else {
+                      Spacer(modifier = Modifier.weight(1f))
+                    }
                   }
                 }
               }
@@ -732,8 +775,7 @@ private fun AppLibraryCard(
     } else {
       animateFloatAsState(
         targetValue = if (active) 1f else 0f,
-        animationSpec =
-          if (instantFocus) snap() else tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        animationSpec = snap(),
         label = "app_card_focus",
       )
     }
@@ -749,17 +791,12 @@ private fun AppLibraryCard(
               Modifier
             }
           } else {
-            val fp = focusProgressState!!
-            Modifier.zIndex(if (active) 2f else 0f)
-              .graphicsLayer {
-                val p = fp.value
-                val s = 1f + 0.035f * p
-                scaleX = s
-                scaleY = s
-                translationY = (-1.5.dp).toPx() * p
-              }
-              .background(glassBg, themeCardShape)
-              .border(width = 1.dp, color = subtleBorder, shape = themeCardShape)
+            Modifier.background(glassBg, themeCardShape)
+              .border(
+                width = if (active) 2.dp else 1.dp,
+                color = if (active) focusBorder else subtleBorder,
+                shape = themeCardShape,
+              )
           }
         )
         .onFocusChanged {
@@ -768,18 +805,6 @@ private fun AppLibraryCard(
             longPressJob?.cancel()
             longPressTriggered = false
             sawSelectKeyDown = false
-          }
-        }
-        .pointerInput(slotIndex) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> isHovered = true
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
-              }
-            }
           }
         }
         .onPreviewKeyEvent { keyEvent ->
@@ -869,10 +894,7 @@ private fun AppLibraryCard(
         AppTileArtwork(
           app = app,
           showLabelInside = false,
-          modifier =
-            Modifier.weight(1f)
-              .fillMaxWidth()
-              .clip(AppArtShape),
+          modifier = Modifier.weight(1f).fillMaxWidth(),
         )
 
         Spacer(modifier = Modifier.height(5.dp))
@@ -923,7 +945,6 @@ private fun MacOsLaunchpadTile(
   val latestOnOpen by rememberUpdatedState(onOpen)
   val latestOnLongPressMenu by rememberUpdatedState(onLongPressMenu)
   val interactionSource = remember { MutableInteractionSource() }
-  val tileBg = if (selected) Color(0xFFEEF2F7) else Color.Transparent
   val titleColor = if (selected) Color(0xFF0F172A) else Color(0xFFEBEFF5)
 
   Column(
@@ -931,7 +952,6 @@ private fun MacOsLaunchpadTile(
     verticalArrangement = Arrangement.Center,
     modifier =
       modifier
-        .background(tileBg, MacOsAppCardShape)
         .focusProperties { canFocus = false }
         .combinedClickable(
           interactionSource = interactionSource,

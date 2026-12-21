@@ -154,8 +154,11 @@ class AmbientBackdropController {
 }
 
 private object SquareIconBitmapCache {
-  val cache = LruCache<String, Bitmap>(96)
-  val roundedCache = LruCache<String, ImageBitmap>(96)
+  // Raw copies only needed occasionally for AMBIENT streak backdrop — keep tiny on 1 GB RAM TVs
+  val cache = LruCache<String, Bitmap>(12)
+  // Rounded 96x96 ARGB_8888 (36 KB each) — 48 entries = ~1.7 MB RAM total (covers dock + 2 full pages)
+  val roundedCache = LruCache<String, ImageBitmap>(48)
+  val roundedRawCache = LruCache<String, Bitmap>(24)
 }
 
 private object StreakBackdropCache {
@@ -231,8 +234,10 @@ private fun buildVerticalStreakBitmap(source: Bitmap): ImageBitmap {
   return bmp.asImageBitmap()
 }
 
+private const val SQUARE_ICON_PX = 96
+
 private fun roundBitmapWithHairlineBorderBitmap(source: Bitmap, radiusFraction: Float = 0.23f): Bitmap {
-  val size = 128
+  val size = SQUARE_ICON_PX
   val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
   val canvas = AndroidCanvas(out)
   val scaled =
@@ -246,15 +251,26 @@ private fun roundBitmapWithHairlineBorderBitmap(source: Bitmap, radiusFraction: 
 
   val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
-    strokeWidth = 2f
+    strokeWidth = 1.6f
     color = AndroidColor.argb(42, 255, 255, 255)
   }
-  val insetRect = RectF(1f, 1f, size - 1f, size - 1f)
+  val insetRect = RectF(0.8f, 0.8f, size - 0.8f, size - 0.8f)
   canvas.drawRoundRect(insetRect, radius, radius, borderPaint)
   if (scaled !== source) {
     scaled.recycle()
   }
   return out
+}
+
+/** Loads a packed binary square icon atlas straight into RAM in one sequential flash read. */
+fun hydrateSquareIconsFromAtlas(context: Context, atlasName: String, maxEntries: Int = 18): Int {
+  val entries = AppIconDiskCache.readPackedAtlasFast(context, atlasName, maxEntries)
+  if (entries.isEmpty()) return 0
+  for (entry in entries) {
+    SquareIconBitmapCache.roundedRawCache.put(entry.packageName, entry.bitmap)
+    SquareIconBitmapCache.roundedCache.put(entry.packageName, entry.bitmap.asImageBitmap())
+  }
+  return entries.size
 }
 
 /** Fast disk-only pre-warm of rounded square dock icons (zero PackageManager Binder IPCs). */
@@ -263,7 +279,7 @@ fun hydrateFavoriteSquareIconsFromDisk(context: Context, packageNames: List<Stri
   for (pkg in packageNames) {
     if (pkg.isBlank() || SquareIconBitmapCache.roundedCache.get(pkg) != null) continue
     val bmp = AppIconDiskCache.readSquareIconBitmap(appCtx, pkg) ?: continue
-    SquareIconBitmapCache.cache.put(pkg, bmp)
+    SquareIconBitmapCache.roundedRawCache.put(pkg, bmp)
     SquareIconBitmapCache.roundedCache.put(pkg, bmp.asImageBitmap())
   }
 }
@@ -271,21 +287,31 @@ fun hydrateFavoriteSquareIconsFromDisk(context: Context, packageNames: List<Stri
 internal fun invalidateSquareIconMemoryCache(packageName: String) {
   SquareIconBitmapCache.cache.remove(packageName)
   SquareIconBitmapCache.roundedCache.remove(packageName)
+  SquareIconBitmapCache.roundedRawCache.remove(packageName)
 }
 
 internal fun warmSquareIconIfMissing(context: Context, packageName: String) {
   val appCtx = context.applicationContext
   if (SquareIconBitmapCache.roundedCache.get(packageName) != null) return
   AppIconDiskCache.readSquareIconBitmap(appCtx, packageName)?.let { diskBmp ->
-    SquareIconBitmapCache.cache.put(packageName, diskBmp)
-    SquareIconBitmapCache.roundedCache.put(packageName, diskBmp.asImageBitmap())
+    val scaled =
+      if (diskBmp.width != SQUARE_ICON_PX || diskBmp.height != SQUARE_ICON_PX) {
+        Bitmap.createScaledBitmap(diskBmp, SQUARE_ICON_PX, SQUARE_ICON_PX, true).also {
+          AppIconDiskCache.writeSquareIconBitmap(appCtx, packageName, it)
+        }
+      } else {
+        diskBmp
+      }
+    SquareIconBitmapCache.roundedRawCache.put(packageName, scaled)
+    SquareIconBitmapCache.roundedCache.put(packageName, scaled.asImageBitmap())
     return
   }
   runCatching {
-    val raw = appCtx.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
+    val raw = appCtx.packageManager.getApplicationIcon(packageName).toBitmap(width = SQUARE_ICON_PX, height = SQUARE_ICON_PX)
     val rounded = roundBitmapWithHairlineBorderBitmap(raw)
     AppIconDiskCache.writeSquareIconBitmap(appCtx, packageName, rounded)
-    SquareIconBitmapCache.cache.put(packageName, raw)
+    if (raw !== rounded) raw.recycle()
+    SquareIconBitmapCache.roundedRawCache.put(packageName, rounded)
     SquareIconBitmapCache.roundedCache.put(packageName, rounded.asImageBitmap())
   }
 }
@@ -298,6 +324,54 @@ suspend fun preloadFavoriteSquareIcons(context: Context, apps: List<AppItem>) =
       warmSquareIconIfMissing(context, pkg)
     }
   }
+
+/**
+ * Rebuilds a packed raw-pixel square icon atlas ONLY when the deterministic FNV-1a package hash
+ * changed or the atlas file is missing. Runs lazily after cold boot settles.
+ */
+suspend fun rebuildSquareIconAtlasIfNeeded(
+  context: Context,
+  apps: List<AppItem>,
+  atlasName: String,
+) = withContext(Dispatchers.IO) {
+  val appCtx = context.applicationContext
+  val packages = apps.filter { !it.isCamera }.mapNotNull { it.packageName }.filter { it.isNotBlank() }.distinct().take(18)
+  if (packages.isEmpty()) return@withContext
+  val pm = appCtx.packageManager
+  val timestamps = HashMap<String, Long>(packages.size)
+  for (pkg in packages) {
+    timestamps[pkg] = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L)
+  }
+  val desiredHash = AppIconDiskCache.computePackageSetHash(packages, timestamps)
+  if (AppIconDiskCache.atlasFileExists(appCtx, atlasName) &&
+    AppIconDiskCache.getStoredAtlasHash(appCtx, atlasName) == desiredHash
+  ) {
+    return@withContext
+  }
+  val entries = ArrayList<AppIconDiskCache.AtlasEntry>(packages.size)
+  for (pkg in packages) {
+    warmSquareIconIfMissing(appCtx, pkg)
+    val rawBmp =
+      SquareIconBitmapCache.roundedRawCache.get(pkg)?.takeIf { !it.isRecycled }
+        ?: AppIconDiskCache.readSquareIconBitmap(appCtx, pkg)
+        ?: continue
+    val sized =
+      if (rawBmp.width != SQUARE_ICON_PX || rawBmp.height != SQUARE_ICON_PX) {
+        Bitmap.createScaledBitmap(rawBmp, SQUARE_ICON_PX, SQUARE_ICON_PX, true)
+      } else {
+        rawBmp
+      }
+    entries.add(
+      AppIconDiskCache.AtlasEntry(
+        packageName = pkg,
+        bitmap = sized,
+        isBanner = false,
+        isLightArtwork = false,
+      )
+    )
+  }
+  AppIconDiskCache.writePackedAtlas(appCtx, atlasName, entries, desiredHash)
+}
 
 private suspend fun loadPreviewSoftwareBitmap(context: Context, url: String): Bitmap? {
   ViturImageLoader.getCachedPreviewBitmap(context, url)?.let { return it }
@@ -315,17 +389,19 @@ private suspend fun loadPreviewSoftwareBitmap(context: Context, url: String): Bi
 
 private suspend fun loadSquareIconBitmap(context: Context, packageName: String): Bitmap? {
   SquareIconBitmapCache.cache.get(packageName)?.takeIf { !it.isRecycled }?.let { return it }
+  SquareIconBitmapCache.roundedRawCache.get(packageName)?.takeIf { !it.isRecycled }?.let { return it }
   return withContext(Dispatchers.IO) {
     AppIconDiskCache.readSquareIconBitmap(context, packageName)?.let { diskBmp ->
-      SquareIconBitmapCache.cache.put(packageName, diskBmp)
+      SquareIconBitmapCache.roundedRawCache.put(packageName, diskBmp)
       SquareIconBitmapCache.roundedCache.put(packageName, diskBmp.asImageBitmap())
       return@withContext diskBmp
     }
     runCatching {
-      val bmp = context.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
+      val bmp = context.packageManager.getApplicationIcon(packageName).toBitmap(width = SQUARE_ICON_PX, height = SQUARE_ICON_PX)
       val rounded = roundBitmapWithHairlineBorderBitmap(bmp)
       AppIconDiskCache.writeSquareIconBitmap(context, packageName, rounded)
       SquareIconBitmapCache.cache.put(packageName, bmp)
+      SquareIconBitmapCache.roundedRawCache.put(packageName, rounded)
       SquareIconBitmapCache.roundedCache.put(packageName, rounded.asImageBitmap())
       bmp
     }.getOrNull()
@@ -338,16 +414,17 @@ private suspend fun loadRoundedSquareIconImageBitmap(context: Context, packageNa
     SquareIconBitmapCache.roundedCache.get(packageName)?.let { return@withContext it }
     AppIconDiskCache.readSquareIconBitmap(context, packageName)?.let { diskBmp ->
       val img = diskBmp.asImageBitmap()
-      SquareIconBitmapCache.cache.put(packageName, diskBmp)
+      SquareIconBitmapCache.roundedRawCache.put(packageName, diskBmp)
       SquareIconBitmapCache.roundedCache.put(packageName, img)
       return@withContext img
     }
     runCatching {
-      val bmp = context.packageManager.getApplicationIcon(packageName).toBitmap(width = 128, height = 128)
+      val bmp = context.packageManager.getApplicationIcon(packageName).toBitmap(width = SQUARE_ICON_PX, height = SQUARE_ICON_PX)
       val rounded = roundBitmapWithHairlineBorderBitmap(bmp)
       AppIconDiskCache.writeSquareIconBitmap(context, packageName, rounded)
+      if (bmp !== rounded) bmp.recycle()
       val img = rounded.asImageBitmap()
-      SquareIconBitmapCache.cache.put(packageName, bmp)
+      SquareIconBitmapCache.roundedRawCache.put(packageName, rounded)
       SquareIconBitmapCache.roundedCache.put(packageName, img)
       img
     }.getOrNull()
@@ -1756,7 +1833,7 @@ private fun MacOsDockCapsule(
       val indicatorSlotState =
         animateFloatAsState(
           targetValue = selectedSlot.coerceIn(0, (totalSlots - 1).coerceAtLeast(0)).toFloat(),
-          animationSpec = tween(durationMillis = 105, easing = FastOutSlowInEasing),
+          animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
           label = "macos_dock_ring_slot",
         )
       Box(contentAlignment = Alignment.TopStart) {

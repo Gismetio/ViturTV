@@ -59,6 +59,8 @@ import com.example.ui.components.hydrateFavoriteTileArtworksFromDisk
 import com.example.ui.components.preloadAppArtworks
 import com.example.ui.components.preloadCarouselImages
 import com.example.ui.components.preloadFavoriteSquareIcons
+import com.example.ui.components.rebuildSquareIconAtlasIfNeeded
+import com.example.ui.components.rebuildTileArtworkAtlasIfNeeded
 import com.example.ui.components.refreshStaleAppIconsInBackground
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -540,12 +542,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   init {
     // Hydrate cached carousel previews immediately on IO so frame 1 is ready with zero network stall
     hydrateCarouselFromDiskCache()
-    // Pre-warm favorite dock icons & tile banners strictly from disk first, then fall back to PM only for misses
+    // ViturApplication already loaded the active theme's favorite atlas synchronously on Frame 0;
+    // only touch disk/PM asynchronously if any favorite icon is still missing from RAM.
     if (initialFavoriteApps.isNotEmpty()) {
       viewModelScope.launch(Dispatchers.IO) {
         val appCtx = getApplication<Application>()
         val favPkgs = initialFavoriteApps.mapNotNull { it.packageName }
-        AppIconDiskCache.saveBootIndex(appCtx, favPkgs)
+        AppIconDiskCache.saveBootIndex(
+          context = appCtx,
+          favoritePackages = favPkgs,
+          layoutThemeId = initialSettings.layoutThemeId,
+        )
         hydrateFavoriteSquareIconsFromDisk(appCtx, favPkgs)
         hydrateFavoriteTileArtworksFromDisk(appCtx, favPkgs)
         preloadFavoriteSquareIcons(appCtx, initialFavoriteApps)
@@ -986,7 +993,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val appMap = apps.associateBy { it.id }
         val favPkgs = s.favoriteIds.mapNotNull { appMap[it]?.packageName }
         val topUrls = activePreviews.value.mapNotNull { it.imageUrl?.takeIf(String::isNotBlank) }.take(3)
-        AppIconDiskCache.saveBootIndex(getApplication(), favPkgs, topUrls.takeIf { it.isNotEmpty() })
+        AppIconDiskCache.saveBootIndex(
+          context = getApplication(),
+          favoritePackages = favPkgs,
+          carouselUrls = topUrls.takeIf { it.isNotEmpty() },
+          layoutThemeId = s.layoutThemeId,
+        )
       }
   }
 
@@ -1034,16 +1046,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           validStoredFavorites
         }
 
-      // Prioritize page-1 dock icons (disk-first) before warming other apps & lazily checking app updates
+      // Prioritize page-1 dock icons (disk-first), then rebuild packed binary atlases lazily if hash changed
       val favSet = effectiveFavorites.toSet()
-      val favApps = visibleApps.filter { favSet.contains(it.id) }
+      val favApps = effectiveFavorites.mapNotNull { id -> visibleApps.find { it.id == id } }
+      val page1Apps = visibleApps.take(18)
       val artworkOrder = visibleApps.sortedByDescending { favSet.contains(it.id) }
       launch(Dispatchers.IO) {
         val appCtx = getApplication<Application>()
         preloadFavoriteSquareIcons(appCtx, favApps)
         preloadAppArtworks(appCtx, artworkOrder)
-        delay(2_500L)
+        delay(1_800L)
         refreshStaleAppIconsInBackground(appCtx, artworkOrder)
+        rebuildSquareIconAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_SQUARE)
+        rebuildTileArtworkAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_TILE)
+        rebuildSquareIconAtlasIfNeeded(appCtx, page1Apps, AppIconDiskCache.ATLAS_APPS_SQUARE)
+        rebuildTileArtworkAtlasIfNeeded(appCtx, page1Apps, AppIconDiskCache.ATLAS_APPS_TILE)
       }
 
       val initialFocusId =

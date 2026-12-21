@@ -1,20 +1,31 @@
 package com.example.data
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Persistent on-disk cache for pre-rendered launcher icons and banners.
+ * Persistent on-disk cache & packed raw-pixel binary atlas for pre-rendered launcher icons/banners.
  *
- * Stored under [Context.getFilesDir] (not `cacheDir`) so Android TV never wipes cached icons
- * under storage pressure. Eliminates slow PackageManager Binder IPCs, vector rasterization,
- * BitmapShader rounding, and pixel brightness sampling on cold TV boot.
+ * Designed specifically for low-RAM Android TV hardware (e.g., Quad Cortex-A53, 1 GB RAM):
+ * - Single sequential binary atlas read loads favorite dock icons in ~2–5 ms synchronously inside
+ *   Application.onCreate() with ZERO PNG zlib decoding, ZERO dir.list() syscalls, ZERO XML parses,
+ *   and ZERO PackageManager Binder IPCs.
+ * - Compact 96×96 rounded icons (36 KB raw) and 240×135 RGB_565 banners (64 KB raw) cut RAM usage
+ *   by ~45% compared to 128×128 / 320×180 bitmaps while remaining sharp on TV tiles.
+ * - Deterministic 64-bit FNV-1a package-set hash prevents rebuilding unchanged atlases.
  */
 object AppIconDiskCache {
   private const val TAG = "AppIconDiskCache"
@@ -23,12 +34,32 @@ object AppIconDiskCache {
   private const val BOOT_INDEX_PREFS = "vitur_boot_index"
   private const val KEY_FAV_PACKAGES = "fav_packages"
   private const val KEY_CAROUSEL_URLS = "carousel_urls"
+  private const val KEY_LAYOUT_THEME_ID = "layout_theme_id"
   private const val KEY_META_PREFIX = "m_"
   private const val KEY_TIME_PREFIX = "t_"
+  private const val KEY_ATLAS_HASH_PREFIX = "ah_"
   private const val SAFE_NAME_MAX_LEN = 80
   private val UNSAFE_CHARS = Regex("[^a-zA-Z0-9._-]")
 
+  private const val ATLAS_MAGIC = 0x56494341 // "VICA"
+  private const val ATLAS_VERSION = 1
+  private const val FLAG_RGB_565 = 1
+  private const val FLAG_BANNER = 2
+  private const val FLAG_LIGHT_ARTWORK = 4
+
+  const val ATLAS_FAV_SQUARE = "fav_square_atlas_v1.bin"
+  const val ATLAS_APPS_SQUARE = "apps_square_atlas_v1.bin"
+  const val ATLAS_FAV_TILE = "fav_tile_atlas_v1.bin"
+  const val ATLAS_APPS_TILE = "apps_tile_atlas_v1.bin"
+
   data class TileDiskEntry(
+    val bitmap: Bitmap,
+    val isBanner: Boolean,
+    val isLightArtwork: Boolean,
+  )
+
+  data class AtlasEntry(
+    val packageName: String,
     val bitmap: Bitmap,
     val isBanner: Boolean,
     val isLightArtwork: Boolean,
@@ -44,10 +75,32 @@ object AppIconDiskCache {
   @Volatile private var metaPrefs: android.content.SharedPreferences? = null
   @Volatile private var bootPrefs: android.content.SharedPreferences? = null
   @Volatile private var fileIndexLoaded = false
+  @Volatile private var cachedLowRamFlag: Boolean? = null
 
   private val existingFiles = ConcurrentHashMap.newKeySet<String>()
   private val tileMetaMemory = ConcurrentHashMap<String, TileMeta>()
   private val fileWriteLock = Any()
+
+  /** Detects 1 GB – 1.5 GB RAM TV devices so caches stay lean and avoid ART GC thrashing. */
+  fun isLowRamDevice(context: Context): Boolean {
+    cachedLowRamFlag?.let { return it }
+    val low =
+      runCatching {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am != null) {
+          val info = ActivityManager.MemoryInfo()
+          am.getMemoryInfo(info)
+          am.isLowRamDevice || info.totalMem <= 1_650L * 1024L * 1024L
+        } else {
+          true
+        }
+      }.getOrDefault(true)
+    cachedLowRamFlag = low
+    return low
+  }
+
+  private fun cacheDirFast(context: Context): File =
+    cacheDir ?: File(context.applicationContext.filesDir, DIR_NAME)
 
   private fun ensureInitialized(context: Context): File? {
     cacheDir?.let { return it }
@@ -73,11 +126,164 @@ object AppIconDiskCache {
     }
   }
 
+  /** Fast deterministic 64-bit FNV-1a hash for package list + update-timestamp signature. */
+  fun computePackageSetHash(packages: List<String>, timestamps: Map<String, Long> = emptyMap()): Long {
+    var h = -3750763034362895579L // 0xcbf29ce484222325
+    val prime = 1099511628211L
+    for (pkg in packages) {
+      for (ch in pkg) {
+        h = (h xor ch.code.toLong()) * prime
+      }
+      h = (h xor 0x3AL) * prime
+      val ts = timestamps[pkg] ?: 0L
+      h = (h xor ts) * prime
+      h = (h xor 0x7CL) * prime
+    }
+    return h
+  }
+
+  fun getStoredAtlasHash(context: Context, atlasName: String): Long {
+    ensureInitialized(context)
+    return metaPrefs?.getLong(KEY_ATLAS_HASH_PREFIX + atlasName, 0L) ?: 0L
+  }
+
+  fun atlasFileExists(context: Context, atlasName: String): Boolean {
+    val file = File(cacheDirFast(context), atlasName)
+    return file.exists() && file.length() > 12L
+  }
+
+  /**
+   * Reads a packed binary icon atlas in ONE sequential buffered stream read — zero zlib decoding,
+   * zero dir.list(), zero SharedPreferences XML parsing. Safe to call on Application.onCreate()
+   * for small favorite atlases (~200–380 KB, ~2–5 ms on eMMC).
+   */
+  fun readPackedAtlasFast(
+    context: Context,
+    atlasName: String,
+    maxEntries: Int = 24,
+  ): List<AtlasEntry> {
+    val file = File(cacheDirFast(context), atlasName)
+    if (!file.exists() || file.length() < 12L || file.length() > 6L * 1024L * 1024L) {
+      return emptyList()
+    }
+    return runCatching {
+      DataInputStream(BufferedInputStream(FileInputStream(file), 64 * 1024)).use { input ->
+        val magic = input.readInt()
+        val version = input.readInt()
+        val count = input.readInt()
+        if (magic != ATLAS_MAGIC || version != ATLAS_VERSION || count <= 0 || count > 64) {
+          return emptyList()
+        }
+        val toRead = count.coerceAtMost(maxEntries)
+        val result = ArrayList<AtlasEntry>(toRead)
+        for (i in 0 until toRead) {
+          val pkgLen = input.readUnsignedShort()
+          if (pkgLen <= 0 || pkgLen > 256) break
+          val pkgBytes = ByteArray(pkgLen)
+          input.readFully(pkgBytes)
+          val pkg = String(pkgBytes, Charsets.UTF_8)
+
+          val width = input.readUnsignedShort()
+          val height = input.readUnsignedShort()
+          val flags = input.readUnsignedByte()
+          val pixelLen = input.readInt()
+          if (width <= 0 || width > 512 || height <= 0 || height > 512 || pixelLen <= 0 || pixelLen > 1024 * 1024) {
+            break
+          }
+          val isRgb565 = (flags and FLAG_RGB_565) != 0
+          val isBanner = (flags and FLAG_BANNER) != 0
+          val isLight = (flags and FLAG_LIGHT_ARTWORK) != 0
+          val expectedBytes = width * height * if (isRgb565) 2 else 4
+          if (pixelLen != expectedBytes) break
+
+          val pixelBytes = ByteArray(pixelLen)
+          input.readFully(pixelBytes)
+          val config = if (isRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+          val bmp = Bitmap.createBitmap(width, height, config)
+          bmp.copyPixelsFromBuffer(ByteBuffer.wrap(pixelBytes))
+          result.add(
+            AtlasEntry(
+              packageName = pkg,
+              bitmap = bmp,
+              isBanner = isBanner,
+              isLightArtwork = isLight,
+            )
+          )
+        }
+        result
+      }
+    }.getOrElse {
+      runCatching { file.delete() }
+      emptyList()
+    }
+  }
+
+  /** Atomically writes a packed raw-pixel icon atlas along with its package-set hash. */
+  fun writePackedAtlas(
+    context: Context,
+    atlasName: String,
+    entries: List<AtlasEntry>,
+    packageHash: Long,
+  ) {
+    if (entries.isEmpty()) return
+    val dir = ensureInitialized(context) ?: return
+    val target = safeChildFile(dir, atlasName) ?: return
+    synchronized(fileWriteLock) {
+      runCatching {
+        val tmp = File(dir, "$atlasName.tmp")
+        DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 64 * 1024)).use { out ->
+          out.writeInt(ATLAS_MAGIC)
+          out.writeInt(ATLAS_VERSION)
+          out.writeInt(entries.size)
+          for (entry in entries) {
+            val bmp = entry.bitmap
+            if (bmp.isRecycled) continue
+            val pkgBytes = entry.packageName.toByteArray(Charsets.UTF_8)
+            val isRgb565 = bmp.config == Bitmap.Config.RGB_565
+            var flags = 0
+            if (isRgb565) flags = flags or FLAG_RGB_565
+            if (entry.isBanner) flags = flags or FLAG_BANNER
+            if (entry.isLightArtwork) flags = flags or FLAG_LIGHT_ARTWORK
+            val byteCount = bmp.byteCount
+            val buf = ByteBuffer.allocate(byteCount)
+            bmp.copyPixelsToBuffer(buf)
+
+            out.writeShort(pkgBytes.size)
+            out.write(pkgBytes)
+            out.writeShort(bmp.width)
+            out.writeShort(bmp.height)
+            out.writeByte(flags)
+            out.writeInt(byteCount)
+            out.write(buf.array(), 0, byteCount)
+          }
+          out.flush()
+        }
+        if (!tmp.renameTo(target)) {
+          tmp.copyTo(target, overwrite = true)
+          tmp.delete()
+        }
+        existingFiles.add(atlasName)
+        metaPrefs?.edit()?.putLong(KEY_ATLAS_HASH_PREFIX + atlasName, packageHash)?.apply()
+      }.onFailure { err ->
+        Log.w(TAG, "Failed writing packed atlas $atlasName", err)
+      }
+    }
+  }
+
+  /** Fast direct read of the last active layout theme ID (avoids parsing StartupSnapshot JSON). */
+  fun readBootLayoutThemeId(context: Context): String =
+    context.applicationContext
+      .getSharedPreferences(BOOT_INDEX_PREFS, Context.MODE_PRIVATE)
+      .getString(KEY_LAYOUT_THEME_ID, "standard")
+      ?.ifBlank { "standard" }
+      ?: "standard"
+
   /** Tiny fast index read by ViturApplication.onCreate() without parsing StartupSnapshot JSON. */
   fun saveBootIndex(
     context: Context,
     favoritePackages: List<String>,
     carouselUrls: List<String>? = null,
+    layoutThemeId: String? = null,
   ) {
     ensureInitialized(context)
     val prefs = bootPrefs ?: return
@@ -94,6 +300,10 @@ object AppIconDiskCache {
         edit.putString(KEY_CAROUSEL_URLS, urlCsv)
         changed = true
       }
+    }
+    if (!layoutThemeId.isNullOrBlank() && prefs.getString(KEY_LAYOUT_THEME_ID, null) != layoutThemeId) {
+      edit.putString(KEY_LAYOUT_THEME_ID, layoutThemeId)
+      changed = true
     }
     if (changed) {
       edit.apply()
@@ -214,7 +424,7 @@ object AppIconDiskCache {
     val staleName = if (isBanner) tileIconFileName(packageName) else tileBannerFileName(packageName)
     val target = safeChildFile(dir, targetName) ?: return
     val format = if (isBanner && !bitmap.hasAlpha()) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
-    val quality = if (format == Bitmap.CompressFormat.JPEG) 88 else 100
+    val quality = if (format == Bitmap.CompressFormat.JPEG) 86 else 100
 
     synchronized(fileWriteLock) {
       runCatching {

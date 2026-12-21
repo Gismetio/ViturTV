@@ -83,6 +83,7 @@ object ViturImageLoader {
   fun get(context: Context): ImageLoader {
     instance?.let { return it }
     return synchronized(this) {
+      val lowRam = AppIconDiskCache.isLowRamDevice(context)
       instance
         ?: ImageLoader.Builder(context.applicationContext)
           .fetcherDispatcher(Dispatchers.IO.limitedParallelism(2))
@@ -90,13 +91,13 @@ object ViturImageLoader {
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
-              .maxSizePercent(0.12)
+              .maxSizePercent(if (lowRam) 0.08 else 0.12)
               .build()
           }
           .diskCache {
             DiskCache.Builder()
               .directory(File(context.applicationContext.cacheDir, "vitur_image_cache"))
-              .maxSizeBytes(120L * 1024L * 1024L)
+              .maxSizeBytes(if (lowRam) 64L * 1024L * 1024L else 120L * 1024L * 1024L)
               .build()
           }
           .respectCacheHeaders(false)
@@ -176,7 +177,8 @@ private data class CachedAppArtwork(
 )
 
 private object AppIconBitmapCache {
-  val cache = LruCache<String, CachedAppArtwork>(160)
+  val cache = LruCache<String, CachedAppArtwork>(48)
+  val rawBitmaps = LruCache<String, Bitmap>(24)
 }
 
 internal fun computeIsLightArtwork(bitmap: Bitmap): Boolean {
@@ -225,6 +227,24 @@ private fun toCompactBannerBitmap(bmp: Bitmap): Bitmap {
   }
 }
 
+/** Loads a packed binary tile atlas straight into RAM in one sequential flash read. */
+fun hydrateTileArtworksFromAtlas(context: Context, atlasName: String, maxEntries: Int = 18): Int {
+  val entries = AppIconDiskCache.readPackedAtlasFast(context, atlasName, maxEntries)
+  if (entries.isEmpty()) return 0
+  for (entry in entries) {
+    AppIconBitmapCache.cache.put(
+      entry.packageName,
+      CachedAppArtwork(
+        bitmap = entry.bitmap.asImageBitmap(),
+        isBanner = entry.isBanner,
+        isLightArtwork = entry.isLightArtwork,
+      ),
+    )
+    AppIconBitmapCache.rawBitmaps.put(entry.packageName, entry.bitmap)
+  }
+  return entries.size
+}
+
 /** Fast disk-only pre-warm of favorite app tiles/banners (zero PackageManager Binder IPCs). */
 fun hydrateFavoriteTileArtworksFromDisk(context: Context, packageNames: List<String>) {
   val appCtx = context.applicationContext
@@ -239,6 +259,7 @@ fun hydrateFavoriteTileArtworksFromDisk(context: Context, packageNames: List<Str
         isLightArtwork = entry.isLightArtwork,
       ),
     )
+    AppIconBitmapCache.rawBitmaps.put(pkg, entry.bitmap)
   }
 }
 
@@ -246,8 +267,10 @@ private fun loadAndCacheTileArtworkBlocking(context: Context, pkg: String): Cach
   AppIconBitmapCache.cache.get(pkg)?.let { return it }
   val appCtx = context.applicationContext
   AppIconDiskCache.readTileArtwork(appCtx, pkg)?.let { disk ->
+    val bmp = disk.bitmap
+    AppIconBitmapCache.rawBitmaps.put(pkg, bmp)
     return CachedAppArtwork(
-      bitmap = disk.bitmap.asImageBitmap(),
+      bitmap = bmp.asImageBitmap(),
       isBanner = disk.isBanner,
       isLightArtwork = disk.isLightArtwork,
     ).also { AppIconBitmapCache.cache.put(pkg, it) }
@@ -257,12 +280,12 @@ private fun loadAndCacheTileArtworkBlocking(context: Context, pkg: String): Cach
     val banner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull()
     val (bmp, isBanner, isLight) =
       if (banner != null) {
-        val rawBmp = banner.toBitmap(width = 320, height = 180)
+        val rawBmp = banner.toBitmap(width = 240, height = 135)
         val light = computeIsLightArtwork(rawBmp)
         Triple(toCompactBannerBitmap(rawBmp), true, light)
       } else {
         val icon = pm.getApplicationIcon(pkg)
-        val rawBmp = icon.toBitmap(width = 144, height = 144)
+        val rawBmp = icon.toBitmap(width = 96, height = 96)
         Triple(rawBmp, false, computeIsLightArtwork(rawBmp))
       }
     AppIconDiskCache.writeTileArtwork(appCtx, pkg, bmp, isBanner, isLight)
@@ -270,12 +293,63 @@ private fun loadAndCacheTileArtworkBlocking(context: Context, pkg: String): Cach
       val info = pm.getPackageInfo(pkg, 0)
       AppIconDiskCache.setStoredVersionTimestamp(appCtx, pkg, info.lastUpdateTime)
     }
+    AppIconBitmapCache.rawBitmaps.put(pkg, bmp)
     CachedAppArtwork(
       bitmap = bmp.asImageBitmap(),
       isBanner = isBanner,
       isLightArtwork = isLight,
     ).also { AppIconBitmapCache.cache.put(pkg, it) }
   }.getOrNull()
+}
+
+/**
+ * Rebuilds a packed raw-pixel tile atlas ONLY when the deterministic FNV-1a package hash changed
+ * or the atlas file is missing. Runs lazily after cold boot settles.
+ */
+suspend fun rebuildTileArtworkAtlasIfNeeded(
+  context: Context,
+  apps: List<AppItem>,
+  atlasName: String,
+) = withContext(Dispatchers.IO) {
+  val appCtx = context.applicationContext
+  val packages = apps.mapNotNull { it.packageName }.filter { it.isNotBlank() }.distinct().take(18)
+  if (packages.isEmpty()) return@withContext
+  val timestamps = HashMap<String, Long>(packages.size)
+  val pm = appCtx.packageManager
+  for (pkg in packages) {
+    timestamps[pkg] = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrDefault(0L)
+  }
+  val desiredHash = AppIconDiskCache.computePackageSetHash(packages, timestamps)
+  if (AppIconDiskCache.atlasFileExists(appCtx, atlasName) &&
+    AppIconDiskCache.getStoredAtlasHash(appCtx, atlasName) == desiredHash
+  ) {
+    return@withContext
+  }
+  val entries = ArrayList<AppIconDiskCache.AtlasEntry>(packages.size)
+  for (pkg in packages) {
+    val art = loadAndCacheTileArtworkBlocking(appCtx, pkg) ?: continue
+    val rawBmp = AppIconBitmapCache.rawBitmaps.get(pkg)?.takeIf { !it.isRecycled }
+      ?: AppIconDiskCache.readTileArtwork(appCtx, pkg)?.bitmap
+      ?: continue
+    val scaled =
+      if (art.isBanner && (rawBmp.width != 240 || rawBmp.height != 135)) {
+        val s = Bitmap.createScaledBitmap(rawBmp, 240, 135, true)
+        toCompactBannerBitmap(s)
+      } else if (!art.isBanner && (rawBmp.width != 96 || rawBmp.height != 96)) {
+        Bitmap.createScaledBitmap(rawBmp, 96, 96, true)
+      } else {
+        rawBmp
+      }
+    entries.add(
+      AppIconDiskCache.AtlasEntry(
+        packageName = pkg,
+        bitmap = scaled,
+        isBanner = art.isBanner,
+        isLightArtwork = art.isLightArtwork,
+      )
+    )
+  }
+  AppIconDiskCache.writePackedAtlas(appCtx, atlasName, entries, desiredHash)
 }
 
 @Composable
@@ -650,15 +724,7 @@ fun InstalledAppTileArt(
           contentDescription = app.title,
           contentScale = ContentScale.Fit,
           filterQuality = FilterQuality.Low,
-          modifier =
-            Modifier.size(56.dp)
-              .drawBehind {
-                drawRoundRect(
-                  color = Color(0x14FFFFFF),
-                  cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                )
-              }
-              .padding(5.dp),
+          modifier = Modifier.size(56.dp).padding(4.dp),
         )
       }
       art != null -> {
