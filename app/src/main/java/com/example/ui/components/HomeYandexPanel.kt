@@ -154,6 +154,10 @@ fun HomeYandexSmartHomePanel(
     if (enterTick > lastEnterTick) {
       lastEnterTick = enterTick
       requestRememberedFocus()
+      delay(40L)
+      if (!panelHasFocus) {
+        requestRememberedFocus()
+      }
     }
   }
 

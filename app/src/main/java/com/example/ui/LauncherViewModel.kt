@@ -1289,6 +1289,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         .distinctUntilChanged()
         .collect { (disableCamera, cameraInsteadOfCarousel, _) ->
+          prefsRepo.syncCameraFavoritePosition()
           if (disableCamera) {
             isCameraFullscreen.value = false
             isCameraSelectionOpen.value = false
@@ -1308,6 +1309,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           } else {
             syncResolutionWithSelection()
             if (cameraInsteadOfCarousel) {
+              if (focusedAppId.value == LauncherDefaults.CAMERA_APP_ID ||
+                settledAppId.value == LauncherDefaults.CAMERA_APP_ID
+              ) {
+                val fallback =
+                  allApps.value.firstOrNull { !it.isCamera && it.id in settingsFlow.value.favoriteIds }
+                    ?: allApps.value.firstOrNull { !it.isCamera }
+                focusedAppId.value = fallback?.id
+                settledAppId.value = fallback?.id
+              }
               probeCameraStream(force = false)
             }
           }
@@ -1492,8 +1502,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     focusLoadJob?.cancel()
     focusLoadJob =
       viewModelScope.launch {
-        // Wait 800ms before switching preview carousel / instantiating Camera ExoPlayer while browsing dock
-        if (!immediate) delay(800L)
+        // Wait 250ms before switching preview carousel / instantiating Camera ExoPlayer while browsing dock
+        if (!immediate) delay(250L)
         if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
         settledAppId.value = app.id
         focusedPreviewId.value = null
@@ -2220,18 +2230,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       viewModelScope.launch {
         val result = systemMonitorService.freeBackgroundRam()
         val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
+        val availAfter = SystemMonitorService.formatMbSmart(result.snapshot.availRamMb)
         val message =
           if (result.freedBytes > 0L) {
-            "Освобождено $freedLabel ОЗУ • остановлено процессов: ${result.killedTargetsCount}"
+            "Освобождено $freedLabel • свободно $availAfter (очищено прил.: ${result.killedTargetsCount})"
           } else {
-            "Свободная ОЗУ уже оптимальна • проверено процессов: ${result.killedTargetsCount}"
+            "Команда отправлена (${result.killedTargetsCount} прил.) • свободно $availAfter"
           }
         systemMonitorState.value =
           systemMonitorState.value.copy(
             snapshot = result.snapshot,
             isCleaningRam = false,
             lastResultMessage = message,
-            lastResultIsWarning = result.freedBytes == 0L,
+            lastResultIsWarning = false,
             lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
           )
       }
@@ -2279,16 +2290,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
         val msg =
           when {
-            result.killedTargetsCount == 0 -> "Этот пакет защищён от закрытия"
-            result.freedBytes > 0L -> "Процесс остановлен • освобождено $freedLabel"
-            else -> "Команда остановки отправлена: $packageName"
+            result.killedTargetsCount == 0 -> "Этот пакет защищён системой"
+            result.stillRunning ->
+              "Процесс ещё активен — нажмите «Сведения» → «Остановить»"
+            result.freedBytes > 0L -> "Остановлено • освобождено $freedLabel"
+            else -> "Команда остановки отправлена (для жёсткой остановки — «Сведения»)"
           }
         systemMonitorState.value =
           systemMonitorState.value.copy(
             snapshot = result.snapshot,
             busyPackage = null,
             lastResultMessage = msg,
-            lastResultIsWarning = result.killedTargetsCount == 0,
+            lastResultIsWarning = result.killedTargetsCount == 0 || result.stillRunning,
             lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
           )
       }
@@ -2303,18 +2316,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     systemMonitorJob =
       viewModelScope.launch {
         val (nowFrozen, snap) = systemMonitorService.toggleFreezePackage(packageName)
+        val isProtected =
+          packageName == getApplication<Application>().packageName ||
+            SystemMonitorService.isProtectedPackage(packageName)
         val msg =
-          if (nowFrozen) {
-            "Заморожено: $packageName • будет выгружаться при старте ТВ и очистке"
-          } else {
-            "Разморожено: $packageName"
+          when {
+            isProtected -> "Защищённый пакет нельзя заморозить"
+            nowFrozen -> "Заморожено • выгружается при старте ТВ и очистке ОЗУ"
+            else -> "Разморожено: $packageName"
           }
         systemMonitorState.value =
           systemMonitorState.value.copy(
             snapshot = snap,
             busyPackage = null,
             lastResultMessage = msg,
-            lastResultIsWarning = false,
+            lastResultIsWarning = isProtected,
             lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
           )
       }

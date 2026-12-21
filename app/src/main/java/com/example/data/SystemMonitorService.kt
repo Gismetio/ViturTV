@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Debug
+import android.os.Process
 import androidx.compose.runtime.Immutable
 import com.example.ui.components.ViturImageLoader
 import java.io.File
@@ -19,14 +21,7 @@ import kotlinx.coroutines.withContext
 
 enum class CleanerTab(val label: String) {
   APPS("Приложения"),
-  PROCESSES("Процессы"),
   AUTOSTART("Автозагрузка"),
-}
-
-enum class CleanerSort(val label: String) {
-  MEMORY("По памяти"),
-  NAME("По имени"),
-  STATE("По состоянию"),
 }
 
 @Immutable
@@ -62,8 +57,8 @@ data class SystemMonitorSnapshot(
   val userAppsCount: Int = 0,
   val frozenCount: Int = 0,
   val apps: List<ManagedAppEntry> = emptyList(),
-  val processes: List<ManagedAppEntry> = emptyList(),
   val autostartApps: List<ManagedAppEntry> = emptyList(),
+  val systemAutostartCount: Int = 0,
 )
 
 @Immutable
@@ -82,6 +77,7 @@ data class RamCleanupResult(
   val snapshot: SystemMonitorSnapshot,
   val freedBytes: Long,
   val killedTargetsCount: Int,
+  val stillRunning: Boolean = false,
 )
 
 data class CoverCacheCleanupResult(
@@ -113,10 +109,14 @@ class SystemMonitorService(
   fun readFrozenPackages(): Set<String> =
     frozenPrefs.getStringSet(KEY_FROZEN_SET, emptySet()).orEmpty().toSet()
 
-  fun readSnapshot(includeLists: Boolean = true): SystemMonitorSnapshot {
+  fun readSnapshot(
+    includeLists: Boolean = true,
+    preReadMemInfo: ActivityManager.MemoryInfo? = null,
+  ): SystemMonitorSnapshot {
     val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val memInfo = ActivityManager.MemoryInfo()
-    am?.getMemoryInfo(memInfo)
+    val memInfo =
+      preReadMemInfo
+        ?: ActivityManager.MemoryInfo().also { info -> am?.getMemoryInfo(info) }
 
     val totalBytes = memInfo.totalMem.coerceAtLeast(0L)
     val availBytes = memInfo.availMem.coerceAtLeast(0L).coerceAtMost(totalBytes)
@@ -138,18 +138,18 @@ class SystemMonitorService(
 
     val frozenSet = readFrozenPackages()
     var apps = emptyList<ManagedAppEntry>()
-    var processes = emptyList<ManagedAppEntry>()
     var autostartApps = emptyList<ManagedAppEntry>()
     var userAppsCount = 0
     var visibleProcCount = 0
+    var sysAutostartCount = 0
 
     if (includeLists) {
       val inspected = inspectAppsAndProcesses(am, frozenSet)
       apps = inspected.apps
-      processes = inspected.processes
       autostartApps = inspected.autostartApps
       userAppsCount = inspected.userAppsCount
-      visibleProcCount = inspected.processes.size
+      visibleProcCount = inspected.runningPackagesCount
+      sysAutostartCount = autostartApps.count { it.isSystem && !it.isFrozen }
     }
 
     return SystemMonitorSnapshot(
@@ -169,16 +169,16 @@ class SystemMonitorService(
       userAppsCount = userAppsCount,
       frozenCount = frozenSet.size,
       apps = apps,
-      processes = processes,
       autostartApps = autostartApps,
+      systemAutostartCount = sysAutostartCount,
     )
   }
 
   private data class InspectionBundle(
     val apps: List<ManagedAppEntry>,
-    val processes: List<ManagedAppEntry>,
     val autostartApps: List<ManagedAppEntry>,
     val userAppsCount: Int,
+    val runningPackagesCount: Int,
   )
 
   private fun inspectAppsAndProcesses(
@@ -188,35 +188,74 @@ class SystemMonitorService(
     val pm = appContext.packageManager
     val selfPkg = appContext.packageName
 
-    // 1. Real running processes visible to this app on current Android TV ROM
+    // 1. Collect all real running PIDs exposed by Android TV ROM (self + runningAppProcesses + runningServices)
+    val pidsByPkg = LinkedHashMap<String, MutableSet<Int>>()
+    val fgByPkg = LinkedHashMap<String, Boolean>()
+    val allPidsSet = LinkedHashSet<Int>()
+
+    // Self process is always readable with exact PSS via Debug.MemoryInfo
+    val myPid = Process.myPid()
+    if (myPid > 0) {
+      allPidsSet.add(myPid)
+      pidsByPkg.getOrPut(selfPkg) { LinkedHashSet() }.add(myPid)
+      fgByPkg[selfPkg] = true
+    }
+
     val rawProcesses =
       runCatching { am?.runningAppProcesses.orEmpty() }.getOrDefault(emptyList())
-
-    val pidsByPkg = LinkedHashMap<String, MutableList<Int>>()
-    val fgByPkg = LinkedHashMap<String, Boolean>()
-    val ramByPid = HashMap<Int, Int>()
-
-    if (am != null && rawProcesses.isNotEmpty()) {
-      val allPids = rawProcesses.map { it.pid }.filter { it > 0 }.distinct().toIntArray()
-      // Batch getProcessMemoryInfo to keep Binder traffic minimal on 1 GB TV
-      allPids.asList().chunked(20).forEach { chunk ->
-        val infos = runCatching { am.getProcessMemoryInfo(chunk.toIntArray()) }.getOrNull()
-        if (infos != null && infos.size == chunk.size) {
-          chunk.forEachIndexed { idx, pid ->
-            val pssKb = infos[idx]?.totalPss ?: 0
-            if (pssKb > 0) ramByPid[pid] = (pssKb / 1024).coerceAtLeast(1)
-          }
+    for (proc in rawProcesses) {
+      val isFg =
+        proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+      if (proc.pid > 0) allPidsSet.add(proc.pid)
+      proc.pkgList?.forEach { pkg ->
+        if (pkg.isNotBlank()) {
+          if (proc.pid > 0) pidsByPkg.getOrPut(pkg) { LinkedHashSet() }.add(proc.pid)
+          if (isFg) fgByPkg[pkg] = true
         }
       }
     }
 
-    for (proc in rawProcesses) {
-      val isFg =
-        proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-      proc.pkgList?.forEach { pkg ->
-        if (pkg.isNotBlank()) {
-          pidsByPkg.getOrPut(pkg) { ArrayList(2) }.add(proc.pid)
-          if (isFg) fgByPkg[pkg] = true
+    // Legacy runningServices supplements PID visibility on Android 7–11 TV firmware
+    @Suppress("DEPRECATION")
+    val rawServices =
+      runCatching { am?.getRunningServices(120).orEmpty() }.getOrDefault(emptyList())
+    for (svc in rawServices) {
+      val pkg = svc.service?.packageName
+      if (!pkg.isNullOrBlank()) {
+        val set = pidsByPkg.getOrPut(pkg) { LinkedHashSet() }
+        if (svc.pid > 0) {
+          set.add(svc.pid)
+          allPidsSet.add(svc.pid)
+        }
+        if (svc.foreground) fgByPkg[pkg] = true
+      }
+    }
+
+    // Read real PSS memory in KB for every exposed PID
+    val ramByPid = HashMap<Int, Int>()
+    if (myPid > 0) {
+      val selfMem = Debug.MemoryInfo()
+      runCatching { Debug.getMemoryInfo(selfMem) }
+      val selfPssKb =
+        selfMem.totalPss.takeIf { it > 0 }
+          ?: (selfMem.totalPrivateDirty + selfMem.totalPrivateClean).takeIf { it > 0 }
+          ?: 0
+      if (selfPssKb > 0) ramByPid[myPid] = (selfPssKb / 1024).coerceAtLeast(1)
+    }
+
+    if (am != null && allPidsSet.isNotEmpty()) {
+      val pidsToQuery = allPidsSet.filter { !ramByPid.containsKey(it) }
+      pidsToQuery.chunked(20).forEach { chunk ->
+        val infos = runCatching { am.getProcessMemoryInfo(chunk.toIntArray()) }.getOrNull()
+        if (infos != null && infos.size == chunk.size) {
+          chunk.forEachIndexed { idx, pid ->
+            val info = infos[idx]
+            val pssKb =
+              info?.totalPss?.takeIf { it > 0 }
+                ?: ((info?.totalPrivateDirty ?: 0) + (info?.totalPrivateClean ?: 0)).takeIf { it > 0 }
+                ?: 0
+            if (pssKb > 0) ramByPid[pid] = (pssKb / 1024).coerceAtLeast(1)
+          }
         }
       }
     }
@@ -282,7 +321,8 @@ class SystemMonitorService(
       val isSys =
         (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
           (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-      val pids = pidsByPkg[pkg].orEmpty()
+      val pids = pidsByPkg[pkg]?.toList().orEmpty()
+      val isRunning = pidsByPkg.containsKey(pkg)
       val totalRamMb =
         if (pids.isNotEmpty()) {
           val sum = pids.mapNotNull { ramByPid[it] }.sum()
@@ -298,68 +338,75 @@ class SystemMonitorService(
           label = labelFor(pkg),
           isSystem = isSys,
           isSelf = pkg == selfPkg,
-          isRunning = pids.isNotEmpty(),
+          isRunning = isRunning,
           isForeground = fgByPkg[pkg] == true,
           pids = pids,
           ramMb = totalRamMb,
           hasBootReceiver = isBoot,
           isFrozen = isFrozen,
         )
-      if (!isSys || pkg == selfPkg || isFrozen || pids.isNotEmpty()) {
+      if (!isSys || pkg == selfPkg || isFrozen || isRunning) {
         appsList.add(entry)
       }
       if (!isSys && pkg != selfPkg) {
         userCount++
       }
-      if (isBoot || isFrozen) {
+      if ((isBoot || isFrozen) && pkg != selfPkg) {
         autostartList.add(entry)
       }
     }
-
-    // 4. Processes list directly from runningAppProcesses
-    val processList =
-      rawProcesses.map { proc ->
-        val primaryPkg = proc.pkgList?.firstOrNull().orEmpty().ifBlank { proc.processName }
-        val displayLabel =
-          if (appInfoMap.containsKey(primaryPkg)) labelFor(primaryPkg) else proc.processName
-        ManagedAppEntry(
-          packageName = primaryPkg,
-          label = displayLabel,
-          isSystem = isSystemApp(primaryPkg),
-          isSelf = primaryPkg == selfPkg,
-          isRunning = true,
-          isForeground = proc.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
-          pids = listOf(proc.pid),
-          ramMb = ramByPid[proc.pid],
-          hasBootReceiver = bootPackages.contains(primaryPkg),
-          isFrozen = frozenSet.contains(primaryPkg),
-          processName = proc.processName,
-        )
-      }
 
     // Also include any frozen package that might not be in appInfoMap (visibility edge case)
-    val existingPkgs = appsList.map { it.packageName }.toSet()
+    val existingAppPkgs = appsList.map { it.packageName }.toSet()
+    val existingAutoPkgs = autostartList.map { it.packageName }.toSet()
     for (frozenPkg in frozenSet) {
-      if (!existingPkgs.contains(frozenPkg)) {
-        val entry =
-          ManagedAppEntry(
-            packageName = frozenPkg,
-            label = frozenPkg.substringAfterLast('.'),
-            isSystem = false,
-            isFrozen = true,
-            hasBootReceiver = bootPackages.contains(frozenPkg),
-          )
+      val entry =
+        ManagedAppEntry(
+          packageName = frozenPkg,
+          label = labelFor(frozenPkg).ifBlank { frozenPkg.substringAfterLast('.') },
+          isSystem = isSystemApp(frozenPkg),
+          isRunning = pidsByPkg.containsKey(frozenPkg),
+          pids = pidsByPkg[frozenPkg]?.toList().orEmpty(),
+          isFrozen = true,
+          hasBootReceiver = bootPackages.contains(frozenPkg),
+        )
+      if (!existingAppPkgs.contains(frozenPkg)) {
         appsList.add(entry)
+      }
+      if (!existingAutoPkgs.contains(frozenPkg) && frozenPkg != selfPkg) {
         autostartList.add(entry)
       }
     }
 
+    val defaultComparator =
+      compareByDescending<ManagedAppEntry> { it.ramMb ?: -1 }
+        .thenByDescending { it.isFrozen }
+        .thenByDescending { it.isForeground }
+        .thenByDescending { it.isRunning }
+        .thenBy { it.label.lowercase(Locale.ROOT) }
+
     return InspectionBundle(
-      apps = appsList,
-      processes = processList,
-      autostartApps = autostartList.distinctBy { it.packageName },
+      apps = appsList.sortedWith(defaultComparator),
+      autostartApps = autostartList.distinctBy { it.packageName }.sortedWith(defaultComparator),
       userAppsCount = userCount,
+      runningPackagesCount = pidsByPkg.size,
     )
+  }
+
+  private fun isPackageCurrentlyExposedAsRunning(am: ActivityManager?, packageName: String): Boolean {
+    if (am == null || packageName.isBlank()) return false
+    runCatching {
+      if (am.runningAppProcesses?.any { proc -> proc.pkgList?.contains(packageName) == true } == true) {
+        return true
+      }
+    }
+    @Suppress("DEPRECATION")
+    runCatching {
+      if (am.getRunningServices(120)?.any { it.service?.packageName == packageName } == true) {
+        return true
+      }
+    }
+    return false
   }
 
   suspend fun killSinglePackage(packageName: String): RamCleanupResult =
@@ -369,25 +416,32 @@ class SystemMonitorService(
       am?.getMemoryInfo(beforeInfo)
       val availBefore = beforeInfo.availMem.coerceAtLeast(0L)
 
-      val killed =
-        if (am != null && packageName.isNotBlank() && packageName != appContext.packageName && !isProtectedPackage(packageName)) {
-          runCatching { am.killBackgroundProcesses(packageName) }
-          1
-        } else {
-          0
-        }
+      val canKill =
+        am != null &&
+          packageName.isNotBlank() &&
+          packageName != appContext.packageName &&
+          !isProtectedPackage(packageName)
 
-      delay(220L)
-      val afterSnapshot = readSnapshot(includeLists = true)
+      if (canKill) {
+        // Two-pass kill handles companion background services that respawn immediately
+        runCatching { am.killBackgroundProcesses(packageName) }
+        delay(200L)
+        runCatching { am.killBackgroundProcesses(packageName) }
+        delay(450L)
+      }
+
       val afterInfo = ActivityManager.MemoryInfo()
       am?.getMemoryInfo(afterInfo)
       val availAfter = afterInfo.availMem.coerceAtLeast(0L)
       val freedBytes = (availAfter - availBefore).coerceAtLeast(0L)
+      val stillRunning = canKill && isPackageCurrentlyExposedAsRunning(am, packageName)
+      val afterSnapshot = readSnapshot(includeLists = true, preReadMemInfo = afterInfo)
 
       RamCleanupResult(
         snapshot = afterSnapshot,
         freedBytes = freedBytes,
-        killedTargetsCount = killed,
+        killedTargetsCount = if (canKill) 1 else 0,
+        stillRunning = stillRunning,
       )
     }
 
@@ -396,20 +450,23 @@ class SystemMonitorService(
       if (packageName.isBlank() || packageName == appContext.packageName || isProtectedPackage(packageName)) {
         return@withContext false to readSnapshot(includeLists = true)
       }
-      val current = readFrozenPackages().toMutableSet()
+      val updated = HashSet(readFrozenPackages())
       val nowFrozen =
-        if (current.contains(packageName)) {
-          current.remove(packageName)
+        if (updated.contains(packageName)) {
+          updated.remove(packageName)
           false
         } else {
-          current.add(packageName)
+          updated.add(packageName)
           true
         }
-      frozenPrefs.edit().putStringSet(KEY_FROZEN_SET, current).apply()
+      // Use commit() with a fresh HashSet so SharedPreferences persists immediately and reliably
+      frozenPrefs.edit().putStringSet(KEY_FROZEN_SET, updated).commit()
       if (nowFrozen) {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         runCatching { am?.killBackgroundProcesses(packageName) }
-        delay(200L)
+        delay(180L)
+        runCatching { am?.killBackgroundProcesses(packageName) }
+        delay(250L)
       }
       nowFrozen to readSnapshot(includeLists = true)
     }
@@ -424,8 +481,12 @@ class SystemMonitorService(
       val selfPkg = appContext.packageName
       val targets = LinkedHashSet<String>()
 
-      // Always suppress user-frozen packages first (even if they are OEM launchers/bloatware).
-      targets.addAll(readFrozenPackages().filter { it.isNotBlank() && it != selfPkg })
+      // Always suppress user-frozen packages first (excluding core protected system packages).
+      targets.addAll(
+        readFrozenPackages().filter {
+          it.isNotBlank() && it != selfPkg && !isProtectedPackage(it)
+        }
+      )
 
       if (am != null) {
         runCatching {
@@ -434,6 +495,16 @@ class SystemMonitorService(
               if (pkg.isNotBlank() && pkg != selfPkg && !isProtectedPackage(pkg)) {
                 targets.add(pkg)
               }
+            }
+          }
+        }
+
+        @Suppress("DEPRECATION")
+        runCatching {
+          am.getRunningServices(120)?.forEach { svc ->
+            val pkg = svc.service?.packageName
+            if (!pkg.isNullOrBlank() && pkg != selfPkg && !isProtectedPackage(pkg)) {
+              targets.add(pkg)
             }
           }
         }
@@ -453,21 +524,28 @@ class SystemMonitorService(
           }
         }
 
+        // First pass: release background processes and drop our own image caches
+        for (pkg in targets) {
+          runCatching { am.killBackgroundProcesses(pkg) }
+        }
+        runCatching { ViturImageLoader.clearMemoryCacheIfInitialized() }
+        runCatching { System.gc() }
+
+        // Second pass after 220ms catches companion services that auto-restart immediately
+        delay(220L)
         for (pkg in targets) {
           runCatching { am.killBackgroundProcesses(pkg) }
         }
       }
 
-      runCatching { ViturImageLoader.clearMemoryCacheIfInitialized() }
-      runCatching { System.gc() }
+      // Give Android LowMemoryKiller time to reclaim pages before reading availMem
+      delay(650L)
 
-      delay(300L)
-
-      val afterSnapshot = readSnapshot(includeLists = true)
       val afterInfo = ActivityManager.MemoryInfo()
       am?.getMemoryInfo(afterInfo)
       val availAfter = afterInfo.availMem.coerceAtLeast(0L)
       val freedBytes = (availAfter - availBefore).coerceAtLeast(0L)
+      val afterSnapshot = readSnapshot(includeLists = true, preReadMemInfo = afterInfo)
 
       RamCleanupResult(
         snapshot = afterSnapshot,

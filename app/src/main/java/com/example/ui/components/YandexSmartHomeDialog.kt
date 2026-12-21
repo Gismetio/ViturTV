@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -935,7 +936,7 @@ private fun SmartHomePillButton(
     Row(
       modifier = Modifier.padding(horizontal = 14.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
       Icon(
         imageVector = icon,
@@ -949,7 +950,9 @@ private fun SmartHomePillButton(
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
       )
     }
   }

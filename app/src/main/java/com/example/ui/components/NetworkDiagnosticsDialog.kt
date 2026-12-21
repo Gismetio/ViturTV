@@ -58,6 +58,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -661,7 +662,7 @@ private fun DiagnosticsActionButton(
     Row(
       modifier = Modifier.padding(horizontal = 20.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
       Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
       Text(
@@ -669,6 +670,10 @@ private fun DiagnosticsActionButton(
         color = fg,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
       )
     }
   }

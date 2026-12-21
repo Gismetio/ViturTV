@@ -58,6 +58,9 @@
         <intent>
             <action android:name="android.intent.action.SEARCH" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.BOOT_COMPLETED" />
+        </intent>
     </queries>
 
     <application

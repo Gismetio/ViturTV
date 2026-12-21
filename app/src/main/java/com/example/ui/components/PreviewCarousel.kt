@@ -79,6 +79,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -820,6 +821,10 @@ fun CameraPreviewHero(
     if (enterCarouselTick > lastHandledEnterTick) {
       lastHandledEnterTick = enterCarouselTick
       runCatching { cameraCardFocusRequester.requestFocus() }
+      delay(40L)
+      if (!heroHasFocus) {
+        runCatching { cameraCardFocusRequester.requestFocus() }
+      }
     }
   }
 
@@ -843,7 +848,9 @@ fun CameraPreviewHero(
 
   val useCompactLayout = isCompact || isSplitCompact
   if (isSplitCompact) {
-    Column(
+    val prevFocusRequester = remember { FocusRequester() }
+    val nextFocusRequester = remember { FocusRequester() }
+    Box(
       modifier =
         modifier
           .fillMaxSize()
@@ -860,12 +867,10 @@ fun CameraPreviewHero(
               false
             }
           },
-      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Box(
         modifier =
-          Modifier.weight(1f)
-            .fillMaxWidth()
+          Modifier.fillMaxSize()
             .graphicsLayer {
               val s = scaleState.value
               scaleX = s
@@ -884,6 +889,14 @@ fun CameraPreviewHero(
                 when (keyEvent.key) {
                   Key.DirectionUp -> {
                     onNavigateUpToTopBar()
+                    true
+                  }
+                  Key.DirectionDown -> {
+                    if (canSwitchCameras) {
+                      runCatching { prevFocusRequester.requestFocus() }
+                    } else {
+                      onReturnToDock()
+                    }
                     true
                   }
                   Key.DirectionRight -> {
@@ -983,61 +996,83 @@ fun CameraPreviewHero(
             overflow = TextOverflow.Ellipsis,
           )
         }
+
+        if (active && !noCamerasSelected) {
+          Box(
+            modifier =
+              Modifier.align(Alignment.TopEnd)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.backgroundDeep.copy(alpha = 0.78f))
+                .padding(5.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Fullscreen,
+              contentDescription = "OK — во весь экран",
+              tint = colors.textPrimary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth().focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        if (canSwitchCameras) {
-          CameraActionPillButton(
+      if (canSwitchCameras) {
+        Row(
+          modifier =
+            Modifier.align(Alignment.BottomCenter)
+              .padding(horizontal = 10.dp)
+              .focusGroup(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          SplitCameraMicroPillButton(
             label = "Пред.",
             icon = Icons.Rounded.ChevronLeft,
-            highlighted = false,
+            iconAfterText = false,
             onClick = onPrevCamera,
             modifier =
-              Modifier.weight(1f)
+              Modifier.focusRequester(prevFocusRequester)
                 .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionDown) {
-                    onReturnToDock()
-                    true
-                  } else {
-                    false
+                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                  when (keyEvent.key) {
+                    Key.DirectionUp -> {
+                      runCatching { cameraCardFocusRequester.requestFocus() }
+                      true
+                    }
+                    Key.DirectionDown -> {
+                      onReturnToDock()
+                      true
+                    }
+                    Key.DirectionRight -> {
+                      runCatching { nextFocusRequester.requestFocus() }
+                      true
+                    }
+                    else -> false
                   }
                 }
                 .testTag("camera_prev_button"),
           )
-          CameraActionPillButton(
+          SplitCameraMicroPillButton(
             label = "След.",
             icon = Icons.Rounded.ChevronRight,
-            highlighted = false,
+            iconAfterText = true,
             onClick = onNextCamera,
             modifier =
-              Modifier.weight(1f)
+              Modifier.focusRequester(nextFocusRequester)
                 .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionDown) {
-                    onReturnToDock()
-                    true
-                  } else {
-                    false
-                  }
-                }
-                .testTag("camera_next_button"),
-          )
-        }
-        CameraActionPillButton(
-          label = if (canSwitchCameras) "Экран" else "Во весь экран",
-          icon = Icons.Rounded.Fullscreen,
-          highlighted = true,
-          onClick = onOpenFullscreen,
-          modifier =
-            Modifier.weight(1f)
-              .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type == KeyEventType.KeyDown) {
+                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                   when (keyEvent.key) {
+                    Key.DirectionUp -> {
+                      runCatching { cameraCardFocusRequester.requestFocus() }
+                      true
+                    }
                     Key.DirectionDown -> {
                       onReturnToDock()
+                      true
+                    }
+                    Key.DirectionLeft -> {
+                      runCatching { prevFocusRequester.requestFocus() }
                       true
                     }
                     Key.DirectionRight -> {
@@ -1050,12 +1085,10 @@ fun CameraPreviewHero(
                     }
                     else -> false
                   }
-                } else {
-                  false
                 }
-              }
-              .testTag("camera_fullscreen_button"),
-        )
+                .testTag("camera_next_button"),
+          )
+        }
       }
     }
     return
@@ -1459,7 +1492,7 @@ private fun CameraActionPillButton(
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 48.dp)
+        .height(48.dp)
         .graphicsLayer {
           val s = scaleState.value
           scaleX = s
@@ -1483,7 +1516,7 @@ private fun CameraActionPillButton(
       ),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+      modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Center,
     ) {
@@ -1500,7 +1533,112 @@ private fun CameraActionPillButton(
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
       )
     }
   }
 }
+
+@Composable
+private fun SplitCameraMicroPillButton(
+  label: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  iconAfterText: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  val latestOnClick by rememberUpdatedState(onClick)
+  val scaleState =
+    animateFloatAsState(
+      targetValue = if (isFocused) 1.06f else 1f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "split_cam_micro_scale",
+    )
+
+  // Keep a full 48.dp touch target while displaying a slim 26.dp pill hugging the bottom edge.
+  Box(
+    modifier =
+      modifier
+        .height(48.dp)
+        .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+          if (isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              latestOnClick()
+            }
+            true
+          } else {
+            false
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { latestOnClick() },
+        )
+        .padding(bottom = 7.dp),
+    contentAlignment = Alignment.BottomCenter,
+  ) {
+    Surface(
+      shape = RoundedCornerShape(999.dp),
+      color =
+        if (isFocused) colors.activePill.copy(alpha = 0.96f)
+        else colors.backgroundDeep.copy(alpha = 0.78f),
+      border =
+        BorderStroke(
+          width = if (isFocused) 2.dp else 1.dp,
+          color = if (isFocused) colors.borderFocus else Color.White.copy(alpha = 0.24f),
+        ),
+      modifier =
+        Modifier.height(26.dp).graphicsLayer {
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
+        },
+    ) {
+      Row(
+        modifier = Modifier.fillMaxHeight().padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+      ) {
+        if (!iconAfterText) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isFocused) Color.White else colors.textPrimary,
+            modifier = Modifier.size(14.dp),
+          )
+        }
+        Text(
+          text = label,
+          color = if (isFocused) Color.White else colors.textPrimary,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
+        )
+        if (iconAfterText) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isFocused) Color.White else colors.textPrimary,
+            modifier = Modifier.size(14.dp),
+          )
+        }
+      }
+    }
+  }
+}
+

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -105,6 +106,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     val SHOW_WEATHER_TAB = booleanPreferencesKey("show_weather_tab")
     val DISABLE_CAMERA = booleanPreferencesKey("disable_camera")
     val CAMERA_INSTEAD_OF_CAROUSEL = booleanPreferencesKey("camera_instead_of_carousel")
+    val CACHED_CAMERA_FAV_INDEX = intPreferencesKey("cached_camera_fav_index")
     val YANDEX_INSTEAD_OF_CAROUSEL = booleanPreferencesKey("yandex_instead_of_carousel")
     val SELECTED_CAMERA_IDS_JSON = stringPreferencesKey("selected_camera_ids_json")
     val HAS_CUSTOM_CAMERA_SELECTION = booleanPreferencesKey("has_custom_camera_selection")
@@ -168,6 +170,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit { prefs ->
       if (prefs[Keys.HAS_CUSTOM_FAVORITES] != true) {
         prefs[Keys.FAVORITE_IDS_JSON] = encodeStringList(ids)
+        prefs.syncCameraFavoriteForCarouselMode(prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] ?: false)
       }
     }
   }
@@ -347,11 +350,50 @@ class LauncherPreferencesRepository(private val context: Context) {
   }
 
   suspend fun updateDisableCamera(enabled: Boolean) {
-    context.launcherDataStore.edit { prefs -> prefs[Keys.DISABLE_CAMERA] = enabled }
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.DISABLE_CAMERA] = enabled
+      prefs.syncCameraFavoriteForCarouselMode(prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] ?: false)
+    }
   }
 
   suspend fun updateCameraInsteadOfCarousel(enabled: Boolean) {
-    context.launcherDataStore.edit { prefs -> prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] = enabled }
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] = enabled
+      prefs.syncCameraFavoriteForCarouselMode(enabled)
+    }
+  }
+
+  suspend fun syncCameraFavoritePosition() {
+    context.launcherDataStore.edit { prefs ->
+      prefs.syncCameraFavoriteForCarouselMode(prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] ?: false)
+    }
+  }
+
+  private fun MutablePreferences.syncCameraFavoriteForCarouselMode(cameraInsteadOfCarousel: Boolean) {
+    val current =
+      (this[Keys.FAVORITE_IDS_JSON]?.let(::decodeStringList)
+          ?: LauncherDefaults.DEFAULT_FAVORITE_IDS)
+        .filterNot { LauncherDefaults.isLegacyPresetId(it) }
+        .toMutableList()
+    val disableCam = this[Keys.DISABLE_CAMERA] ?: false
+    if (cameraInsteadOfCarousel && !disableCam) {
+      val idx = current.indexOf(LauncherDefaults.CAMERA_APP_ID)
+      if (idx >= 0) {
+        this[Keys.CACHED_CAMERA_FAV_INDEX] = idx
+        current.removeAt(idx)
+        this[Keys.FAVORITE_IDS_JSON] = encodeStringList(current)
+      }
+    } else if (!cameraInsteadOfCarousel) {
+      val cachedIdx = this[Keys.CACHED_CAMERA_FAV_INDEX] ?: -1
+      if (cachedIdx >= 0) {
+        if (!current.contains(LauncherDefaults.CAMERA_APP_ID)) {
+          val insertAt = cachedIdx.coerceIn(0, current.size)
+          current.add(insertAt, LauncherDefaults.CAMERA_APP_ID)
+          this[Keys.FAVORITE_IDS_JSON] = encodeStringList(current)
+        }
+        this.remove(Keys.CACHED_CAMERA_FAV_INDEX)
+      }
+    }
   }
 
   suspend fun updateYandexInsteadOfCarousel(enabled: Boolean) {
@@ -414,6 +456,7 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.SHOW_WEATHER_TAB] = true
       prefs[Keys.DISABLE_CAMERA] = false
       prefs[Keys.CAMERA_INSTEAD_OF_CAROUSEL] = false
+      prefs.remove(Keys.CACHED_CAMERA_FAV_INDEX)
       prefs[Keys.YANDEX_INSTEAD_OF_CAROUSEL] = false
       prefs.remove(Keys.SELECTED_CAMERA_IDS_JSON)
       prefs[Keys.HAS_CUSTOM_CAMERA_SELECTION] = false

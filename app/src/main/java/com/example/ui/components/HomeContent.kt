@@ -849,6 +849,11 @@ fun HomeDashboardContent(
       state.settings.yandexInsteadOfCarousel
   val latestHasPinnedSpecialHero by rememberUpdatedState(hasPinnedSpecialHeroInit)
   val latestHeroGroupState by rememberUpdatedState(heroGroupState)
+  val latestCanEnterPreviewCarousel by rememberUpdatedState(
+    state.activePreviews.isNotEmpty() ||
+      state.isCarouselLoading ||
+      (!state.settings.disableCamera && state.settledApp?.isCamera == true)
+  )
 
   val triggerHomeBackReset = remember {
     {
@@ -886,8 +891,14 @@ fun HomeDashboardContent(
   LaunchedEffect(pendingEnterInnerHero) {
     if (pendingEnterInnerHero) {
       pendingEnterInnerHero = false
+      // Wait 2 frames so allowInnerHeroFocus (canFocus = true) is committed before requesting inner focus
       withFrameNanos {}
-      val camActive = !state.settings.disableCamera && (state.settings.cameraInsteadOfCarousel || state.settledApp?.isCamera == true)
+      withFrameNanos {}
+      if (latestHeroGroupState != HeroGroupState.INNER_CONTROL) return@LaunchedEffect
+      val fallbackApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+      val camActive =
+        !state.settings.disableCamera &&
+          (state.settings.cameraInsteadOfCarousel || fallbackApp?.isCamera == true)
       if (camActive) enterCarouselTick++ else enterYandexTick++
     }
   }
@@ -1097,7 +1108,14 @@ fun HomeDashboardContent(
   val onCarouselUpAction = remember(canEnterCarousel) {
     {
       when (currentLayoutId) {
-        LayoutThemeId.STANDARD -> navigateUpToAppsTab()
+        LayoutThemeId.STANDARD -> {
+          if (latestHasPinnedSpecialHero && latestHeroGroupState == HeroGroupState.INNER_CONTROL) {
+            // Stay inside the Camera / Yandex block until Back is pressed
+            Unit
+          } else {
+            navigateUpToAppsTab()
+          }
+        }
         LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
           returnToSelectedDockTile()
@@ -1111,11 +1129,16 @@ fun HomeDashboardContent(
     {
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> {
-          if (latestHasPinnedSpecialHero) {
-            heroGroupState = HeroGroupState.APP_PREVIEW
-            currentOnCarouselEntered()
+          if (latestHasPinnedSpecialHero && latestHeroGroupState == HeroGroupState.INNER_CONTROL) {
+            // Stay inside the Camera / Yandex block until Back is pressed
+            Unit
+          } else {
+            if (latestHasPinnedSpecialHero) {
+              heroGroupState = HeroGroupState.APP_PREVIEW
+              currentOnCarouselEntered()
+            }
+            onReturnToDockFromCarousel()
           }
-          onReturnToDockFromCarousel()
         }
         LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> onFocusFirstQuickInput()
         LayoutThemeId.HORIZON -> Unit
@@ -1127,14 +1150,19 @@ fun HomeDashboardContent(
     {
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> {
-          if (latestHasPinnedSpecialHero) {
-            heroGroupState = HeroGroupState.GROUP_SELECTED
-            dockFocusRef.zone = HomeFocusZone.CAROUSEL
-            heroGroupFocusTick++
-          } else if (canEnterCarousel) {
-            onFocusCarouselFromDock()
-          } else {
-            navigateUpToAppsTab()
+          when {
+            latestHasPinnedSpecialHero &&
+              latestHeroGroupState == HeroGroupState.APP_PREVIEW &&
+              latestCanEnterPreviewCarousel -> {
+              onFocusCarouselFromDock()
+            }
+            latestHasPinnedSpecialHero -> {
+              heroGroupState = HeroGroupState.GROUP_SELECTED
+              dockFocusRef.zone = HomeFocusZone.CAROUSEL
+              heroGroupFocusTick++
+            }
+            canEnterCarousel -> onFocusCarouselFromDock()
+            else -> navigateUpToAppsTab()
           }
         }
         LayoutThemeId.CINEMA, LayoutThemeId.HORIZON, LayoutThemeId.PRISM -> navigateUpToAppsTab()

@@ -138,6 +138,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -2163,12 +2164,15 @@ fun CameraReorderDialog(
   val listState = rememberLazyListState()
   val doneFocusRequester = remember { FocusRequester() }
   var movingCameraId by remember { mutableStateOf<String?>(null) }
+  var focusedCameraId by remember { mutableStateOf<String?>(null) }
   var refreshEpoch by remember { mutableIntStateOf(0) }
   val snapshots = remember(refreshEpoch) { mutableStateMapOf<String, ImageBitmap>() }
   val failedCameras = remember(refreshEpoch) { mutableStateMapOf<String, String>() }
   var activeProbeCameraId by remember(refreshEpoch) { mutableStateOf<String?>(null) }
   val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-  val latestCameras by rememberUpdatedState(cameras)
+  var displayCameras by remember { mutableStateOf(cameras) }
+  var pendingExpectedIds by remember { mutableStateOf<List<String>?>(null) }
+  val latestDisplayCameras by rememberUpdatedState(displayCameras)
 
   LaunchedEffect(cameras, refreshEpoch) {
     cameras.forEach { cam ->
@@ -2176,6 +2180,19 @@ fun CameraReorderDialog(
         CameraSnapshotCache.get(cam.streamUrl)?.let { cached ->
           snapshots[cam.id] = cached
         }
+      }
+    }
+    val upstreamIds = cameras.map { it.id }
+    val expected = pendingExpectedIds
+    when {
+      expected == null -> displayCameras = cameras
+      expected == upstreamIds -> {
+        pendingExpectedIds = null
+        displayCameras = cameras
+      }
+      expected.size != upstreamIds.size || !upstreamIds.containsAll(expected) -> {
+        pendingExpectedIds = null
+        displayCameras = cameras
       }
     }
     if (movingCameraId != null && cameras.none { it.id == movingCameraId }) {
@@ -2187,7 +2204,7 @@ fun CameraReorderDialog(
     if (movingCameraId != null) {
       null
     } else {
-      cameras.firstOrNull { cam ->
+      displayCameras.firstOrNull { cam ->
         snapshots[cam.id] == null &&
           CameraSnapshotCache.get(cam.streamUrl) == null &&
           failedCameras[cam.id] == null
@@ -2206,25 +2223,28 @@ fun CameraReorderDialog(
     }
   }
 
-  LaunchedEffect(cameras.isEmpty(), isLoading) {
+  LaunchedEffect(displayCameras.isEmpty(), isLoading) {
     delay(90L)
-    val firstId = cameras.firstOrNull()?.id
-    if (firstId != null) {
+    val firstId = displayCameras.firstOrNull()?.id
+    if (firstId != null && movingCameraId == null && focusedCameraId == null) {
       val req = rowFocusRequesters.getOrPut(firstId) { FocusRequester() }
       runCatching { req.requestFocus() }
-    } else if (!isLoading) {
+    } else if (firstId == null && !isLoading) {
       runCatching { doneFocusRequester.requestFocus() }
     }
   }
 
   var pendingScrollLock by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
   var pendingScrollDelta by remember { mutableIntStateOf(0) }
+  var moveFocusTick by remember { mutableIntStateOf(0) }
 
-  // Deterministically keep other cameras motionless and scroll by 1 row only when reaching viewport edges.
-  val movingIndex = remember(movingCameraId, cameras) {
-    movingCameraId?.let { id -> cameras.indexOfFirst { it.id == id } } ?: -1
+  val movingIndex = remember(movingCameraId, displayCameras) {
+    movingCameraId?.let { id -> displayCameras.indexOfFirst { it.id == id } } ?: -1
   }
-  LaunchedEffect(movingCameraId, movingIndex) {
+
+  // Always keep 1 camera visible above when moving UP (and 1 below when moving DOWN where possible),
+  // and keep focus pinned strictly on the moving row so it never jumps to another camera.
+  LaunchedEffect(movingCameraId, movingIndex, moveFocusTick) {
     val id = movingCameraId ?: return@LaunchedEffect
     if (movingIndex < 0) return@LaunchedEffect
     val lock = pendingScrollLock
@@ -2234,23 +2254,36 @@ fun CameraReorderDialog(
 
     if (lock != null) {
       val (savedFirst, savedOffset, lastFullVisibleIdx) = lock
-      val targetFirst =
+      val lastIdx = displayCameras.lastIndex.coerceAtLeast(0)
+      val minAllowedFirstForUp = (movingIndex - 1).coerceAtLeast(0)
+      val mustScrollUp =
+        delta < 0 &&
+          (savedFirst > minAllowedFirstForUp || (savedFirst == minAllowedFirstForUp && savedOffset > 0))
+      val mustScrollDown = delta > 0 && movingIndex >= lastFullVisibleIdx && movingIndex < lastIdx
+      val mustRevealBottom = delta > 0 && movingIndex > lastFullVisibleIdx
+      val (targetFirst, targetOffset) =
         when {
-          delta > 0 && movingIndex >= lastFullVisibleIdx -> (savedFirst + 1).coerceAtMost(cameras.lastIndex)
-          delta < 0 && movingIndex < savedFirst -> (savedFirst - 1).coerceAtLeast(0)
-          else -> savedFirst
+          mustScrollUp -> minAllowedFirstForUp to 0
+          mustScrollDown || mustRevealBottom -> (savedFirst + 1).coerceAtMost(lastIdx) to 0
+          else -> savedFirst to savedOffset
         }
-      val targetOffset = if (targetFirst == savedFirst) savedOffset else 0
       runCatching { listState.scrollToItem(targetFirst, targetOffset) }
     }
+
+    withFrameNanos { }
     withFrameNanos { }
     val req = rowFocusRequesters.getOrPut(id) { FocusRequester() }
     runCatching { req.requestFocus() }
+    delay(35L)
+    if (movingCameraId == id && focusedCameraId != id) {
+      runCatching { req.requestFocus() }
+    }
   }
 
   val handleRefresh = remember(onRefresh) {
     {
       movingCameraId = null
+      pendingExpectedIds = null
       CameraSnapshotCache.clear()
       refreshEpoch++
       onRefresh()
@@ -2343,19 +2376,24 @@ fun CameraReorderDialog(
               icon = Icons.Rounded.Refresh,
               label = "Обновить",
               onClick = handleRefresh,
-              modifier = Modifier.testTag("camera_reorder_refresh"),
+              modifier =
+                Modifier.focusProperties { canFocus = movingCameraId == null }
+                  .testTag("camera_reorder_refresh"),
             )
             IconPillButton(
               icon = Icons.Rounded.Check,
               label = "Готово",
               onClick = onDismiss,
-              modifier = Modifier.focusRequester(doneFocusRequester).testTag("camera_reorder_done"),
+              modifier =
+                Modifier.focusRequester(doneFocusRequester)
+                  .focusProperties { canFocus = movingCameraId == null }
+                  .testTag("camera_reorder_done"),
             )
           }
         }
 
         when {
-          isLoading && cameras.isEmpty() -> {
+          isLoading && displayCameras.isEmpty() -> {
             Box(
               modifier = Modifier.weight(1f).fillMaxWidth(),
               contentAlignment = Alignment.Center,
@@ -2377,7 +2415,7 @@ fun CameraReorderDialog(
               }
             }
           }
-          cameras.isEmpty() -> {
+          displayCameras.isEmpty() -> {
             Box(
               modifier = Modifier.weight(1f).fillMaxWidth(),
               contentAlignment = Alignment.Center,
@@ -2414,18 +2452,40 @@ fun CameraReorderDialog(
               verticalArrangement = Arrangement.spacedBy(8.dp),
               contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-              itemsIndexed(cameras, key = { _, cam -> cam.id }) { index, camera ->
+              itemsIndexed(displayCameras, key = { _, cam -> cam.id }) { index, camera ->
                 val isMoving = movingCameraId == camera.id
                 val req = rowFocusRequesters.getOrPut(camera.id) { FocusRequester() }
                 val cachedSnapshot =
                   snapshots[camera.id] ?: CameraSnapshotCache.get(camera.streamUrl)
                 val canMoveUp = index > 0
-                val canMoveDown = index < cameras.lastIndex
+                val canMoveDown = index < displayCameras.lastIndex
+
+                val performMove = { delta: Int ->
+                  val curList = latestDisplayCameras
+                  val curIdx = curList.indexOfFirst { it.id == camera.id }
+                  val newIdx = curIdx + delta
+                  if (curIdx in curList.indices && newIdx in curList.indices) {
+                    val info = listState.layoutInfo
+                    val lastFull =
+                      info.visibleItemsInfo
+                        .lastOrNull { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
+                        ?.index ?: listState.firstVisibleItemIndex
+                    pendingScrollLock =
+                      Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, lastFull)
+                    pendingScrollDelta = delta
+                    val updated = curList.toMutableList()
+                    val moved = updated.removeAt(curIdx)
+                    updated.add(newIdx, moved)
+                    displayCameras = updated
+                    pendingExpectedIds = updated.map { it.id }
+                    onMoveCamera(camera.id, delta)
+                  }
+                }
 
                 CameraReorderRow(
                   camera = camera,
                   position = index + 1,
-                  totalCount = cameras.size,
+                  totalCount = displayCameras.size,
                   isMoving = isMoving,
                   anyMoving = movingCameraId != null,
                   canMoveUp = canMoveUp,
@@ -2436,6 +2496,10 @@ fun CameraReorderDialog(
                       activeProbeCameraId == camera.id &&
                       cachedSnapshot == null,
                   probeError = failedCameras[camera.id],
+                  onRowFocusChanged = { focused ->
+                    if (focused) focusedCameraId = camera.id
+                    else if (focusedCameraId == camera.id) focusedCameraId = null
+                  },
                   onSnapshotCaptured = { bmp ->
                     CameraSnapshotCache.put(camera.streamUrl, bmp)
                     snapshots[camera.id] = bmp
@@ -2458,37 +2522,15 @@ fun CameraReorderDialog(
                       }
                     } else {
                       movingCameraId = camera.id
+                      moveFocusTick++
                     }
                   },
-                  onMoveUp = {
-                    val curIdx = latestCameras.indexOfFirst { it.id == camera.id }
-                    if (curIdx > 0) {
-                      val info = listState.layoutInfo
-                      val lastFull =
-                        info.visibleItemsInfo
-                          .lastOrNull { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
-                          ?.index ?: listState.firstVisibleItemIndex
-                      pendingScrollLock =
-                        Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, lastFull)
-                      pendingScrollDelta = -1
-                      onMoveCamera(camera.id, -1)
-                    }
-                  },
-                  onMoveDown = {
-                    val curIdx = latestCameras.indexOfFirst { it.id == camera.id }
-                    if (curIdx >= 0 && curIdx < latestCameras.lastIndex) {
-                      val info = listState.layoutInfo
-                      val lastFull =
-                        info.visibleItemsInfo
-                          .lastOrNull { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
-                          ?.index ?: listState.firstVisibleItemIndex
-                      pendingScrollLock =
-                        Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, lastFull)
-                      pendingScrollDelta = 1
-                      onMoveCamera(camera.id, 1)
-                    }
-                  },
-                  modifier = Modifier.fillMaxWidth().focusRequester(req),
+                  onMoveUp = { performMove(-1) },
+                  onMoveDown = { performMove(1) },
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .focusRequester(req)
+                      .focusProperties { canFocus = movingCameraId == null || isMoving },
                 )
               }
             }
@@ -2511,6 +2553,7 @@ private fun CameraReorderRow(
   snapshot: ImageBitmap?,
   isProbingNow: Boolean,
   probeError: String?,
+  onRowFocusChanged: (Boolean) -> Unit,
   onSnapshotCaptured: (ImageBitmap) -> Unit,
   onProbeFailed: (String) -> Unit,
   onToggleMoveMode: () -> Unit,
@@ -2522,6 +2565,7 @@ private fun CameraReorderRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val latestIsMoving by rememberUpdatedState(isMoving)
+  val latestAnyMoving by rememberUpdatedState(anyMoving)
   val latestOnToggleMoveMode by rememberUpdatedState(onToggleMoveMode)
   val latestOnMoveUp by rememberUpdatedState(onMoveUp)
   val latestOnMoveDown by rememberUpdatedState(onMoveDown)
@@ -2552,8 +2596,12 @@ private fun CameraReorderRow(
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
+          alpha = if (anyMoving && !isMoving) 0.58f else 1f
         }
-        .onFocusChanged { isFocused = it.isFocused }
+        .onFocusChanged {
+          isFocused = it.isFocused
+          onRowFocusChanged(it.isFocused)
+        }
         .onPreviewKeyEvent { keyEvent ->
           val k = keyEvent.key
           val isSelect =
@@ -2563,12 +2611,13 @@ private fun CameraReorderRow(
               keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
           val isCancel = k == Key.Back || k == Key.Escape
           when {
-            // Consume BOTH KeyDown and KeyUp for OK/Enter so KeyUp never leaks into .clickable and re-enters move mode!
             isSelect -> {
-              if (keyEvent.type == KeyEventType.KeyDown &&
-                keyEvent.nativeKeyEvent.repeatCount == 0
-              ) {
-                latestOnToggleMoveMode()
+              if (!latestAnyMoving || latestIsMoving) {
+                if (keyEvent.type == KeyEventType.KeyDown &&
+                  keyEvent.nativeKeyEvent.repeatCount == 0
+                ) {
+                  latestOnToggleMoveMode()
+                }
               }
               true
             }
@@ -2593,6 +2642,7 @@ private fun CameraReorderRow(
           }
         }
         .clickable(
+          enabled = !anyMoving || isMoving,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = { latestOnToggleMoveMode() },
@@ -2728,7 +2778,7 @@ private fun CameraReorderRow(
         }
       }
 
-      // Keep arrow controls non-focusable during D-pad move mode so focus never gets lost at edges.
+      // Arrows stay non-focusable for D-pad so focus only lands cleanly on camera rows.
       Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2737,7 +2787,8 @@ private fun CameraReorderRow(
           icon = Icons.Rounded.KeyboardArrowUp,
           contentDescription = "Выше",
           enabled = canMoveUp,
-          canFocus = !anyMoving,
+          highlighted = isMoving && canMoveUp,
+          canFocus = false,
           onClick = onMoveUp,
           modifier = Modifier.testTag("camera_reorder_up_${camera.id}"),
         )
@@ -2745,7 +2796,8 @@ private fun CameraReorderRow(
           icon = Icons.Rounded.KeyboardArrowDown,
           contentDescription = "Ниже",
           enabled = canMoveDown,
-          canFocus = !anyMoving,
+          highlighted = isMoving && canMoveDown,
+          canFocus = false,
           onClick = onMoveDown,
           modifier = Modifier.testTag("camera_reorder_down_${camera.id}"),
         )
@@ -2759,7 +2811,8 @@ private fun ReorderArrowButton(
   icon: ImageVector,
   contentDescription: String,
   enabled: Boolean,
-  canFocus: Boolean = true,
+  highlighted: Boolean = false,
+  canFocus: Boolean = false,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -2769,16 +2822,18 @@ private fun ReorderArrowButton(
     shape = CircleShape,
     color =
       when {
-        !enabled -> colors.surfaceGlass.copy(alpha = 0.30f)
+        !enabled -> colors.surfaceGlass.copy(alpha = 0.28f)
+        highlighted -> Color(0xFF22C55E).copy(alpha = 0.24f)
         isFocused -> colors.glowAccent.copy(alpha = 0.32f)
         else -> colors.surfaceGlassStrong
       },
     border =
       BorderStroke(
-        width = if (isFocused && enabled) 2.dp else 1.dp,
+        width = if ((isFocused || highlighted) && enabled) 1.5.dp else 1.dp,
         color =
           when {
-            !enabled -> colors.borderSubtle.copy(alpha = 0.25f)
+            !enabled -> colors.borderSubtle.copy(alpha = 0.22f)
+            highlighted -> Color(0xFF4ADE80)
             isFocused -> colors.borderFocus
             else -> colors.borderSubtle
           },
@@ -2794,7 +2849,12 @@ private fun ReorderArrowButton(
       Icon(
         imageVector = icon,
         contentDescription = contentDescription,
-        tint = if (enabled) colors.textPrimary else colors.textMuted.copy(alpha = 0.35f),
+        tint =
+          when {
+            !enabled -> colors.textMuted.copy(alpha = 0.35f)
+            highlighted -> Color(0xFF86EFAC)
+            else -> colors.textPrimary
+          },
         modifier = Modifier.size(22.dp),
       )
     }
@@ -3226,7 +3286,7 @@ fun AboutAppDialog(
             primary = true,
             onClick = onDismiss,
             modifier =
-              Modifier.weight(0.8f)
+              Modifier.weight(1f)
                 .focusRequester(closeFocusRequester)
                 .testTag("about_close_button"),
           )
@@ -3919,7 +3979,7 @@ private fun PermissionStatusPillButton(
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 48.dp)
+        .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.045f * focusProgressState.value
           scaleX = s
@@ -3947,7 +4007,10 @@ private fun PermissionStatusPillButton(
     color = Color.Transparent,
     border = BorderStroke(width = 1.5.dp, color = baseBorder),
   ) {
-    Box(modifier = Modifier.background(bgBrush)) {
+    Box(
+      modifier = Modifier.fillMaxHeight().background(bgBrush),
+      contentAlignment = Alignment.Center,
+    ) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 14.dp,
@@ -3958,7 +4021,7 @@ private fun PermissionStatusPillButton(
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -3975,7 +4038,9 @@ private fun PermissionStatusPillButton(
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
         )
       }
     }
@@ -4020,7 +4085,7 @@ private fun DialogPillButton(
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 48.dp)
+        .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.04f * focusProgressState.value
           scaleX = s
@@ -4051,7 +4116,10 @@ private fun DialogPillButton(
     color = Color.Transparent,
     border = BorderStroke(width = 1.2.dp, color = baseBorder),
   ) {
-    Box(modifier = Modifier.background(bgBrush)) {
+    Box(
+      modifier = Modifier.fillMaxHeight().background(bgBrush),
+      contentAlignment = Alignment.Center,
+    ) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 14.dp,
@@ -4064,7 +4132,7 @@ private fun DialogPillButton(
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -4090,7 +4158,9 @@ private fun DialogPillButton(
           style = MaterialTheme.typography.labelLarge,
           fontWeight = if (active || primary) FontWeight.Bold else FontWeight.SemiBold,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
         )
       }
     }
@@ -4602,7 +4672,7 @@ internal fun IconPillButton(
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 48.dp)
+        .height(48.dp)
         .graphicsLayer {
           val s = 1f + 0.05f * focusProgressState.value
           scaleX = s
@@ -4630,7 +4700,10 @@ internal fun IconPillButton(
     color = Color.Transparent,
     border = BorderStroke(width = 1.dp, color = colors.borderSubtle),
   ) {
-    Box(modifier = Modifier.background(bgBrush)) {
+    Box(
+      modifier = Modifier.fillMaxHeight().background(bgBrush),
+      contentAlignment = Alignment.Center,
+    ) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 14.dp,
@@ -4641,7 +4714,8 @@ internal fun IconPillButton(
         modifier = Modifier.matchParentSize(),
       )
       Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier.padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
@@ -4656,6 +4730,10 @@ internal fun IconPillButton(
           color = if (active) Color.White else colors.textPrimary,
           style = MaterialTheme.typography.labelMedium,
           fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          textAlign = TextAlign.Center,
         )
       }
     }
