@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.Memory
@@ -272,6 +273,7 @@ fun SettingsMenuOverlay(
   onOpenWallpaper: () -> Unit,
   onOpenNetworkDiagnostics: () -> Unit,
   onOpenSystemMonitor: () -> Unit,
+  onOpenYandexSmartHome: () -> Unit,
   onOpenAppearance: () -> Unit,
   onOpenSystemSettings: () -> Unit,
   onOpenAbout: () -> Unit,
@@ -291,6 +293,7 @@ fun SettingsMenuOverlay(
       onOpenWallpaper,
       onOpenNetworkDiagnostics,
       onOpenSystemMonitor,
+      onOpenYandexSmartHome,
       onOpenAppearance,
       onOpenSystemSettings,
       onOpenAbout,
@@ -303,6 +306,7 @@ fun SettingsMenuOverlay(
         SettingsMenuEntry("menu_wallpaper", Icons.Rounded.Wallpaper, "Обои", onClick = onOpenWallpaper),
         SettingsMenuEntry("menu_network_diagnostics", Icons.Rounded.NetworkCheck, "Сеть и камеры", onClick = onOpenNetworkDiagnostics),
         SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Память и система", onClick = onOpenSystemMonitor),
+        SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
         SettingsMenuEntry("menu_appearance", Icons.Rounded.Palette, "Оформление", onClick = onOpenAppearance),
         SettingsMenuEntry("menu_android_settings", Icons.Rounded.Tv, "Настройки Андроид", onClick = onOpenSystemSettings),
         SettingsMenuEntry("menu_about_app", Icons.Rounded.Info, "О приложении", dividerBefore = true, onClick = onOpenAbout),

@@ -42,6 +42,10 @@ import com.example.data.StartupSnapshotCache
 import com.example.data.SystemMonitorService
 import com.example.data.SystemMonitorState
 import com.example.data.TvAppRepository
+import com.example.data.YandexScenario
+import com.example.data.YandexSmartDevice
+import com.example.data.YandexSmartHomeService
+import com.example.data.YandexSmartHomeState
 import com.example.model.AppItem
 import com.example.model.AppUpdatePhase
 import com.example.model.CameraEntry
@@ -145,6 +149,7 @@ data class LauncherUiState(
   val isCheckingGithubBuild: Boolean = false,
   val diagnostics: DiagnosticsState = DiagnosticsState(),
   val systemMonitor: SystemMonitorState = SystemMonitorState(),
+  val yandexSmartHome: YandexSmartHomeState = YandexSmartHomeState(),
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -155,6 +160,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val navSoundManager = NavSoundManager(application)
   private val diagnosticsService = NetworkDiagnosticsService(application)
   private val systemMonitorService = SystemMonitorService(application, diagnosticsService)
+  private val yandexSmartHomeService = YandexSmartHomeService(application)
   private val initialSnapshot: StartupSnapshot? = startupCache.read()
 
   private val initialSettings: LauncherSettings =
@@ -238,6 +244,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val weatherDemoEffectIndex = MutableStateFlow(0)
   private val diagnosticsState = MutableStateFlow(DiagnosticsState())
   private val systemMonitorState = MutableStateFlow(SystemMonitorState())
+  private val yandexSmartHomeState = MutableStateFlow(YandexSmartHomeState())
 
   private var probeJob: Job? = null
   private var focusLoadJob: Job? = null
@@ -250,6 +257,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var snapshotPersistJob: Job? = null
   private var diagnosticsJob: Job? = null
   private var systemMonitorJob: Job? = null
+  private var yandexSmartHomeJob: Job? = null
   private var pendingUpdateFilePath: String? = null
   private val _pendingInstallerPath = MutableStateFlow<String?>(null)
   val pendingInstallerPath: StateFlow<String?> = _pendingInstallerPath
@@ -582,6 +590,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(isWallpaperOpen) { state, wallpaperOpen -> state.copy(isWallpaperOpen = wallpaperOpen) }
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
+      .combine(yandexSmartHomeState) { state, yh -> state.copy(yandexSmartHome = yh) }
       .distinctUntilChanged()
       .stateIn(
         viewModelScope,
@@ -973,6 +982,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     volumeSyncJob?.cancel()
     diagnosticsJob?.cancel()
     systemMonitorJob?.cancel()
+    yandexSmartHomeJob?.cancel()
     navSoundManager.release()
     runCatching { tvInputManager?.unregisterCallback(tvInputCallback) }
     runCatching { connectivityManager?.unregisterNetworkCallback(wifiNetworkCallback) }
@@ -2201,6 +2211,282 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
   }
 
+  fun openYandexSmartHome() {
+    closeNetworkDiagnostics()
+    closeSystemMonitor()
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    isWallpaperOpen.value = false
+    val hasToken = yandexSmartHomeService.hasToken()
+    yandexSmartHomeState.value =
+      yandexSmartHomeState.value.copy(
+        isOpen = true,
+        hasToken = hasToken,
+        showTokenSetup = !hasToken,
+        statusMessage = null,
+        statusIsError = false,
+      )
+    if (hasToken) {
+      refreshYandexSmartHome()
+    }
+  }
+
+  fun closeYandexSmartHome() {
+    yandexSmartHomeJob?.cancel()
+    yandexSmartHomeJob = null
+    if (yandexSmartHomeState.value.isOpen) {
+      yandexSmartHomeState.value =
+        yandexSmartHomeState.value.copy(
+          isOpen = false,
+          showTokenSetup = false,
+          isLoading = false,
+          runningScenarioId = null,
+        )
+    }
+  }
+
+  fun openYandexTokenSetup() {
+    yandexSmartHomeState.value =
+      yandexSmartHomeState.value.copy(
+        showTokenSetup = true,
+        statusMessage = null,
+        statusIsError = false,
+      )
+  }
+
+  fun cancelYandexTokenSetup() {
+    yandexSmartHomeState.value =
+      yandexSmartHomeState.value.copy(
+        showTokenSetup = false,
+        statusMessage = null,
+        statusIsError = false,
+      )
+  }
+
+  fun saveYandexTokenAndLoad(rawToken: String) {
+    val cleaned = rawToken.trim().removePrefix("Bearer ").removePrefix("OAuth ").trim()
+    if (cleaned.isBlank()) {
+      yandexSmartHomeState.value =
+        yandexSmartHomeState.value.copy(
+          statusMessage = "Введите OAuth-токен Яндекса",
+          statusIsError = true,
+        )
+      return
+    }
+    yandexSmartHomeJob?.cancel()
+    yandexSmartHomeState.value =
+      yandexSmartHomeState.value.copy(
+        isLoading = true,
+        statusMessage = null,
+        statusIsError = false,
+      )
+    yandexSmartHomeJob =
+      viewModelScope.launch {
+        val result = yandexSmartHomeService.fetchHomeInfo(tokenOverride = cleaned)
+        result
+          .onSuccess { snap ->
+            val saved = yandexSmartHomeService.saveToken(cleaned)
+            yandexSmartHomeState.value =
+              yandexSmartHomeState.value.copy(
+                hasToken = saved,
+                showTokenSetup = !saved,
+                isLoading = false,
+                rooms = snap.rooms,
+                devices = snap.devices,
+                scenarios = snap.scenarios,
+                selectedRoomId = null,
+                statusMessage =
+                  if (saved) "Подключено • устройств: ${snap.devices.size}"
+                  else "Не удалось безопасно сохранить токен на устройстве",
+                statusIsError = !saved,
+                lastUpdatedLabel = yandexSmartHomeService.currentTimeLabel(),
+              )
+          }
+          .onFailure { err ->
+            yandexSmartHomeState.value =
+              yandexSmartHomeState.value.copy(
+                isLoading = false,
+                statusMessage = err.message ?: "Не удалось подключиться к Яндексу",
+                statusIsError = true,
+              )
+          }
+      }
+  }
+
+  fun clearYandexToken() {
+    yandexSmartHomeJob?.cancel()
+    yandexSmartHomeService.clearToken()
+    yandexSmartHomeState.value =
+      YandexSmartHomeState(
+        isOpen = true,
+        hasToken = false,
+        showTokenSetup = true,
+        statusMessage = "Аккаунт отключён, токен удалён",
+        statusIsError = false,
+      )
+  }
+
+  fun refreshYandexSmartHome() {
+    if (!yandexSmartHomeService.hasToken()) {
+      yandexSmartHomeState.value =
+        yandexSmartHomeState.value.copy(hasToken = false, showTokenSetup = true)
+      return
+    }
+    yandexSmartHomeJob?.cancel()
+    yandexSmartHomeState.value =
+      yandexSmartHomeState.value.copy(
+        isLoading = true,
+        statusMessage = null,
+        statusIsError = false,
+      )
+    yandexSmartHomeJob =
+      viewModelScope.launch {
+        val result = yandexSmartHomeService.fetchHomeInfo()
+        result
+          .onSuccess { snap ->
+            val currentRoom = yandexSmartHomeState.value.selectedRoomId
+            val validRoom =
+              if (currentRoom != null && snap.rooms.any { it.id == currentRoom }) currentRoom
+              else null
+            yandexSmartHomeState.value =
+              yandexSmartHomeState.value.copy(
+                isLoading = false,
+                rooms = snap.rooms,
+                devices = snap.devices,
+                scenarios = snap.scenarios,
+                selectedRoomId = validRoom,
+                lastUpdatedLabel = yandexSmartHomeService.currentTimeLabel(),
+              )
+          }
+          .onFailure { err ->
+            yandexSmartHomeState.value =
+              yandexSmartHomeState.value.copy(
+                isLoading = false,
+                statusMessage = err.message ?: "Не удалось обновить список устройств",
+                statusIsError = true,
+              )
+          }
+      }
+  }
+
+  fun selectYandexRoom(roomId: String?) {
+    yandexSmartHomeState.value = yandexSmartHomeState.value.copy(selectedRoomId = roomId)
+  }
+
+  fun toggleYandexDevice(device: YandexSmartDevice) {
+    if (!device.supportsOnOff) return
+    val current = yandexSmartHomeState.value
+    if (current.busyDeviceIds.contains(device.id)) return
+    val targetOn = !device.isOn
+    yandexSmartHomeState.value =
+      current.copy(
+        busyDeviceIds = current.busyDeviceIds + device.id,
+        devices = current.devices.map { if (it.id == device.id) it.copy(isOn = targetOn) else it },
+        statusMessage = null,
+        statusIsError = false,
+      )
+    viewModelScope.launch {
+      val res = yandexSmartHomeService.setDeviceOnOff(device.id, targetOn)
+      val latest = yandexSmartHomeState.value
+      res
+        .onSuccess {
+          yandexSmartHomeState.value =
+            latest.copy(
+              busyDeviceIds = latest.busyDeviceIds - device.id,
+              statusMessage = "${device.name}: ${if (targetOn) "включено" else "выключено"}",
+              statusIsError = false,
+            )
+        }
+        .onFailure { err ->
+          yandexSmartHomeState.value =
+            latest.copy(
+              busyDeviceIds = latest.busyDeviceIds - device.id,
+              devices = latest.devices.map { if (it.id == device.id) it.copy(isOn = device.isOn) else it },
+              statusMessage = "${device.name}: ${err.message ?: "ошибка управления"}",
+              statusIsError = true,
+            )
+        }
+    }
+  }
+
+  fun setYandexDeviceBrightness(device: YandexSmartDevice, percent: Int) {
+    if (!device.supportsBrightness) return
+    val clamped = percent.coerceIn(device.brightnessMin, device.brightnessMax)
+    val current = yandexSmartHomeState.value
+    if (current.busyDeviceIds.contains(device.id)) return
+    val prevBrightness = device.brightnessPercent
+    yandexSmartHomeState.value =
+      current.copy(
+        busyDeviceIds = current.busyDeviceIds + device.id,
+        devices =
+          current.devices.map {
+            if (it.id == device.id) it.copy(brightnessPercent = clamped) else it
+          },
+        statusMessage = null,
+        statusIsError = false,
+      )
+    viewModelScope.launch {
+      val res = yandexSmartHomeService.setDeviceBrightness(device.id, clamped)
+      val latest = yandexSmartHomeState.value
+      res
+        .onSuccess {
+          yandexSmartHomeState.value =
+            latest.copy(
+              busyDeviceIds = latest.busyDeviceIds - device.id,
+              statusMessage = "${device.name}: яркость $clamped%",
+              statusIsError = false,
+            )
+        }
+        .onFailure { err ->
+          yandexSmartHomeState.value =
+            latest.copy(
+              busyDeviceIds = latest.busyDeviceIds - device.id,
+              devices =
+                latest.devices.map {
+                  if (it.id == device.id) it.copy(brightnessPercent = prevBrightness) else it
+                },
+              statusMessage = "${device.name}: ${err.message ?: "ошибка яркости"}",
+              statusIsError = true,
+            )
+        }
+    }
+  }
+
+  fun runYandexScenario(scenario: YandexScenario) {
+    val current = yandexSmartHomeState.value
+    if (current.runningScenarioId != null) return
+    yandexSmartHomeState.value =
+      current.copy(
+        runningScenarioId = scenario.id,
+        statusMessage = null,
+        statusIsError = false,
+      )
+    viewModelScope.launch {
+      val res = yandexSmartHomeService.runScenario(scenario.id)
+      val latest = yandexSmartHomeState.value
+      res
+        .onSuccess {
+          yandexSmartHomeState.value =
+            latest.copy(
+              runningScenarioId = null,
+              statusMessage = "Сценарий «${scenario.name}» запущен",
+              statusIsError = false,
+            )
+        }
+        .onFailure { err ->
+          yandexSmartHomeState.value =
+            latest.copy(
+              runningScenarioId = null,
+              statusMessage = "«${scenario.name}»: ${err.message ?: "не удалось запустить"}",
+              statusIsError = true,
+            )
+        }
+    }
+  }
+
   fun runNetworkDiagnostics() {
     diagnosticsJob?.cancel()
     diagnosticsJob =
@@ -2449,7 +2735,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isAddTileDialogOpen.value ||
       isAboutOpen.value ||
       diagnosticsState.value.isOpen ||
-      systemMonitorState.value.isOpen
+      systemMonitorState.value.isOpen ||
+      yandexSmartHomeState.value.isOpen
 
   private suspend fun refreshAndCacheGithubBuild(showSpinner: Boolean): Int? {
     if (showSpinner) isCheckingGithubBuild.value = true

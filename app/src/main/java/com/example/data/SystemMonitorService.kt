@@ -144,8 +144,8 @@ class SystemMonitorService(
         }
       }
 
-      // Release in-memory Coil preview bitmaps only; disk icon atlas stays untouched.
-      runCatching { ViturImageLoader.get(appContext).memoryCache?.clear() }
+      // Release in-memory preview bitmaps only; disk icon atlas stays untouched.
+      runCatching { ViturImageLoader.clearMemoryCacheIfInitialized() }
       runCatching { System.gc() }
 
       delay(300L)
@@ -169,9 +169,8 @@ class SystemMonitorService(
 
       val coilCleared =
         runCatching {
-          val loader = ViturImageLoader.get(appContext)
-          loader.memoryCache?.clear()
-          loader.diskCache?.clear()
+          ViturImageLoader.clearMemoryCacheIfInitialized()
+          ViturImageLoader.get(appContext).diskCache?.clear()
         }.isSuccess
       runCatching { clearCarouselDisk() }
 

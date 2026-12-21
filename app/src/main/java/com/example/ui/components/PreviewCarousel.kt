@@ -327,19 +327,24 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // Gently warm only immediate adjacent covers after user pauses so scrolling 10-15 cards never saturates Coil IO/decoder
+  // Gently warm immediate neighbors first, then remaining carousel covers (up to 15 x ~115 KB = ~1.7 MB)
+  // on a single IO decoder thread so flipping forward/back never hits a missing thumbnail or drops FPS.
   LaunchedEffect(windowStart, previews, isFastScrolling) {
     if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(500L)
-    val adjacentCandidates =
-      listOfNotNull(
-        previews.getOrNull(windowStart + visibleCount),
-        previews.getOrNull(windowStart - 1),
-      )
-    for (candidate in adjacentCandidates) {
+    delay(260L)
+    val orderedCandidates =
+      buildList {
+        previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
+        previews.getOrNull(windowStart - 1)?.let { add(it) }
+        previews.getOrNull(windowStart + visibleCount + 1)?.let { add(it) }
+        previews.take(15).forEach { add(it) }
+      }.distinctBy { it.id }
+    for (candidate in orderedCandidates) {
       if (isFastScrolling) break
+      val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
+      if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(250L)
+      delay(90L)
     }
   }
 
@@ -382,7 +387,7 @@ fun AppVideoPreviewRow(
     if (next.focusedIndex == localFocusedIndex && next.windowStart == windowStart) return
 
     val nowMs = SystemClock.uptimeMillis()
-    val isRapidTap = (nowMs - lastStepTimeMsRef[0]) in 1L..380L
+    val isRapidTap = (nowMs - lastStepTimeMsRef[0]) in 1L..160L
     lastStepTimeMsRef[0] = nowMs
 
     if (isRepeat || isRapidTap) {

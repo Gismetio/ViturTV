@@ -122,6 +122,7 @@ import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SettingsMenuOverlay
 import com.example.ui.components.SystemMonitorDialog
 import com.example.ui.components.WallpaperDialog
+import com.example.ui.components.YandexSmartHomeDialog
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.layoutThemeForId
 import com.example.ui.components.TileConfigDialog
@@ -326,6 +327,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.isAboutOpen ||
       state.diagnostics.isOpen ||
       state.systemMonitor.isOpen ||
+      state.yandexSmartHome.isOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
 
   LaunchedEffect(state.homeResetTick, anyDialogOpen) {
@@ -863,6 +865,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenWallpaper = viewModel::openWallpaperSettings,
           onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
           onOpenSystemMonitor = viewModel::openSystemMonitor,
+          onOpenYandexSmartHome = viewModel::openYandexSmartHome,
           onOpenAppearance = viewModel::openAppearance,
           onOpenSystemSettings = viewModel::openSystemSettings,
           onOpenAbout = viewModel::openAbout,
@@ -891,6 +894,22 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onFreeRam = viewModel::freeBackgroundRam,
           onClearCovers = viewModel::clearCoverCacheKeepIcons,
           onDismiss = viewModel::closeSystemMonitor,
+        )
+      }
+
+      if (state.yandexSmartHome.isOpen) {
+        YandexSmartHomeDialog(
+          state = state.yandexSmartHome,
+          onSaveToken = viewModel::saveYandexTokenAndLoad,
+          onClearToken = viewModel::clearYandexToken,
+          onOpenTokenSetup = viewModel::openYandexTokenSetup,
+          onCancelTokenSetup = viewModel::cancelYandexTokenSetup,
+          onRefresh = viewModel::refreshYandexSmartHome,
+          onSelectRoom = viewModel::selectYandexRoom,
+          onToggleDevice = viewModel::toggleYandexDevice,
+          onChangeBrightness = viewModel::setYandexDeviceBrightness,
+          onRunScenario = viewModel::runYandexScenario,
+          onDismiss = viewModel::closeYandexSmartHome,
         )
       }
 
