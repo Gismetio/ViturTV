@@ -814,6 +814,8 @@ fun CameraPreviewHero(
   var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
   var telemetry by remember(cameraResolution.url) { mutableStateOf(VideoStreamTelemetry()) }
   val cameraCardFocusRequester = remember { FocusRequester() }
+  val prevFocusRequester = remember { FocusRequester() }
+  val nextFocusRequester = remember { FocusRequester() }
   val active = isFocused || isHovered
   val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
   val displayCameraTitle = activeCameraTitle.ifBlank { "Камера наблюдения" }
@@ -853,252 +855,10 @@ fun CameraPreviewHero(
       label = "camera_preview_scale",
     )
 
-  val useCompactLayout = isCompact || isSplitCompact
-  if (isSplitCompact) {
-    val prevFocusRequester = remember { FocusRequester() }
-    val nextFocusRequester = remember { FocusRequester() }
-    Box(
-      modifier =
-        modifier
-          .fillMaxSize()
-          .focusGroup()
-          .onFocusChanged {
-            heroHasFocus = it.hasFocus
-            onCarouselFocusChanged(it.hasFocus)
-          }
-          .onPreviewKeyEvent { keyEvent ->
-            val k = keyEvent.key
-            val isBackKey =
-              k == Key.Back ||
-                k == Key.Escape ||
-                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK
-            if (isBackKey) {
-              if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                onHomeBack()
-              }
-              true
-            } else {
-              false
-            }
-          },
-    ) {
-      // Declare slim Prev/Next controls first (lower z-order) with 48dp touch target aligned to BottomCenter,
-      // while the visual 22dp pills sit flush at the bottom edge matching HomeYandexSmartHomePanel height.
-      if (canSwitchCameras) {
-        Row(
-          modifier =
-            Modifier.align(Alignment.BottomCenter)
-              .fillMaxWidth()
-              .focusGroup(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-          verticalAlignment = Alignment.Bottom,
-        ) {
-          SplitCameraMicroPillButton(
-            label = "Пред.",
-            icon = Icons.Rounded.ChevronLeft,
-            iconAfterText = false,
-            contentAlignment = Alignment.BottomCenter,
-            onClick = onPrevCamera,
-            modifier =
-              Modifier.focusRequester(prevFocusRequester)
-                .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                  when (keyEvent.key) {
-                    Key.DirectionUp -> {
-                      runCatching { cameraCardFocusRequester.requestFocus() }
-                      true
-                    }
-                    Key.DirectionDown -> {
-                      onReturnToDock()
-                      true
-                    }
-                    Key.DirectionLeft -> true
-                    Key.DirectionRight -> {
-                      runCatching { nextFocusRequester.requestFocus() }
-                      true
-                    }
-                    else -> false
-                  }
-                }
-                .testTag("camera_prev_button"),
-          )
-          SplitCameraMicroPillButton(
-            label = "След.",
-            icon = Icons.Rounded.ChevronRight,
-            iconAfterText = true,
-            contentAlignment = Alignment.BottomCenter,
-            onClick = onNextCamera,
-            modifier =
-              Modifier.focusRequester(nextFocusRequester)
-                .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                  when (keyEvent.key) {
-                    Key.DirectionUp -> {
-                      runCatching { cameraCardFocusRequester.requestFocus() }
-                      true
-                    }
-                    Key.DirectionDown -> {
-                      onReturnToDock()
-                      true
-                    }
-                    Key.DirectionLeft -> {
-                      runCatching { prevFocusRequester.requestFocus() }
-                      true
-                    }
-                    Key.DirectionRight -> {
-                      if (onNavigateRight != null) {
-                        onNavigateRight()
-                      }
-                      true
-                    }
-                    else -> false
-                  }
-                }
-                .testTag("camera_next_button"),
-          )
-        }
-      }
-
-      Box(
-        modifier =
-          Modifier.fillMaxSize()
-            .padding(bottom = if (canSwitchCameras) 26.dp else 0.dp)
-            .graphicsLayer {
-              val s = scaleState.value
-              scaleX = s
-              scaleY = s
-            }
-            .clip(RoundedCornerShape(16.dp))
-            .border(
-              width = if (active) 3.dp else 1.5.dp,
-              color = if (active) colors.borderFocus else colors.cameraAccent.copy(alpha = 0.65f),
-              shape = RoundedCornerShape(16.dp),
-            )
-            .focusRequester(cameraCardFocusRequester)
-            .onFocusChanged { isFocused = it.isFocused }
-            .onPreviewKeyEvent { keyEvent ->
-              if (keyEvent.type == KeyEventType.KeyDown) {
-                when (keyEvent.key) {
-                  Key.DirectionUp -> {
-                    onNavigateUpToTopBar()
-                    true
-                  }
-                  Key.DirectionDown -> {
-                    if (canSwitchCameras) {
-                      runCatching { prevFocusRequester.requestFocus() }
-                    } else {
-                      onReturnToDock()
-                    }
-                    true
-                  }
-                  Key.DirectionLeft -> true
-                  Key.DirectionRight -> {
-                    if (onNavigateRight != null) {
-                      onNavigateRight()
-                      true
-                    } else {
-                      true
-                    }
-                  }
-                  else -> false
-                }
-              } else {
-                false
-              }
-            }
-            .clickable(onClick = onOpenFullscreen)
-            .testTag("home_camera_split_card")
-      ) {
-        if (noCamerasSelected) {
-          Box(
-            modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.92f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-              modifier = Modifier.padding(12.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Videocam,
-                contentDescription = null,
-                tint = colors.cameraAccent,
-                modifier = Modifier.size(30.dp),
-              )
-              Text(
-                text = "Камеры не выбраны",
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-              )
-            }
-          }
-        } else if (suppressStream) {
-          Box(
-            modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.92f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Videocam,
-              contentDescription = null,
-              tint = colors.cameraAccent.copy(alpha = 0.5f),
-              modifier = Modifier.size(32.dp),
-            )
-          }
-        } else {
-          CameraStreamSurface(
-            resolution = cameraResolution,
-            isMuted = true,
-            reloadNonce = 0,
-            useTextureView = true,
-            onTokenRefreshNeeded = onRetry,
-            onTelemetryUpdated = { telemetry = it },
-            modifier = Modifier.fillMaxSize(),
-          )
-        }
-
-        NewYearSnowCap(
-          cornerRadius = 14.dp,
-          seed = 711,
-          modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
-        )
-
-        Row(
-          modifier =
-            Modifier.align(Alignment.TopStart)
-              .padding(8.dp)
-              .clip(RoundedCornerShape(8.dp))
-              .background(colors.backgroundDeep.copy(alpha = 0.80f))
-              .padding(horizontal = 8.dp, vertical = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.RadioButtonChecked,
-            contentDescription = null,
-            tint = colors.liveRed,
-            modifier = Modifier.size(11.dp),
-          )
-          Spacer(modifier = Modifier.width(5.dp))
-          val countSuffix = if (selectedCameraCount > 1) " (${activeCameraIndex + 1}/$selectedCameraCount)" else ""
-          Text(
-            text = "LIVE • $displayCameraTitle$countSuffix",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-    }
-    return
-  }
-
-  Row(
+  Box(
     modifier =
       modifier
         .fillMaxSize()
-        .padding(horizontal = 8.dp, vertical = 6.dp)
         .focusGroup()
         .onFocusChanged {
           heroHasFocus = it.hasFocus
@@ -1114,31 +874,92 @@ fun CameraPreviewHero(
             if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
               onHomeBack()
             }
-            return@onPreviewKeyEvent true
-          }
-          if (keyEvent.type == KeyEventType.KeyDown) {
-            when (k) {
-              Key.DirectionUp -> {
-                onNavigateUpToTopBar()
-                true
-              }
-              Key.DirectionDown -> {
-                onReturnToDock()
-                true
-              }
-              else -> false
-            }
+            true
           } else {
             false
           }
         },
-    horizontalArrangement = Arrangement.spacedBy(16.dp),
-    verticalAlignment = Alignment.CenterVertically,
   ) {
+    // 1. Slim navigation pills floating at bottom-center / bottom-left / bottom-right when canSwitchCameras
+    if (canSwitchCameras) {
+      Row(
+        modifier =
+          Modifier.align(Alignment.BottomCenter)
+            .padding(bottom = 10.dp)
+            .fillMaxWidth()
+            .zIndex(2f)
+            .focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.Bottom,
+      ) {
+        SplitCameraMicroPillButton(
+          label = "Пред.",
+          icon = Icons.Rounded.ChevronLeft,
+          iconAfterText = false,
+          contentAlignment = Alignment.BottomCenter,
+          onClick = onPrevCamera,
+          modifier =
+            Modifier.focusRequester(prevFocusRequester)
+              .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                  Key.DirectionUp -> {
+                    runCatching { cameraCardFocusRequester.requestFocus() }
+                    true
+                  }
+                  Key.DirectionDown -> {
+                    onReturnToDock()
+                    true
+                  }
+                  Key.DirectionLeft -> true
+                  Key.DirectionRight -> {
+                    runCatching { nextFocusRequester.requestFocus() }
+                    true
+                  }
+                  else -> false
+                }
+              }
+              .testTag("camera_prev_button"),
+        )
+        SplitCameraMicroPillButton(
+          label = "След.",
+          icon = Icons.Rounded.ChevronRight,
+          iconAfterText = true,
+          contentAlignment = Alignment.BottomCenter,
+          onClick = onNextCamera,
+          modifier =
+            Modifier.focusRequester(nextFocusRequester)
+              .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                  Key.DirectionUp -> {
+                    runCatching { cameraCardFocusRequester.requestFocus() }
+                    true
+                  }
+                  Key.DirectionDown -> {
+                    onReturnToDock()
+                    true
+                  }
+                  Key.DirectionLeft -> {
+                    runCatching { prevFocusRequester.requestFocus() }
+                    true
+                  }
+                  Key.DirectionRight -> {
+                    if (onNavigateRight != null) onNavigateRight()
+                    true
+                  }
+                  else -> false
+                }
+              }
+              .testTag("camera_next_button"),
+        )
+      }
+    }
+
+    // 2. Full-height stretched camera video surface
     Box(
       modifier =
-        Modifier.weight(if (useCompactLayout) 1f else 1.55f)
-          .fillMaxHeight()
+        Modifier.fillMaxSize()
           .graphicsLayer {
             val s = scaleState.value
             scaleX = s
@@ -1152,8 +973,38 @@ fun CameraPreviewHero(
           )
           .focusRequester(cameraCardFocusRequester)
           .onFocusChanged { isFocused = it.isFocused }
+          .onPreviewKeyEvent { keyEvent ->
+            if (keyEvent.type == KeyEventType.KeyDown) {
+              when (keyEvent.key) {
+                Key.DirectionUp -> {
+                  onNavigateUpToTopBar()
+                  true
+                }
+                Key.DirectionDown -> {
+                  if (canSwitchCameras) {
+                    runCatching { prevFocusRequester.requestFocus() }
+                  } else {
+                    onReturnToDock()
+                  }
+                  true
+                }
+                Key.DirectionLeft -> true
+                Key.DirectionRight -> {
+                  if (onNavigateRight != null) {
+                    onNavigateRight()
+                    true
+                  } else {
+                    true
+                  }
+                }
+                else -> false
+              }
+            } else {
+              false
+            }
+          }
           .clickable(onClick = onOpenFullscreen)
-          .testTag("camera_preview_card")
+          .testTag("camera_preview_card"),
     ) {
       if (noCamerasSelected) {
         Box(
@@ -1214,6 +1065,7 @@ fun CameraPreviewHero(
         modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
       )
 
+      // Live title badge top-left
       Row(
         modifier =
           Modifier.align(Alignment.TopStart)
@@ -1241,192 +1093,36 @@ fun CameraPreviewHero(
         )
       }
 
+      // Dashed subtle center fullscreen badge
       if (!noCamerasSelected) {
-        Row(
-          modifier =
-            Modifier.align(Alignment.BottomEnd)
-              .padding(10.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(colors.surfaceElevated.copy(alpha = 0.86f))
-              .border(1.dp, colors.cameraAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-              .padding(horizontal = 10.dp, vertical = 5.dp),
-          verticalAlignment = Alignment.CenterVertically,
+        Box(
+          modifier = Modifier.align(Alignment.Center).zIndex(1f),
+          contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Fullscreen,
-            contentDescription = null,
-            tint = colors.cameraAccent,
-            modifier = Modifier.size(16.dp),
-          )
-          Spacer(modifier = Modifier.width(5.dp))
-          Text(
-            text = "OK • Во весь экран",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
-      }
-
-      if (useCompactLayout && canSwitchCameras) {
-        Row(
-          modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          CameraActionPillButton(
-            label = "Пред.",
-            icon = Icons.Rounded.ChevronLeft,
-            highlighted = false,
-            onClick = onPrevCamera,
-            modifier = Modifier.testTag("camera_prev_button"),
-          )
-          CameraActionPillButton(
-            label = "След.",
-            icon = Icons.Rounded.ChevronRight,
-            highlighted = true,
-            onClick = onNextCamera,
-            modifier = Modifier.testTag("camera_next_button"),
-          )
-        }
-      }
-    }
-
-    if (!useCompactLayout) {
-      val streamStatus =
-        when {
-          noCamerasSelected -> "Камеры не выбраны"
-          cameraResolution.kind == StreamKind.PROBING -> "Подключение…"
-          cameraResolution.kind == StreamKind.ERROR -> "Сигнал недоступен"
-          telemetry.isPlaying ->
-            if (selectedCameraCount > 1) "Камера ${activeCameraIndex + 1} из $selectedCameraCount • В эфире"
-            else "В эфире • Поток стабилен"
-          else -> "Буферизация…"
-        }
-      val fpsText =
-        if (telemetry.frameRate > 0f) " • ${telemetry.frameRate.toInt()} fps" else ""
-      val codecSummary =
-        (telemetry.codecLabel.ifBlank { "Аппаратный" }) + fpsText
-      val protocolSummary =
-        if (cameraResolution.kind == StreamKind.EXOPLAYER_HLS) {
-          "HLS M3U8 • ${telemetry.bitrateLabel}"
-        } else {
-          "${telemetry.protocolLabel} • ${telemetry.bitrateLabel}"
-        }
-      val bufferSummary =
-        if (telemetry.isPlaying) "Буфер ${telemetry.bufferPercent}% • Авто-токен"
-        else "Ожидание кадров…"
-
-      Surface(
-        modifier = Modifier.weight(1f).fillMaxHeight(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surfaceGlass,
-        border = BorderStroke(1.dp, colors.borderSubtle),
-      ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-          Column(
-            modifier = Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.Black.copy(alpha = 0.38f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
           ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                  modifier =
-                    Modifier.size(34.dp)
-                      .clip(CircleShape)
-                      .background(colors.cameraAccent.copy(alpha = 0.18f)),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Videocam,
-                    contentDescription = null,
-                    tint = colors.cameraAccent,
-                    modifier = Modifier.size(20.dp),
-                  )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = displayCameraTitle,
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Text(
-                    text = streamStatus,
-                    color = if (telemetry.isPlaying) colors.glowAccent else colors.textSecondary,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                CameraStatChip(
-                  icon = Icons.Rounded.HighQuality,
-                  label = "Разрешение",
-                  value = telemetry.resolutionLabel,
-                  modifier = Modifier.weight(1f),
-                )
-                CameraStatChip(
-                  icon = Icons.Rounded.Speed,
-                  label = "Кодек и FPS",
-                  value = codecSummary,
-                  modifier = Modifier.weight(1f),
-                )
-              }
-
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                CameraStatChip(
-                  icon = Icons.Rounded.WifiTethering,
-                  label = "Формат и скорость",
-                  value = protocolSummary,
-                  modifier = Modifier.weight(1f),
-                )
-                CameraStatChip(
-                  icon = Icons.Rounded.RadioButtonChecked,
-                  label = "Состояние",
-                  value = bufferSummary,
-                  modifier = Modifier.weight(1f),
-                )
-              }
-            }
-
             Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              modifier = Modifier.fillMaxWidth().focusGroup(),
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              CameraActionPillButton(
-                label = "Пред.",
-                icon = Icons.Rounded.ChevronLeft,
-                highlighted = false,
-                enabled = canSwitchCameras,
-                onClick = onPrevCamera,
-                modifier = Modifier.weight(1f).testTag("camera_prev_button"),
+              Icon(
+                imageVector = Icons.Rounded.Fullscreen,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.size(15.dp),
               )
-              CameraActionPillButton(
-                label = "След.",
-                icon = Icons.Rounded.ChevronRight,
-                highlighted = true,
-                enabled = canSwitchCameras,
-                onClick = onNextCamera,
-                modifier = Modifier.weight(1f).testTag("camera_next_button"),
+              Text(
+                text = "OK • На весь экран",
+                color = Color.White.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
               )
             }
           }
-
-          NewYearSnowCap(
-            cornerRadius = 16.dp,
-            seed = 702,
-            modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
-          )
         }
       }
     }

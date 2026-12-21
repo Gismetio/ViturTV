@@ -35,6 +35,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ExampleRobolectricTest {
 
+  private val trackedViewModels = mutableListOf<LauncherViewModel>()
+
+  private fun createViewModel(app: Application): LauncherViewModel =
+    LauncherViewModel(app).also { trackedViewModels += it }
+
   @Before
   fun setup() {
     Dispatchers.setMain(Dispatchers.Unconfined)
@@ -42,6 +47,8 @@ class ExampleRobolectricTest {
 
   @After
   fun tearDown() {
+    trackedViewModels.forEach { runCatching { it.clearForTest() } }
+    trackedViewModels.clear()
     Dispatchers.resetMain()
   }
 
@@ -170,7 +177,7 @@ class ExampleRobolectricTest {
   @Test
   fun `view model opens camera fullscreen and updates focused app`() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Application>()
-    val vm = LauncherViewModel(app)
+    val vm = createViewModel(app)
 
     val cameraApp =
       AppItem(
@@ -212,7 +219,7 @@ class ExampleRobolectricTest {
   fun `focusing camera updates focusedApp immediately without immediately switching settledApp`() =
     runBlocking {
       val app = ApplicationProvider.getApplicationContext<Application>()
-      val vm = LauncherViewModel(app)
+      val vm = createViewModel(app)
       val initial = withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
       val initialSettledId = initial.settledApp?.id
 
@@ -444,17 +451,17 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `theme palette helper returns distinct colors for all 6 themes`() {
-    val themeIds = listOf("standard", "cyberpunk", "emerald", "sunset", "gold", "arctic")
+  fun `theme palette helper returns distinct colors for all 3 active themes`() {
+    val themeIds = listOf("standard", "cyberpunk", "emerald")
     val palettes = themeIds.map { com.example.ui.theme.viturColorsForTheme(it) }
-    assertEquals(6, palettes.map { it.backgroundDeep }.distinct().size)
-    assertEquals(6, palettes.map { it.glowAccent }.distinct().size)
+    assertEquals(3, palettes.map { it.backgroundDeep }.distinct().size)
+    assertEquals(3, palettes.map { it.glowAccent }.distinct().size)
   }
 
   @Test
   fun `home back resets to first favorite app and increments reset tick`() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Application>()
-    val vm = LauncherViewModel(app)
+    val vm = createViewModel(app)
     val initial = withTimeout(5000) { vm.uiState.first { it.favoriteApps.isNotEmpty() } }
     val firstFav = initial.favoriteApps.first()
 
@@ -709,7 +716,7 @@ class ExampleRobolectricTest {
       val prefs = LauncherPreferencesRepository(app)
       prefs.resetDefaults()
 
-      val vm = LauncherViewModel(app)
+      val vm = createViewModel(app)
       withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
 
       val cams =
@@ -1007,7 +1014,7 @@ class ExampleRobolectricTest {
       val app = ApplicationProvider.getApplicationContext<Application>()
       val prefs = LauncherPreferencesRepository(app)
       prefs.resetDefaults()
-      val vm = LauncherViewModel(app)
+      val vm = createViewModel(app)
       withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
 
       vm.selectTab(com.example.model.LauncherTab.APPS)
@@ -1043,7 +1050,7 @@ class ExampleRobolectricTest {
       val app = ApplicationProvider.getApplicationContext<Application>()
       val prefs = LauncherPreferencesRepository(app)
       prefs.resetDefaults()
-      val vm = LauncherViewModel(app)
+      val vm = createViewModel(app)
       withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
 
       vm.setMacOsLiveWallpaperId(com.example.model.MacOsLiveWallpaper.COSMOS.id)

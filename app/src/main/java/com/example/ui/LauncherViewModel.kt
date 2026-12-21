@@ -77,6 +77,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -997,6 +998,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       volumeReceiver = null
     }
     super.onCleared()
+  }
+
+  internal fun clearForTest() {
+    onCleared()
+    viewModelScope.coroutineContext.cancelChildren()
   }
 
   private fun hydrateCarouselFromDiskCache() {
