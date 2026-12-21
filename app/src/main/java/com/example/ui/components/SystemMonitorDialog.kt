@@ -188,10 +188,10 @@ fun SystemMonitorDialog(
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 900.dp)
-          .fillMaxWidth(0.94f)
-          .fillMaxHeight(0.93f)
-          .heightIn(max = 620.dp)
+        Modifier.widthIn(max = 920.dp)
+          .fillMaxWidth(0.96f)
+          .fillMaxHeight(0.96f)
+          .heightIn(max = 680.dp)
           .testTag("system_monitor_dialog"),
       shape = RoundedCornerShape(22.dp),
       color = surfaceColor,
@@ -771,7 +771,7 @@ private fun CleanerCardShell(
     modifier = modifier,
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 11.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.SpaceBetween,
       content = content,
     )

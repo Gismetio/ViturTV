@@ -804,6 +804,11 @@ fun CameraPreviewHero(
   isCompact: Boolean,
   isSplitCompact: Boolean = false,
   onNavigateRight: (() -> Unit)? = null,
+  isCameraFocused: Boolean = false,
+  isInnerControlActive: Boolean = false,
+  onEnterInnerControl: () -> Unit = {},
+  onExitInnerControl: () -> Unit = {},
+  onExitCameraFocus: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -816,21 +821,29 @@ fun CameraPreviewHero(
   val cameraCardFocusRequester = remember { FocusRequester() }
   val prevFocusRequester = remember { FocusRequester() }
   val nextFocusRequester = remember { FocusRequester() }
-  val active = isFocused || isHovered
+  val active = isCameraFocused || isFocused || isHovered
   val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
   val displayCameraTitle = activeCameraTitle.ifBlank { "Камера наблюдения" }
   val canSwitchCameras = selectedCameraCount > 1
 
-  BackHandler(enabled = heroHasFocus, onBack = onHomeBack)
+  BackHandler(enabled = heroHasFocus, onBack = {
+    if (isInnerControlActive) {
+      onExitInnerControl()
+    } else if (isCameraFocused) {
+      onExitCameraFocus()
+    } else {
+      onHomeBack()
+    }
+  })
 
-  LaunchedEffect(enterCarouselTick) {
-    if (enterCarouselTick > lastHandledEnterTick) {
-      lastHandledEnterTick = enterCarouselTick
+  LaunchedEffect(enterCarouselTick, isCameraFocused) {
+    if (enterCarouselTick > lastHandledEnterTick || isCameraFocused) {
+      if (enterCarouselTick > lastHandledEnterTick) lastHandledEnterTick = enterCarouselTick
       repeat(4) { attempt ->
         withFrameNanos {}
         if (attempt == 0) withFrameNanos {}
         val ok = runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess
-        if (ok && heroHasFocus) return@LaunchedEffect
+        if (ok) return@LaunchedEffect
         delay(40L)
       }
     }
@@ -842,7 +855,7 @@ fun CameraPreviewHero(
       repeat(4) { attempt ->
         withFrameNanos {}
         val ok = runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess
-        if (ok && heroHasFocus) return@LaunchedEffect
+        if (ok) return@LaunchedEffect
         delay(50L)
       }
     }
@@ -866,13 +879,20 @@ fun CameraPreviewHero(
         }
         .onPreviewKeyEvent { keyEvent ->
           val k = keyEvent.key
+          val nativeCode = keyEvent.nativeKeyEvent.keyCode
           val isBackKey =
             k == Key.Back ||
               k == Key.Escape ||
-              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK
+              nativeCode == AndroidKeyEvent.KEYCODE_BACK
           if (isBackKey) {
             if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-              onHomeBack()
+              if (isInnerControlActive) {
+                onExitInnerControl()
+              } else if (isCameraFocused) {
+                onExitCameraFocus()
+              } else {
+                onHomeBack()
+              }
             }
             true
           } else {
@@ -880,82 +900,6 @@ fun CameraPreviewHero(
           }
         },
   ) {
-    // 1. Slim navigation pills floating at bottom-center / bottom-left / bottom-right when canSwitchCameras
-    if (canSwitchCameras) {
-      Row(
-        modifier =
-          Modifier.align(Alignment.BottomCenter)
-            .padding(bottom = 10.dp)
-            .fillMaxWidth()
-            .zIndex(2f)
-            .focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.Bottom,
-      ) {
-        SplitCameraMicroPillButton(
-          label = "Пред.",
-          icon = Icons.Rounded.ChevronLeft,
-          iconAfterText = false,
-          contentAlignment = Alignment.BottomCenter,
-          onClick = onPrevCamera,
-          modifier =
-            Modifier.focusRequester(prevFocusRequester)
-              .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (keyEvent.key) {
-                  Key.DirectionUp -> {
-                    runCatching { cameraCardFocusRequester.requestFocus() }
-                    true
-                  }
-                  Key.DirectionDown -> {
-                    onReturnToDock()
-                    true
-                  }
-                  Key.DirectionLeft -> true
-                  Key.DirectionRight -> {
-                    runCatching { nextFocusRequester.requestFocus() }
-                    true
-                  }
-                  else -> false
-                }
-              }
-              .testTag("camera_prev_button"),
-        )
-        SplitCameraMicroPillButton(
-          label = "След.",
-          icon = Icons.Rounded.ChevronRight,
-          iconAfterText = true,
-          contentAlignment = Alignment.BottomCenter,
-          onClick = onNextCamera,
-          modifier =
-            Modifier.focusRequester(nextFocusRequester)
-              .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (keyEvent.key) {
-                  Key.DirectionUp -> {
-                    runCatching { cameraCardFocusRequester.requestFocus() }
-                    true
-                  }
-                  Key.DirectionDown -> {
-                    onReturnToDock()
-                    true
-                  }
-                  Key.DirectionLeft -> {
-                    runCatching { prevFocusRequester.requestFocus() }
-                    true
-                  }
-                  Key.DirectionRight -> {
-                    if (onNavigateRight != null) onNavigateRight()
-                    true
-                  }
-                  else -> false
-                }
-              }
-              .testTag("camera_next_button"),
-        )
-      }
-    }
-
     // 2. Full-height stretched camera video surface
     Box(
       modifier =
@@ -967,34 +911,67 @@ fun CameraPreviewHero(
           }
           .clip(RoundedCornerShape(16.dp))
           .border(
-            width = if (active) 3.dp else 1.5.dp,
-            color = if (active) colors.borderFocus else colors.cameraAccent.copy(alpha = 0.65f),
+            width = if (isCameraFocused || active) 3.dp else 1.5.dp,
+            color = if (isCameraFocused || active) colors.borderFocus else colors.cameraAccent.copy(alpha = 0.65f),
             shape = RoundedCornerShape(16.dp),
           )
           .focusRequester(cameraCardFocusRequester)
           .onFocusChanged { isFocused = it.isFocused }
           .onPreviewKeyEvent { keyEvent ->
+            val k = keyEvent.key
+            val nativeCode = keyEvent.nativeKeyEvent.keyCode
+            val isSelect =
+              k == Key.DirectionCenter ||
+                k == Key.Enter ||
+                k == Key.NumPadEnter ||
+                nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
             if (keyEvent.type == KeyEventType.KeyDown) {
-              when (keyEvent.key) {
-                Key.DirectionUp -> {
-                  onNavigateUpToTopBar()
+              when {
+                isSelect && isCameraFocused && !isInnerControlActive -> {
+                  if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    onEnterInnerControl()
+                  }
                   true
                 }
-                Key.DirectionDown -> {
-                  if (canSwitchCameras) {
-                    runCatching { prevFocusRequester.requestFocus() }
+                isSelect && isInnerControlActive -> {
+                  if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    onOpenFullscreen()
+                  }
+                  true
+                }
+                k == Key.DirectionUp -> {
+                  if (isInnerControlActive) {
+                    onExitInnerControl()
+                  } else {
+                    onNavigateUpToTopBar()
+                  }
+                  true
+                }
+                k == Key.DirectionDown -> {
+                  if (isInnerControlActive) {
+                    onExitInnerControl()
                   } else {
                     onReturnToDock()
                   }
                   true
                 }
-                Key.DirectionLeft -> true
-                Key.DirectionRight -> {
-                  if (onNavigateRight != null) {
+                k == Key.DirectionLeft -> {
+                  if (isInnerControlActive && canSwitchCameras) {
+                    onPrevCamera()
+                    true
+                  } else {
+                    false
+                  }
+                }
+                k == Key.DirectionRight -> {
+                  if (isInnerControlActive && canSwitchCameras) {
+                    onNextCamera()
+                    true
+                  } else if (onNavigateRight != null && !isInnerControlActive) {
                     onNavigateRight()
                     true
                   } else {
-                    true
+                    false
                   }
                 }
                 else -> false
@@ -1003,7 +980,13 @@ fun CameraPreviewHero(
               false
             }
           }
-          .clickable(onClick = onOpenFullscreen)
+          .clickable(onClick = {
+            if (isCameraFocused && !isInnerControlActive) {
+              onEnterInnerControl()
+            } else if (isInnerControlActive) {
+              onOpenFullscreen()
+            }
+          })
           .testTag("camera_preview_card"),
     ) {
       if (noCamerasSelected) {
@@ -1093,8 +1076,75 @@ fun CameraPreviewHero(
         )
       }
 
-      // Dashed subtle center fullscreen badge
-      if (!noCamerasSelected) {
+      // Center-edge arrows and center fullscreen square when inner controls active
+      if (!noCamerasSelected && isInnerControlActive) {
+        // Left arrow at center-left edge
+        Box(
+          modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).zIndex(2f),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+            modifier = Modifier.size(48.dp).clickable(onClick = onPrevCamera).testTag("camera_prev_arrow"),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.ChevronLeft,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+              )
+            }
+          }
+        }
+
+        // Right arrow at center-right edge
+        Box(
+          modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).zIndex(2f),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+            modifier = Modifier.size(48.dp).clickable(onClick = onNextCamera).testTag("camera_next_arrow"),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+              )
+            }
+          }
+        }
+
+        // Center minimalist dashed square fullscreen button (no text)
+        Box(
+          modifier = Modifier.align(Alignment.Center).zIndex(2f),
+          contentAlignment = Alignment.Center,
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.Black.copy(alpha = 0.32f),
+            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
+            modifier = Modifier.size(48.dp).clickable(onClick = onOpenFullscreen).testTag("camera_fullscreen_button"),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.Fullscreen,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.95f),
+                modifier = Modifier.size(24.dp),
+              )
+            }
+          }
+        }
+      } else if (!noCamerasSelected) {
+        // Default subtle center fullscreen badge when not in inner control mode
         Box(
           modifier = Modifier.align(Alignment.Center).zIndex(1f),
           contentAlignment = Alignment.Center,
