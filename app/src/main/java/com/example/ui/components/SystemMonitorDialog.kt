@@ -5,6 +5,10 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,8 +32,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Apps
@@ -70,15 +78,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,15 +129,22 @@ fun SystemMonitorDialog(
   val layoutTheme = LocalViturLayoutTheme.current
   val isMacOs = layoutTheme.isMacOsStyle
   val isPsStyle = layoutTheme.isPlayStationStyle
+  val keyboardController = LocalSoftwareKeyboardController.current
 
   val latestOnRefresh by rememberUpdatedState(onRefresh)
   val freeRamFocus = remember { FocusRequester() }
+  val searchBarFocus = remember { FocusRequester() }
+  val searchInputFocus = remember { FocusRequester() }
+  val sortFocus = remember { FocusRequester() }
+  val firstTabFocus = remember { FocusRequester() }
+  val listState = rememberLazyListState()
 
   var activeTab by remember { mutableStateOf(CleanerTab.APPS) }
   var sortMode by remember { mutableStateOf(CleanerSort.MEMORY) }
   var showSortMenu by remember { mutableStateOf(false) }
   var showSystemItems by remember { mutableStateOf(false) }
   var searchQuery by remember { mutableStateOf("") }
+  var isEditingSearch by remember { mutableStateOf(false) }
   var selectedEntry by remember { mutableStateOf<ManagedAppEntry?>(null) }
 
   LaunchedEffect(Unit) {
@@ -128,26 +152,48 @@ fun SystemMonitorDialog(
     runCatching { freeRamFocus.requestFocus() }
   }
 
-  // Poll metrics gently ONLY while dialog is open and no sub-action menu is blocking.
-  LaunchedEffect(selectedEntry) {
-    if (selectedEntry != null) return@LaunchedEffect
+  // Exit search editing gracefully on Back press instead of closing the entire dialog.
+  BackHandler(enabled = isEditingSearch) {
+    isEditingSearch = false
+    keyboardController?.hide()
+    runCatching { searchBarFocus.requestFocus() }
+  }
+
+  LaunchedEffect(isEditingSearch) {
+    if (isEditingSearch) {
+      delay(60L)
+      runCatching { searchInputFocus.requestFocus() }
+      keyboardController?.show()
+    } else {
+      keyboardController?.hide()
+    }
+  }
+
+  // Poll metrics gently only while dialog is open, not editing search, and no sub-action menu is blocking.
+  LaunchedEffect(selectedEntry, isEditingSearch) {
+    if (selectedEntry != null || isEditingSearch) return@LaunchedEffect
     while (true) {
       delay(3_500L)
       latestOnRefresh()
     }
   }
 
+  // Scroll back to top smoothly when switching tabs or sort order.
+  LaunchedEffect(activeTab, sortMode) {
+    runCatching { listState.scrollToItem(0) }
+  }
+
   val surfaceColor =
     when {
-      isMacOs -> Color(0xF50B0E14)
-      isPsStyle -> Color(0xF507122B)
-      else -> Color(0xF50D1117)
+      isMacOs -> Color(0xF60A0E16)
+      isPsStyle -> Color(0xF6061129)
+      else -> Color(0xF60C1018)
     }
   val cardColor =
     when {
-      isMacOs -> Color(0xE6151922)
-      isPsStyle -> Color(0xB80E2147)
-      else -> Color(0xE6161B22)
+      isMacOs -> Color(0xE6141925)
+      isPsStyle -> Color(0xC00E2147)
+      else -> Color(0xE6151B26)
     }
   val borderColor = Color.White.copy(alpha = 0.12f)
   val accentColor =
@@ -181,7 +227,8 @@ fun SystemMonitorDialog(
     remember(net) {
       when {
         !net.isConnected -> "Нет сети"
-        net.linkSpeedMbps != null && net.linkSpeedMbps > 0 -> "${net.transportLabel} • ${net.linkSpeedMbps} Мбит/с"
+        net.linkSpeedMbps != null && net.linkSpeedMbps > 0 ->
+          "${net.transportLabel} • ${net.linkSpeedMbps} Мбит/с"
         else -> net.transportLabel
       }
     }
@@ -190,9 +237,11 @@ fun SystemMonitorDialog(
     when (activeTab) {
       CleanerTab.APPS -> snap.apps
       CleanerTab.PROCESSES ->
-        if (showSystemItems) snap.processes else snap.processes.filter { !it.isSystem || it.isSelf || it.isFrozen }
+        if (showSystemItems) snap.processes
+        else snap.processes.filter { !it.isSystem || it.isSelf || it.isFrozen }
       CleanerTab.AUTOSTART ->
-        if (showSystemItems) snap.autostartApps else snap.autostartApps.filter { !it.isSystem || it.isFrozen }
+        if (showSystemItems) snap.autostartApps
+        else snap.autostartApps.filter { !it.isSystem || it.isFrozen }
     }
 
   val filteredList =
@@ -230,52 +279,94 @@ fun SystemMonitorDialog(
 
   val busy = state.isCleaningRam || state.isClearingCovers || state.busyPackage != null
 
+  val exitSearchTo: (FocusRequester?) -> Unit = { target ->
+    isEditingSearch = false
+    keyboardController?.hide()
+    if (target != null) {
+      runCatching { target.requestFocus() }
+    }
+  }
+
   ViturDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = {
+      if (isEditingSearch) exitSearchTo(searchBarFocus) else onDismiss()
+    },
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 820.dp)
+        Modifier.widthIn(max = 860.dp)
           .fillMaxWidth(0.95f)
-          .heightIn(max = 650.dp)
+          .fillMaxHeight(0.92f)
+          .heightIn(max = 660.dp)
           .testTag("system_monitor_dialog"),
-      shape = RoundedCornerShape(22.dp),
+      shape = RoundedCornerShape(24.dp),
       color = surfaceColor,
       border = BorderStroke(1.dp, borderColor),
     ) {
       Column(
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier =
+          Modifier.fillMaxHeight()
+            .background(
+              Brush.verticalGradient(
+                colors = listOf(accentColor.copy(alpha = 0.09f), Color.Transparent)
+              )
+            )
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        // Header row matching clean dark Task Manager layout
+        // Header row with glowing icon badge and crisp TV pill actions
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Чистка ТВ",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.headlineMedium,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            val subtitle =
-              buildString {
-                if (state.lastUpdatedLabel.isNotBlank()) append("Обновлено в ${state.lastUpdatedLabel}")
-                else append("Диспетчер задач и заморозка")
-                if (snap.frozenCount > 0) append(" • заморожено: ${snap.frozenCount}")
-              }
-            Text(
-              text = subtitle,
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.labelSmall,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(38.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(
+                    Brush.linearGradient(
+                      colors = listOf(accentColor.copy(alpha = 0.36f), Color(0xFF22D3EE).copy(alpha = 0.22f))
+                    )
+                  ),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CleaningServices,
+                contentDescription = "Чистка ТВ",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Чистка ТВ",
+                color = colors.textPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              val subtitle =
+                buildString {
+                  if (state.lastUpdatedLabel.isNotBlank()) append("Обновлено в ${state.lastUpdatedLabel}")
+                  else append("Диспетчер задач и заморозка")
+                  if (snap.frozenCount > 0) append(" • заморожено: ${snap.frozenCount}")
+                }
+              Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
 
           Row(
@@ -328,11 +419,11 @@ fun SystemMonitorDialog(
           Surface(
             shape = RoundedCornerShape(12.dp),
             color = bannerColor.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.42f)),
             modifier = Modifier.fillMaxWidth().testTag("monitor_result_banner"),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -354,13 +445,13 @@ fun SystemMonitorDialog(
           }
         }
 
-        // 2x2 Summary Metrics Cards (mirrors reference screenshots)
+        // 4 Summary Metric Cards (compact, sleek glassmorphic row)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           val cpuValue = snap.cpuPercent?.let { "$it%" } ?: "${snap.cpuCores} ядра"
-          val cpuSub = if (snap.cpuPercent != null) "все ${snap.cpuCores} ядра" else "оценка ядра недоступна"
+          val cpuSub = if (snap.cpuPercent != null) "все ${snap.cpuCores} ядра" else "оценка ядра скрыта"
           SummaryMetricCard(
             icon = Icons.Rounded.Speed,
             iconTint = Color(0xFF22D3EE),
@@ -381,7 +472,7 @@ fun SystemMonitorDialog(
             progressColor = ramBarColor,
             cardColor = cardColor,
             borderColor = borderColor,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1.15f),
           )
           SummaryMetricCard(
             icon = Icons.Rounded.Apps,
@@ -405,96 +496,7 @@ fun SystemMonitorDialog(
           )
         }
 
-        // Search pill + Segmented Tabs & Controls container
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            singleLine = true,
-            placeholder = { Text("Имя, пакет, PID", fontSize = 12.sp) },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-              )
-            },
-            colors =
-              OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = accentColor,
-                unfocusedBorderColor = borderColor,
-                focusedContainerColor = cardColor,
-                unfocusedContainerColor = cardColor,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                focusedPlaceholderColor = colors.textSecondary,
-                unfocusedPlaceholderColor = colors.textSecondary,
-              ),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.weight(1f).testTag("cleaner_search_input"),
-          )
-
-          // Sort selector button with popup menu (mirrors IMG_2825)
-          Box {
-            Surface(
-              shape = RoundedCornerShape(14.dp),
-              color = cardColor,
-              border = BorderStroke(1.dp, borderColor),
-              modifier =
-                Modifier.height(48.dp)
-                  .clickable(onClick = { showSortMenu = true })
-                  .testTag("cleaner_sort_button"),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Text(
-                  text = sortMode.label,
-                  color = colors.textPrimary,
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.Medium,
-                  maxLines = 1,
-                )
-                Icon(
-                  imageVector = Icons.Rounded.UnfoldMore,
-                  contentDescription = "Сортировка",
-                  tint = colors.textSecondary,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-            }
-            DropdownMenu(
-              expanded = showSortMenu,
-              onDismissRequest = { showSortMenu = false },
-              modifier = Modifier.background(Color(0xFF1D222B)),
-            ) {
-              CleanerSort.entries.forEach { option ->
-                DropdownMenuItem(
-                  text = {
-                    Text(
-                      text = (if (option == sortMode) "✓  " else "     ") + option.label,
-                      color = Color.White,
-                      fontWeight = if (option == sortMode) FontWeight.Bold else FontWeight.Normal,
-                    )
-                  },
-                  onClick = {
-                    sortMode = option
-                    showSortMenu = false
-                  },
-                )
-              }
-            }
-          }
-        }
-
-        // Segmented Control Card (Apps | Processes | Autostart)
+        // Control Deck: TV-safe Search bar + Sort dropdown + Segmented Tabs
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = cardColor,
@@ -503,34 +505,323 @@ fun SystemMonitorDialog(
         ) {
           Column(
             modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              // TV-safe search field: focusable pill by default so D-pad NEVER gets trapped!
+              // Pressing OK enters live typing mode; Down / Up / Back / Done cleanly exit.
+              if (isEditingSearch) {
+                OutlinedTextField(
+                  value = searchQuery,
+                  onValueChange = { searchQuery = it },
+                  singleLine = true,
+                  placeholder = { Text("Имя, пакет или PID…", fontSize = 12.sp) },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = Icons.Rounded.Search,
+                      contentDescription = null,
+                      tint = accentColor,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  },
+                  trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                      Box(
+                        modifier =
+                          Modifier.size(48.dp)
+                            .clickable(onClick = { searchQuery = "" }),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.Close,
+                          contentDescription = "Очистить поиск",
+                          tint = colors.textSecondary,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+                    }
+                  },
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                  keyboardActions = KeyboardActions(onDone = { exitSearchTo(firstTabFocus) }),
+                  colors =
+                    OutlinedTextFieldDefaults.colors(
+                      focusedBorderColor = accentColor,
+                      unfocusedBorderColor = borderColor,
+                      focusedContainerColor = Color(0xFF0E131D),
+                      unfocusedContainerColor = Color(0xFF0E131D),
+                      focusedTextColor = colors.textPrimary,
+                      unfocusedTextColor = colors.textPrimary,
+                      focusedPlaceholderColor = colors.textSecondary,
+                      unfocusedPlaceholderColor = colors.textSecondary,
+                    ),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier =
+                    Modifier.weight(1f)
+                      .focusRequester(searchInputFocus)
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                          Key.DirectionDown -> {
+                            exitSearchTo(firstTabFocus)
+                            true
+                          }
+                          Key.DirectionUp -> {
+                            exitSearchTo(freeRamFocus)
+                            true
+                          }
+                          Key.Escape, Key.Back -> {
+                            exitSearchTo(searchBarFocus)
+                            true
+                          }
+                          else -> false
+                        }
+                      }
+                      .testTag("cleaner_search_input"),
+                )
+              } else {
+                var searchFocused by remember { mutableStateOf(false) }
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color =
+                    if (searchFocused) accentColor.copy(alpha = 0.16f)
+                    else Color.White.copy(alpha = 0.05f),
+                  border =
+                    BorderStroke(
+                      width = if (searchFocused) 2.dp else 1.dp,
+                      color = if (searchFocused) Color.White else borderColor,
+                    ),
+                  modifier =
+                    Modifier.weight(1f)
+                      .height(48.dp)
+                      .focusRequester(searchBarFocus)
+                      .onFocusChanged { searchFocused = it.isFocused }
+                      .onPreviewKeyEvent { keyEvent ->
+                        val k = keyEvent.key
+                        val isSelect =
+                          k == Key.DirectionCenter ||
+                            k == Key.Enter ||
+                            k == Key.NumPadEnter ||
+                            keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                        when {
+                          isSelect -> {
+                            if (keyEvent.type == KeyEventType.KeyDown &&
+                              keyEvent.nativeKeyEvent.repeatCount == 0
+                            ) {
+                              isEditingSearch = true
+                            }
+                            true
+                          }
+                          keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionDown -> {
+                            runCatching { firstTabFocus.requestFocus() }
+                            true
+                          }
+                          keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionUp -> {
+                            runCatching { freeRamFocus.requestFocus() }
+                            true
+                          }
+                          keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionRight -> {
+                            runCatching { sortFocus.requestFocus() }
+                            true
+                          }
+                          else -> false
+                        }
+                      }
+                      .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { isEditingSearch = true },
+                      )
+                      .testTag("cleaner_search_input"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Search,
+                      contentDescription = "Поиск",
+                      tint = if (searchFocused) Color.White else colors.textSecondary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text =
+                        if (searchQuery.isBlank()) "Имя, пакет, PID (OK — ввод)"
+                        else searchQuery,
+                      color = if (searchQuery.isBlank()) colors.textSecondary else Color.White,
+                      fontSize = 12.5.sp,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                      Box(
+                        modifier =
+                          Modifier.size(48.dp)
+                            .clickable(onClick = { searchQuery = "" }),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.Close,
+                          contentDescription = "Очистить поиск",
+                          tint = colors.textSecondary,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Sort selector button with popup menu
+              Box {
+                var sortFocused by remember { mutableStateOf(false) }
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color =
+                    if (sortFocused) accentColor.copy(alpha = 0.22f)
+                    else Color.White.copy(alpha = 0.06f),
+                  border =
+                    BorderStroke(
+                      width = if (sortFocused) 2.dp else 1.dp,
+                      color = if (sortFocused) Color.White else borderColor,
+                    ),
+                  modifier =
+                    Modifier.height(48.dp)
+                      .focusRequester(sortFocus)
+                      .onFocusChanged { sortFocused = it.isFocused }
+                      .onPreviewKeyEvent { keyEvent ->
+                        val k = keyEvent.key
+                        val isSelect =
+                          k == Key.DirectionCenter ||
+                            k == Key.Enter ||
+                            k == Key.NumPadEnter ||
+                            keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                        if (isSelect) {
+                          if (keyEvent.type == KeyEventType.KeyDown &&
+                            keyEvent.nativeKeyEvent.repeatCount == 0
+                          ) {
+                            showSortMenu = true
+                          }
+                          true
+                        } else {
+                          false
+                        }
+                      }
+                      .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showSortMenu = true },
+                      )
+                      .testTag("cleaner_sort_button"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  ) {
+                    Text(
+                      text = sortMode.label,
+                      color = Color.White,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                    )
+                    Icon(
+                      imageVector = Icons.Rounded.UnfoldMore,
+                      contentDescription = "Сортировка",
+                      tint = colors.textSecondary,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                }
+                DropdownMenu(
+                  expanded = showSortMenu,
+                  onDismissRequest = { showSortMenu = false },
+                  modifier = Modifier.background(Color(0xFF1A202C)),
+                ) {
+                  CleanerSort.entries.forEach { option ->
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          text = (if (option == sortMode) "✓  " else "     ") + option.label,
+                          color = Color.White,
+                          fontWeight = if (option == sortMode) FontWeight.Bold else FontWeight.Normal,
+                        )
+                      },
+                      onClick = {
+                        sortMode = option
+                        showSortMenu = false
+                      },
+                    )
+                  }
+                }
+              }
+            }
+
+            // Segmented Tabs row
             Row(
               modifier =
                 Modifier.fillMaxWidth()
                   .clip(RoundedCornerShape(12.dp))
-                  .background(Color.White.copy(alpha = 0.06f))
+                  .background(Color.White.copy(alpha = 0.05f))
                   .padding(3.dp),
               horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              CleanerTab.entries.forEach { tab ->
+              CleanerTab.entries.forEachIndexed { idx, tab ->
                 val selected = activeTab == tab
                 var tabFocused by remember { mutableStateOf(false) }
+                val tabCount =
+                  when (tab) {
+                    CleanerTab.APPS -> snap.apps.size
+                    CleanerTab.PROCESSES ->
+                      if (showSystemItems) snap.processes.size
+                      else snap.processes.count { !it.isSystem || it.isSelf || it.isFrozen }
+                    CleanerTab.AUTOSTART ->
+                      if (showSystemItems) snap.autostartApps.size
+                      else snap.autostartApps.count { !it.isSystem || it.isFrozen }
+                  }
                 Surface(
                   shape = RoundedCornerShape(10.dp),
                   color =
                     when {
-                      selected -> Color.White.copy(alpha = 0.20f)
-                      tabFocused -> Color.White.copy(alpha = 0.12f)
+                      selected -> accentColor.copy(alpha = 0.35f)
+                      tabFocused -> Color.White.copy(alpha = 0.14f)
                       else -> Color.Transparent
                     },
                   border =
-                    if (tabFocused) BorderStroke(1.5.dp, Color.White)
-                    else null,
+                    when {
+                      tabFocused -> BorderStroke(2.dp, Color.White)
+                      selected -> BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
+                      else -> null
+                    },
                   modifier =
                     Modifier.weight(1f)
                       .height(48.dp)
+                      .then(if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier)
                       .onFocusChanged { tabFocused = it.isFocused }
+                      .onPreviewKeyEvent { keyEvent ->
+                        val k = keyEvent.key
+                        val isSelect =
+                          k == Key.DirectionCenter ||
+                            k == Key.Enter ||
+                            k == Key.NumPadEnter ||
+                            keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                        if (isSelect) {
+                          if (keyEvent.type == KeyEventType.KeyDown &&
+                            keyEvent.nativeKeyEvent.repeatCount == 0
+                          ) {
+                            activeTab = tab
+                          }
+                          true
+                        } else {
+                          false
+                        }
+                      }
                       .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -538,13 +829,24 @@ fun SystemMonitorDialog(
                       )
                       .testTag("cleaner_tab_${tab.name.lowercase(Locale.ROOT)}"),
                 ) {
-                  Box(contentAlignment = Alignment.Center) {
+                  Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                  ) {
                     Text(
                       text = tab.label,
-                      color = if (selected) Color.White else colors.textSecondary,
+                      color = if (selected || tabFocused) Color.White else colors.textSecondary,
                       style = MaterialTheme.typography.labelLarge,
                       fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                       maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = "$tabCount",
+                      color = if (selected) Color.White.copy(alpha = 0.85f) else colors.textSecondary.copy(alpha = 0.7f),
+                      fontSize = 10.5.sp,
+                      fontFamily = FontFamily.Monospace,
                     )
                   }
                 }
@@ -552,60 +854,72 @@ fun SystemMonitorDialog(
             }
 
             if (activeTab == CleanerTab.PROCESSES || activeTab == CleanerTab.AUTOSTART) {
-              Row(
+              var toggleFocused by remember { mutableStateOf(false) }
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (toggleFocused) Color.White.copy(alpha = 0.10f) else Color.Transparent,
+                border = if (toggleFocused) BorderStroke(1.5.dp, Color.White) else null,
                 modifier =
                   Modifier.fillMaxWidth()
-                    .padding(horizontal = 6.dp)
-                    .clickable(onClick = { showSystemItems = !showSystemItems }),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = if (activeTab == CleanerTab.PROCESSES) "Системные процессы" else "Системные службы Android",
-                  color = colors.textPrimary,
-                  style = MaterialTheme.typography.labelLarge,
-                )
-                Switch(
-                  checked = showSystemItems,
-                  onCheckedChange = null,
-                  colors =
-                    SwitchDefaults.colors(
-                      checkedThumbColor = Color.White,
-                      checkedTrackColor = accentColor,
-                      uncheckedThumbColor = colors.textSecondary,
-                      uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                    .onFocusChanged { toggleFocused = it.isFocused }
+                    .clickable(
+                      interactionSource = remember { MutableInteractionSource() },
+                      indication = null,
+                      onClick = { showSystemItems = !showSystemItems },
                     ),
-                )
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = if (activeTab == CleanerTab.PROCESSES) "Показать системные процессы" else "Показать системные службы Android",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                  )
+                  Switch(
+                    checked = showSystemItems,
+                    onCheckedChange = null,
+                    colors =
+                      SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = accentColor,
+                        uncheckedThumbColor = colors.textSecondary,
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                      ),
+                  )
+                }
               }
             }
 
             if (activeTab == CleanerTab.AUTOSTART) {
               Text(
                 text =
-                  "В самом Android нет отдельной галочки «автозапуск»: приложения с событием загрузки запускаются сами. Заморозка Vitur TV автоматически выгружает выбранные пакеты из ОЗУ при старте ТВ и очистке. Для полного отключения откройте «Сведения» → «Отключить».",
+                  "В Android нет системной галочки автозапуска: заморозка Vitur TV выгружает выбранные пакеты при старте ТВ и очистке ОЗУ. Для полного отключения используйте «Сведения» → «Отключить».",
                 color = colors.textSecondary,
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 8.dp),
               )
             }
           }
         }
 
-        // Count header
+        // Count & remote hint header
         Row(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = "${filteredList.size} из ${rawList.size}",
+            text = "Показано: ${filteredList.size} из ${rawList.size}",
             color = colors.textSecondary,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
           )
           Text(
-            text = "OK или долгое удержание — сведения, закрыть, заморозить",
+            text = "OK или удержание — сведения, закрыть, заморозить",
             color = colors.textSecondary,
             fontSize = 10.5.sp,
             maxLines = 1,
@@ -613,22 +927,23 @@ fun SystemMonitorDialog(
           )
         }
 
-        // List of apps / processes / autostart packages
+        // Full-height flexible list of apps / processes / autostart packages
         LazyColumn(
-          modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 140.dp, max = 260.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-          contentPadding = PaddingValues(bottom = 4.dp),
+          state = listState,
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          verticalArrangement = Arrangement.spacedBy(7.dp),
+          contentPadding = PaddingValues(bottom = 6.dp),
         ) {
           if (filteredList.isEmpty()) {
             item(key = "empty_row") {
               Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
                 contentAlignment = Alignment.Center,
               ) {
                 Text(
                   text =
                     if (activeTab == CleanerTab.PROCESSES) {
-                      "Система скрывает сторонние процессы — откройте вкладку «Приложения» или «Автозагрузка»"
+                      "Система скрывает сторонние процессы — откройте «Приложения» или «Автозагрузка»"
                     } else {
                       "Ничего не найдено"
                     },
@@ -700,23 +1015,38 @@ private fun SummaryMetricCard(
     modifier = modifier,
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      modifier =
+        Modifier.background(
+          Brush.linearGradient(
+            colors = listOf(iconTint.copy(alpha = 0.08f), Color.Transparent)
+          )
+        )
+          .padding(horizontal = 11.dp, vertical = 9.dp),
       verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = title,
-          tint = iconTint,
-          modifier = Modifier.size(14.dp),
-        )
+        Box(
+          modifier =
+            Modifier.size(20.dp)
+              .clip(RoundedCornerShape(6.dp))
+              .background(iconTint.copy(alpha = 0.18f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = iconTint,
+            modifier = Modifier.size(12.dp),
+          )
+        }
         Text(
           text = title,
           color = colors.textSecondary,
-          fontSize = 11.sp,
+          fontSize = 10.5.sp,
+          fontWeight = FontWeight.Medium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -724,7 +1054,7 @@ private fun SummaryMetricCard(
       Text(
         text = value,
         color = Color.White,
-        fontSize = 18.sp,
+        fontSize = 17.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -741,7 +1071,7 @@ private fun SummaryMetricCard(
       Text(
         text = subtitle,
         color = colors.textSecondary,
-        fontSize = 10.sp,
+        fontSize = 9.5.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -761,17 +1091,38 @@ private fun CleanerAppRow(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
+  val scaleState =
+    animateFloatAsState(
+      targetValue = if (isFocused) 1.012f else 1f,
+      animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      label = "cleaner_row_scale",
+    )
 
   Surface(
     shape = RoundedCornerShape(14.dp),
-    color = if (isFocused) accentColor.copy(alpha = 0.18f) else cardColor,
+    color =
+      when {
+        isFocused -> accentColor.copy(alpha = 0.22f)
+        entry.isFrozen -> Color(0xFF0284C7).copy(alpha = 0.10f)
+        else -> cardColor
+      },
     border =
       BorderStroke(
         width = if (isFocused) 2.dp else 1.dp,
-        color = if (isFocused) Color.White else if (entry.isFrozen) Color(0xFF38BDF8).copy(alpha = 0.45f) else borderColor,
+        color =
+          when {
+            isFocused -> Color.White
+            entry.isFrozen -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+            else -> borderColor
+          },
       ),
     modifier =
       Modifier.fillMaxWidth()
+        .graphicsLayer {
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
+        }
         .onFocusChanged { isFocused = it.isFocused }
         .combinedClickable(
           interactionSource = remember { MutableInteractionSource() },
@@ -782,7 +1133,7 @@ private fun CleanerAppRow(
         .testTag("cleaner_app_${entry.packageName}"),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -800,7 +1151,7 @@ private fun CleanerAppRow(
         Text(
           text = if (showProcessName) entry.processName else entry.packageName,
           color = colors.textSecondary,
-          fontSize = 10.5.sp,
+          fontSize = 10.sp,
           fontFamily = FontFamily.Monospace,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -810,19 +1161,19 @@ private fun CleanerAppRow(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           when {
-            entry.isFrozen -> StatusPill(text = "заморожено", bg = Color(0xFF0284C7).copy(alpha = 0.28f), fg = Color(0xFF7DD3FC))
-            entry.isForeground -> StatusPill(text = "работает", bg = Color(0xFF16A34A).copy(alpha = 0.28f), fg = Color(0xFF86EFAC))
-            entry.isRunning -> StatusPill(text = "в фоне", bg = Color.White.copy(alpha = 0.12f), fg = Color(0xFFE2E8F0))
-            else -> StatusPill(text = "установлено", bg = Color(0xFF2563EB).copy(alpha = 0.22f), fg = Color(0xFF93C5FD))
+            entry.isFrozen -> StatusPill(text = "заморожено", bg = Color(0xFF0284C7).copy(alpha = 0.30f), fg = Color(0xFF7DD3FC))
+            entry.isForeground -> StatusPill(text = "работает", bg = Color(0xFF16A34A).copy(alpha = 0.30f), fg = Color(0xFF86EFAC))
+            entry.isRunning -> StatusPill(text = "в фоне", bg = Color.White.copy(alpha = 0.14f), fg = Color(0xFFE2E8F0))
+            else -> StatusPill(text = "установлено", bg = Color(0xFF2563EB).copy(alpha = 0.24f), fg = Color(0xFF93C5FD))
           }
           if (entry.hasBootReceiver) {
-            StatusPill(text = "автостарт", bg = Color(0xFFD97706).copy(alpha = 0.24f), fg = Color(0xFFFCD34D))
+            StatusPill(text = "автостарт", bg = Color(0xFFD97706).copy(alpha = 0.26f), fg = Color(0xFFFCD34D))
           }
           if (entry.pids.isNotEmpty()) {
             Text(
               text = "PID ${entry.pids.take(2).joinToString(", ")}",
               color = colors.textSecondary,
-              fontSize = 10.sp,
+              fontSize = 9.5.sp,
               fontFamily = FontFamily.Monospace,
             )
           }
@@ -839,7 +1190,7 @@ private fun CleanerAppRow(
         Text(
           text = if (entry.isSystem) "система" else "ОЗУ",
           color = colors.textSecondary,
-          fontSize = 10.sp,
+          fontSize = 9.5.sp,
         )
       }
     }
@@ -927,17 +1278,35 @@ private fun CleanerHeaderButton(
   isPrimary: Boolean = false,
 ) {
   var isFocused by remember { mutableStateOf(false) }
+  val latestEnabled by rememberUpdatedState(enabled)
+  val latestOnClick by rememberUpdatedState(onClick)
   val active = isFocused && enabled
   Surface(
     modifier =
       modifier
         .height(48.dp)
         .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+          if (latestEnabled && isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              latestOnClick()
+            }
+            true
+          } else {
+            false
+          }
+        }
         .clickable(
           enabled = enabled,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onClick,
+          onClick = { latestOnClick() },
         ),
     shape = RoundedCornerShape(12.dp),
     color =
@@ -1100,6 +1469,8 @@ private fun ActionOptionRow(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
+  val latestEnabled by rememberUpdatedState(enabled)
+  val latestOnClick by rememberUpdatedState(onClick)
   Surface(
     shape = RoundedCornerShape(14.dp),
     color =
@@ -1117,11 +1488,27 @@ private fun ActionOptionRow(
       modifier
         .fillMaxWidth()
         .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+          if (latestEnabled && isSelect) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              latestOnClick()
+            }
+            true
+          } else {
+            false
+          }
+        }
         .clickable(
           enabled = enabled,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onClick,
+          onClick = { latestOnClick() },
         ),
   ) {
     Row(
