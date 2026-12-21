@@ -2217,18 +2217,31 @@ fun CameraReorderDialog(
     }
   }
 
-  // Deterministically keep D-pad focus & viewport anchored on the grabbed camera as it shifts position.
+  var pendingScrollLock by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+  var pendingScrollDelta by remember { mutableIntStateOf(0) }
+
+  // Deterministically keep other cameras motionless and scroll by 1 row only when reaching viewport edges.
   val movingIndex = remember(movingCameraId, cameras) {
     movingCameraId?.let { id -> cameras.indexOfFirst { it.id == id } } ?: -1
   }
   LaunchedEffect(movingCameraId, movingIndex) {
     val id = movingCameraId ?: return@LaunchedEffect
     if (movingIndex < 0) return@LaunchedEffect
-    val visible = listState.layoutInfo.visibleItemsInfo.any {
-      it.index == movingIndex && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset
-    }
-    if (!visible) {
-      runCatching { listState.scrollToItem(movingIndex) }
+    val lock = pendingScrollLock
+    val delta = pendingScrollDelta
+    pendingScrollLock = null
+    pendingScrollDelta = 0
+
+    if (lock != null) {
+      val (savedFirst, savedOffset, lastFullVisibleIdx) = lock
+      val targetFirst =
+        when {
+          delta > 0 && movingIndex >= lastFullVisibleIdx -> (savedFirst + 1).coerceAtMost(cameras.lastIndex)
+          delta < 0 && movingIndex < savedFirst -> (savedFirst - 1).coerceAtLeast(0)
+          else -> savedFirst
+        }
+      val targetOffset = if (targetFirst == savedFirst) savedOffset else 0
+      runCatching { listState.scrollToItem(targetFirst, targetOffset) }
     }
     withFrameNanos { }
     val req = rowFocusRequesters.getOrPut(id) { FocusRequester() }
@@ -2450,12 +2463,28 @@ fun CameraReorderDialog(
                   onMoveUp = {
                     val curIdx = latestCameras.indexOfFirst { it.id == camera.id }
                     if (curIdx > 0) {
+                      val info = listState.layoutInfo
+                      val lastFull =
+                        info.visibleItemsInfo
+                          .lastOrNull { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
+                          ?.index ?: listState.firstVisibleItemIndex
+                      pendingScrollLock =
+                        Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, lastFull)
+                      pendingScrollDelta = -1
                       onMoveCamera(camera.id, -1)
                     }
                   },
                   onMoveDown = {
                     val curIdx = latestCameras.indexOfFirst { it.id == camera.id }
                     if (curIdx >= 0 && curIdx < latestCameras.lastIndex) {
+                      val info = listState.layoutInfo
+                      val lastFull =
+                        info.visibleItemsInfo
+                          .lastOrNull { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
+                          ?.index ?: listState.firstVisibleItemIndex
+                      pendingScrollLock =
+                        Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, lastFull)
+                      pendingScrollDelta = 1
                       onMoveCamera(camera.id, 1)
                     }
                   },
@@ -3030,6 +3059,7 @@ fun AboutAppDialog(
   githubBuildNumber: Int? = null,
   isCheckingGithubBuild: Boolean = false,
   onForceUpdate: () -> Unit = {},
+  onOpenNetworkDiagnostics: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -3175,21 +3205,28 @@ fun AboutAppDialog(
 
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           DialogPillButton(
-            label = "Проверить обновление",
+            label = "Обновление",
             icon = Icons.Rounded.CloudDownload,
             accentOutline = true,
             onClick = onForceUpdate,
-            modifier = Modifier.weight(1.45f).testTag("about_force_update_button"),
+            modifier = Modifier.weight(1f).testTag("about_force_update_button"),
+          )
+          DialogPillButton(
+            label = "Тест сети",
+            icon = Icons.Rounded.NetworkCheck,
+            accentOutline = true,
+            onClick = onOpenNetworkDiagnostics,
+            modifier = Modifier.weight(1f).testTag("about_network_test_button"),
           )
           DialogPillButton(
             label = "Закрыть",
             primary = true,
             onClick = onDismiss,
             modifier =
-              Modifier.weight(0.75f)
+              Modifier.weight(0.8f)
                 .focusRequester(closeFocusRequester)
                 .testTag("about_close_button"),
           )

@@ -951,6 +951,12 @@ fun CameraPreviewHero(
           )
         }
 
+        NewYearSnowCap(
+          cornerRadius = 14.dp,
+          seed = 711,
+          modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
+        )
+
         Row(
           modifier =
             Modifier.align(Alignment.TopStart)

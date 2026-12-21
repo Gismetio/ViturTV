@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
@@ -259,11 +260,18 @@ private data class SettingsMenuEntry(
   val icon: ImageVector,
   val label: String,
   val dividerBefore: Boolean = false,
+  val hasSubmenu: Boolean = false,
   val onClick: () -> Unit,
 )
 
+private enum class SettingsSubmenu {
+  ROOT,
+  FUNCTIONS,
+  APPEARANCE,
+}
+
 /**
- * Zero-PopupWindow, zero-shadow, single-index Settings menu overlay.
+ * Zero-PopupWindow, zero-shadow, single-index Settings menu overlay with nested submenus.
  * Avoids MediaTek/Amlogic 4K TV SurfaceFlinger PopupWindow shadow stalls (30 FPS → locked 60 FPS).
  */
 @Composable
@@ -283,39 +291,67 @@ fun SettingsMenuOverlay(
   modifier: Modifier = Modifier,
 ) {
   val latestOnDismiss by rememberUpdatedState(onDismiss)
-  BackHandler(enabled = true) { latestOnDismiss(true) }
+  var currentSubmenu by remember { mutableStateOf(SettingsSubmenu.ROOT) }
+  var selectedIndex by remember { mutableIntStateOf(0) }
+  var lastRootIndex by remember { mutableIntStateOf(1) }
+
+  val openSubmenu: (SettingsSubmenu, Int) -> Unit = { target, parentIdx ->
+    lastRootIndex = parentIdx
+    currentSubmenu = target
+    selectedIndex = 0
+  }
+  val backToRoot: () -> Unit = {
+    currentSubmenu = SettingsSubmenu.ROOT
+    selectedIndex = lastRootIndex
+  }
+
+  BackHandler(enabled = true) {
+    if (currentSubmenu != SettingsSubmenu.ROOT) backToRoot()
+    else latestOnDismiss(true)
+  }
+
   val colors = ViturTheme.colors
   val isMacOs = LocalViturLayoutTheme.current.isMacOsStyle
   val entries =
     remember(
+      currentSubmenu,
       onOpenSettings,
       onOpenCameraSettings,
       onOpenWeatherSettings,
       onOpenThemes,
       onOpenWallpaper,
-      onOpenNetworkDiagnostics,
       onOpenSystemMonitor,
       onOpenYandexSmartHome,
       onOpenAppearance,
       onOpenSystemSettings,
       onOpenAbout,
     ) {
-      listOf(
-        SettingsMenuEntry("menu_app_settings", Icons.Rounded.Settings, "Настройка Vitur", onClick = onOpenSettings),
-        SettingsMenuEntry("menu_camera_settings", Icons.Rounded.Videocam, "Камера", onClick = onOpenCameraSettings),
-        SettingsMenuEntry("menu_weather_settings", Icons.Rounded.WbSunny, "Погода", onClick = onOpenWeatherSettings),
-        SettingsMenuEntry("menu_themes", Icons.Rounded.DashboardCustomize, "Темы", onClick = onOpenThemes),
-        SettingsMenuEntry("menu_wallpaper", Icons.Rounded.Wallpaper, "Обои", onClick = onOpenWallpaper),
-        SettingsMenuEntry("menu_network_diagnostics", Icons.Rounded.NetworkCheck, "Сеть и камеры", onClick = onOpenNetworkDiagnostics),
-        SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Чистка ТВ", onClick = onOpenSystemMonitor),
-        SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
-        SettingsMenuEntry("menu_appearance", Icons.Rounded.Palette, "Оформление", onClick = onOpenAppearance),
-        SettingsMenuEntry("menu_android_settings", Icons.Rounded.Tv, "Настройки Андроид", onClick = onOpenSystemSettings),
-        SettingsMenuEntry("menu_about_app", Icons.Rounded.Info, "О приложении", dividerBefore = true, onClick = onOpenAbout),
-      )
+      when (currentSubmenu) {
+        SettingsSubmenu.ROOT ->
+          listOf(
+            SettingsMenuEntry("menu_app_settings", Icons.Rounded.Settings, "Настройка Vitur", onClick = onOpenSettings),
+            SettingsMenuEntry("menu_functions", Icons.Rounded.Apps, "Функции", hasSubmenu = true, onClick = { openSubmenu(SettingsSubmenu.FUNCTIONS, 1) }),
+            SettingsMenuEntry("menu_appearance_group", Icons.Rounded.Palette, "Оформление", hasSubmenu = true, onClick = { openSubmenu(SettingsSubmenu.APPEARANCE, 2) }),
+            SettingsMenuEntry("menu_android_settings", Icons.Rounded.Tv, "Настройки Андроид", onClick = onOpenSystemSettings),
+            SettingsMenuEntry("menu_about_app", Icons.Rounded.Info, "О приложении", dividerBefore = true, onClick = onOpenAbout),
+          )
+        SettingsSubmenu.FUNCTIONS ->
+          listOf(
+            SettingsMenuEntry("menu_camera_settings", Icons.Rounded.Videocam, "Камера", onClick = onOpenCameraSettings),
+            SettingsMenuEntry("menu_weather_settings", Icons.Rounded.WbSunny, "Погода", onClick = onOpenWeatherSettings),
+            SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Чистка ТВ", onClick = onOpenSystemMonitor),
+            SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
+          )
+        SettingsSubmenu.APPEARANCE ->
+          listOf(
+            SettingsMenuEntry("menu_themes", Icons.Rounded.DashboardCustomize, "Темы", onClick = onOpenThemes),
+            SettingsMenuEntry("menu_wallpaper", Icons.Rounded.Wallpaper, "Обои", onClick = onOpenWallpaper),
+            SettingsMenuEntry("menu_appearance", Icons.Rounded.Palette, "Цвета", onClick = onOpenAppearance),
+          )
+      }
     }
 
-  var selectedIndex by remember { mutableIntStateOf(0) }
+  if (selectedIndex >= entries.size) selectedIndex = 0
   var panelHasFocus by remember { mutableStateOf(false) }
   val panelFocusRequester = remember { FocusRequester() }
   val panelShape = remember { RoundedCornerShape(16.dp) }
@@ -353,7 +389,7 @@ fun SettingsMenuOverlay(
       modifier =
         Modifier.align(Alignment.TopEnd)
           .padding(top = 56.dp, end = 28.dp)
-          .width(248.dp)
+          .width(252.dp)
           .background(panelBg, panelShape)
           .border(1.dp, panelBorder, panelShape)
           .padding(6.dp)
@@ -377,11 +413,26 @@ fun SettingsMenuOverlay(
                 selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
                 true
               }
+              k == Key.DirectionRight -> {
+                val target = entries.getOrNull(selectedIndex)
+                if (target != null && target.hasSubmenu) {
+                  target.onClick()
+                  true
+                } else {
+                  false
+                }
+              }
               k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter -> {
                 if (keyEvent.nativeKeyEvent.repeatCount == 0) {
                   val target = entries.getOrNull(selectedIndex)
-                  latestOnDismiss(false)
-                  target?.onClick()
+                  if (target != null) {
+                    if (target.hasSubmenu) {
+                      target.onClick()
+                    } else {
+                      latestOnDismiss(false)
+                      target.onClick()
+                    }
+                  }
                 }
                 true
               }
@@ -390,7 +441,11 @@ fun SettingsMenuOverlay(
                 k == Key.DirectionLeft ||
                 nativeCode == android.view.KeyEvent.KEYCODE_BACK ||
                 nativeCode == android.view.KeyEvent.KEYCODE_MENU -> {
-                latestOnDismiss(true)
+                if (currentSubmenu != SettingsSubmenu.ROOT) {
+                  backToRoot()
+                } else {
+                  latestOnDismiss(true)
+                }
                 true
               }
               else -> false
@@ -399,6 +454,44 @@ fun SettingsMenuOverlay(
           .testTag("settings_menu_overlay"),
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+      if (currentSubmenu != SettingsSubmenu.ROOT) {
+        val headerLabel = if (currentSubmenu == SettingsSubmenu.FUNCTIONS) "Функции" else "Оформление"
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .background(Color.White.copy(alpha = 0.06f), rowShape)
+              .focusProperties { canFocus = false }
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = backToRoot,
+              )
+              .padding(horizontal = 10.dp, vertical = 8.dp)
+              .testTag("settings_submenu_back"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ChevronLeft,
+            contentDescription = "Назад",
+            tint = idleIcon,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = headerLabel,
+            color = idleText,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        HorizontalDivider(
+          color = Color(0x22FFFFFF),
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+      }
+
       entries.forEachIndexed { idx, entry ->
         if (entry.dividerBefore) {
           HorizontalDivider(
@@ -418,8 +511,12 @@ fun SettingsMenuOverlay(
                 indication = null,
                 onClick = {
                   selectedIndex = idx
-                  latestOnDismiss(false)
-                  entry.onClick()
+                  if (entry.hasSubmenu) {
+                    entry.onClick()
+                  } else {
+                    latestOnDismiss(false)
+                    entry.onClick()
+                  }
                 },
               )
               .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -440,7 +537,16 @@ fun SettingsMenuOverlay(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
           )
+          if (entry.hasSubmenu) {
+            Icon(
+              imageVector = Icons.Rounded.ChevronRight,
+              contentDescription = null,
+              tint = if (active) activeText else colors.textSecondary,
+              modifier = Modifier.size(18.dp),
+            )
+          }
         }
       }
     }
@@ -616,6 +722,12 @@ private enum class HomeFocusZone {
   TOP_BAR,
 }
 
+private enum class HeroGroupState {
+  GROUP_SELECTED,
+  INNER_CONTROL,
+  APP_PREVIEW,
+}
+
 private class DockFocusRef(
   var appId: String? = null,
   var zone: HomeFocusZone = HomeFocusZone.DOCK,
@@ -659,12 +771,19 @@ fun HomeDashboardContent(
   var initialFocusRequested by remember { mutableStateOf(false) }
   var enterCarouselTick by remember { mutableIntStateOf(0) }
   var restoreCarouselTick by remember { mutableIntStateOf(0) }
+  var enterYandexTick by remember { mutableIntStateOf(0) }
+  var restoreYandexTick by remember { mutableIntStateOf(0) }
   var lastHandledTopBarReturnTick by remember { mutableIntStateOf(returnFromTopBarTick) }
   var lastHandledResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
   var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
   val carouselBridgeFocusRequester = remember { FocusRequester() }
   var allowCarouselBridgeFocus by remember { mutableStateOf(false) }
   var pendingCarouselFocusAfterLoad by remember { mutableStateOf(false) }
+  val heroGroupFocusRequester = remember { FocusRequester() }
+  var heroGroupFocused by remember { mutableStateOf(false) }
+  var heroGroupState by remember { mutableStateOf(HeroGroupState.GROUP_SELECTED) }
+  var heroGroupFocusTick by remember { mutableIntStateOf(0) }
+  var pendingEnterInnerHero by remember { mutableStateOf(false) }
   val dockFocusRef =
     remember {
       DockFocusRef(
@@ -686,6 +805,7 @@ fun HomeDashboardContent(
       state.isCameraReorderOpen ||
       state.isAppearanceOpen ||
       state.isThemesOpen ||
+      state.isWallpaperOpen ||
       state.isAboutOpen ||
       state.isAddTileDialogOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
@@ -724,33 +844,80 @@ fun HomeDashboardContent(
   val currentLayoutId by rememberUpdatedState(layoutTheme.layoutId)
   val currentOnHomeBack by rememberUpdatedState(onHomeBack)
 
+  val hasPinnedSpecialHeroInit =
+    (!state.settings.disableCamera && state.settings.cameraInsteadOfCarousel) ||
+      state.settings.yandexInsteadOfCarousel
+  val latestHasPinnedSpecialHero by rememberUpdatedState(hasPinnedSpecialHeroInit)
+  val latestHeroGroupState by rememberUpdatedState(heroGroupState)
+
   val triggerHomeBackReset = remember {
     {
-      dockFocusRef.zone = HomeFocusZone.DOCK
-      allowDockBridgeFocus = true
-      runCatching { dockBridgeFocusRequester.requestFocus() }
-      pendingDockFocusIndex = 0
-      dockTransitionTick++
-      currentPage = 0
+      if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+        currentPage = 0
+        heroGroupState = HeroGroupState.GROUP_SELECTED
+        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        allowCarouselBridgeFocus = false
+        pendingCarouselFocusAfterLoad = false
+        heroGroupFocusTick++
+      } else {
+        dockFocusRef.zone = HomeFocusZone.DOCK
+        allowDockBridgeFocus = true
+        runCatching { dockBridgeFocusRequester.requestFocus() }
+        pendingDockFocusIndex = 0
+        dockTransitionTick++
+        currentPage = 0
+      }
       currentOnHomeBack()
     }
   }
 
-  // Pressing Back anywhere on the Home screen never exits/restarts the launcher; it jumps to Page 1, Tile 1
+  // Pressing Back anywhere on the Home screen never exits/restarts the launcher; it restores the hero group or Page 1 Tile 1
   BackHandler(enabled = !isOverlayOpen) {
     triggerHomeBackReset()
+  }
+
+  LaunchedEffect(heroGroupFocusTick) {
+    if (heroGroupFocusTick > 0) {
+      withFrameNanos {}
+      runCatching { heroGroupFocusRequester.requestFocus() }
+    }
+  }
+
+  LaunchedEffect(pendingEnterInnerHero) {
+    if (pendingEnterInnerHero) {
+      pendingEnterInnerHero = false
+      withFrameNanos {}
+      val camActive = !state.settings.disableCamera && (state.settings.cameraInsteadOfCarousel || state.settledApp?.isCamera == true)
+      if (camActive) enterCarouselTick++ else enterYandexTick++
+    }
   }
 
   LaunchedEffect(state.homeResetTick) {
     if (state.homeResetTick > lastHandledHomeResetTick) {
       lastHandledHomeResetTick = state.homeResetTick
-      dockFocusRef.zone = HomeFocusZone.DOCK
-      dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
-      allowDockBridgeFocus = true
-      runCatching { dockBridgeFocusRequester.requestFocus() }
-      pendingDockFocusIndex = 0
-      dockTransitionTick++
-      currentPage = 0
+      if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+        currentPage = 0
+        heroGroupState = HeroGroupState.GROUP_SELECTED
+        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        allowCarouselBridgeFocus = false
+        pendingCarouselFocusAfterLoad = false
+        withFrameNanos {}
+        runCatching { heroGroupFocusRequester.requestFocus() }
+      } else {
+        dockFocusRef.zone = HomeFocusZone.DOCK
+        dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
+        allowDockBridgeFocus = true
+        runCatching { dockBridgeFocusRequester.requestFocus() }
+        pendingDockFocusIndex = 0
+        dockTransitionTick++
+        currentPage = 0
+      }
+    }
+  }
+
+  LaunchedEffect(hasPinnedSpecialHeroInit) {
+    if (hasPinnedSpecialHeroInit) {
+      heroGroupState = HeroGroupState.GROUP_SELECTED
     }
   }
 
@@ -773,11 +940,17 @@ fun HomeDashboardContent(
     }
   }
 
-  LaunchedEffect(pageItems.size) {
+  LaunchedEffect(pageItems.size, hasPinnedSpecialHeroInit) {
     if (!initialFocusRequested && pageItems.isNotEmpty()) {
       initialFocusRequested = true
       withFrameNanos {}
-      runCatching { dockFocusRequesters[0].requestFocus() }
+      if (hasPinnedSpecialHeroInit && currentLayoutId == LayoutThemeId.STANDARD) {
+        heroGroupState = HeroGroupState.GROUP_SELECTED
+        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        runCatching { heroGroupFocusRequester.requestFocus() }
+      } else {
+        runCatching { dockFocusRequesters[0].requestFocus() }
+      }
     }
   }
 
@@ -890,6 +1063,9 @@ fun HomeDashboardContent(
     { app: AppItem ->
       dockFocusRef.zone = HomeFocusZone.DOCK
       dockFocusRef.appId = app.id
+      if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+        heroGroupState = HeroGroupState.APP_PREVIEW
+      }
       currentOnAppFocused(app)
     }
   }
@@ -917,8 +1093,6 @@ fun HomeDashboardContent(
   val isCameraMode = !state.settings.disableCamera && (forceCameraHero || previewApp?.isCamera == true)
   val isYandexSplitMode = forceYandexHero && isCameraMode
   val canEnterCarousel = forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty() || state.isCarouselLoading
-  var enterYandexTick by remember { mutableIntStateOf(0) }
-  var restoreYandexTick by remember { mutableIntStateOf(0) }
 
   val onCarouselUpAction = remember(canEnterCarousel) {
     {
@@ -936,7 +1110,13 @@ fun HomeDashboardContent(
   val onCarouselDownAction = remember {
     {
       when (currentLayoutId) {
-        LayoutThemeId.STANDARD -> onReturnToDockFromCarousel()
+        LayoutThemeId.STANDARD -> {
+          if (latestHasPinnedSpecialHero) {
+            heroGroupState = HeroGroupState.APP_PREVIEW
+            currentOnCarouselEntered()
+          }
+          onReturnToDockFromCarousel()
+        }
         LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> onFocusFirstQuickInput()
         LayoutThemeId.HORIZON -> Unit
       }
@@ -947,10 +1127,19 @@ fun HomeDashboardContent(
     {
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> {
-          if (canEnterCarousel) onFocusCarouselFromDock() else navigateUpToAppsTab()
+          if (latestHasPinnedSpecialHero) {
+            heroGroupState = HeroGroupState.GROUP_SELECTED
+            dockFocusRef.zone = HomeFocusZone.CAROUSEL
+            heroGroupFocusTick++
+          } else if (canEnterCarousel) {
+            onFocusCarouselFromDock()
+          } else {
+            navigateUpToAppsTab()
+          }
         }
         LayoutThemeId.CINEMA, LayoutThemeId.HORIZON, LayoutThemeId.PRISM -> navigateUpToAppsTab()
       }
+      Unit
     }
   }
 
@@ -989,7 +1178,11 @@ fun HomeDashboardContent(
       lastHandledTopBarReturnTick = returnFromTopBarTick
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> {
-          if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
+          if (latestHasPinnedSpecialHero) {
+            heroGroupState = HeroGroupState.GROUP_SELECTED
+            dockFocusRef.zone = HomeFocusZone.CAROUSEL
+            heroGroupFocusTick++
+          } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
             if (forceYandexHero && !isCameraMode) restoreYandexTick++
             else restoreCarouselTick++
@@ -1013,7 +1206,9 @@ fun HomeDashboardContent(
       delay(60L)
       when (dockFocusRef.zone) {
         HomeFocusZone.CAROUSEL ->
-          if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
+          if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD && latestHeroGroupState == HeroGroupState.GROUP_SELECTED) {
+            runCatching { heroGroupFocusRequester.requestFocus() }
+          } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
             if (forceYandexHero && !isCameraMode) restoreYandexTick++
             else restoreCarouselTick++
           } else {
@@ -1032,7 +1227,9 @@ fun HomeDashboardContent(
         delay(80L)
         when (dockFocusRef.zone) {
           HomeFocusZone.CAROUSEL ->
-            if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
+            if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD && latestHeroGroupState == HeroGroupState.GROUP_SELECTED) {
+              runCatching { heroGroupFocusRequester.requestFocus() }
+            } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
               if (forceYandexHero && !isCameraMode) restoreYandexTick++
               else restoreCarouselTick++
             } else {
@@ -1189,13 +1386,40 @@ fun HomeDashboardContent(
     return
   }
 
+  val activeAmbientPreview =
+    remember(state.activePreviews, state.focusedPreviewId) {
+      state.activePreviews.firstOrNull { it.id == state.focusedPreviewId }
+        ?: state.activePreviews.firstOrNull()
+    }
+  val activeAmbientUrl =
+    activeAmbientPreview?.imageUrl?.takeIf { it.isNotBlank() }
+      ?: activeAmbientPreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
+  val hasAmbientPreviews = state.activePreviews.isNotEmpty()
+  LaunchedEffect(activeAmbientUrl, previewApp?.id, hasAmbientPreviews) {
+    onAmbientArtworkChanged(activeAmbientUrl, previewApp, hasAmbientPreviews)
+  }
+
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isCompact = maxWidth < 680.dp
+    val showSpecialHeroNow =
+      hasPinnedSpecialHeroInit &&
+        (layoutTheme.layoutId != LayoutThemeId.STANDARD || heroGroupState != HeroGroupState.APP_PREVIEW)
+    val showGroupOutline =
+      hasPinnedSpecialHeroInit &&
+        layoutTheme.layoutId == LayoutThemeId.STANDARD &&
+        heroGroupState == HeroGroupState.GROUP_SELECTED
+    val allowInnerHeroFocus =
+      !hasPinnedSpecialHeroInit ||
+        layoutTheme.layoutId != LayoutThemeId.STANDARD ||
+        heroGroupState == HeroGroupState.INNER_CONTROL
+
     val headerSlot: @Composable () -> Unit = {
       HeaderClockWeatherRow(
         focusedApp = previewApp,
-        isCameraMode = isCameraMode,
-        isYandexMode = forceYandexHero,
+        isCameraMode =
+          if (showSpecialHeroNow) isCameraMode
+          else !state.settings.disableCamera && previewApp?.isCamera == true,
+        isYandexMode = showSpecialHeroNow && forceYandexHero,
         activeCameraTitle = state.activeCameraEntry?.title,
         activePreviewSources = state.activePreviewSources,
         activePreviewSourceId = state.activePreviewSourceId,
@@ -1245,13 +1469,110 @@ fun HomeDashboardContent(
               .focusable()
         )
 
-        when {
-          isYandexSplitMode -> {
-            Row(
-              modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp).testTag("home_yandex_split_container"),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
+        val renderInnerHero: @Composable () -> Unit = {
+          when {
+            showSpecialHeroNow && isYandexSplitMode -> {
+              Row(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("home_yandex_split_container"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                CameraPreviewHero(
+                  cameraResolution = state.cameraResolution,
+                  activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                  activeCameraIndex = state.activeCameraIndex,
+                  selectedCameraCount = state.selectedCameras.size,
+                  hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                  suppressStream =
+                    state.isCameraSelectionOpen ||
+                      state.isCameraReorderOpen ||
+                      state.isCameraFullscreen ||
+                      heroGroupState == HeroGroupState.APP_PREVIEW,
+                  enterCarouselTick = enterCarouselTick,
+                  restoreCarouselTick = restoreCarouselTick,
+                  onOpenFullscreen = onOpenCameraFullscreen,
+                  onRetry = onRetryCamera,
+                  onPrevCamera = onPrevCamera,
+                  onNextCamera = onNextCamera,
+                  onNavigateUpToTopBar = onCarouselUpAction,
+                  onReturnToDock = onCarouselDownAction,
+                  onHomeBack = triggerHomeBackReset,
+                  onCarouselFocusChanged = onCarouselFocusChanged,
+                  isCompact = isCompact,
+                  isSplitCompact = true,
+                  onNavigateRight = { enterYandexTick++ },
+                  modifier = Modifier.weight(0.47f),
+                )
+                HomeYandexSmartHomePanel(
+                  state = state.yandexSmartHome,
+                  isSplitMode = true,
+                  isCompact = isCompact,
+                  enterTick = enterYandexTick,
+                  restoreTick = restoreYandexTick,
+                  onOpenDialog = onOpenYandexSmartHome,
+                  onRefresh = onRefreshYandex,
+                  onSelectRoom = onSelectYandexRoom,
+                  onToggleDevice = onToggleYandexDevice,
+                  onChangeBrightness = onChangeYandexBrightness,
+                  onRunScenario = onRunYandexScenario,
+                  onNavigateUp = onCarouselUpAction,
+                  onNavigateDown = onCarouselDownAction,
+                  onNavigateLeft = { enterCarouselTick++ },
+                  onHomeBack = triggerHomeBackReset,
+                  onPanelFocusChanged = onCarouselFocusChanged,
+                  modifier = Modifier.weight(0.53f),
+                )
+              }
+            }
+            showSpecialHeroNow && forceYandexHero -> {
+              HomeYandexSmartHomePanel(
+                state = state.yandexSmartHome,
+                isSplitMode = false,
+                isCompact = isCompact,
+                enterTick = enterCarouselTick + enterYandexTick,
+                restoreTick = restoreCarouselTick + restoreYandexTick,
+                onOpenDialog = onOpenYandexSmartHome,
+                onRefresh = onRefreshYandex,
+                onSelectRoom = onSelectYandexRoom,
+                onToggleDevice = onToggleYandexDevice,
+                onChangeBrightness = onChangeYandexBrightness,
+                onRunScenario = onRunYandexScenario,
+                onNavigateUp = onCarouselUpAction,
+                onNavigateDown = onCarouselDownAction,
+                onHomeBack = triggerHomeBackReset,
+                onPanelFocusChanged = onCarouselFocusChanged,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
+              )
+            }
+            showSpecialHeroNow && isCameraMode -> {
+              CameraPreviewHero(
+                cameraResolution = state.cameraResolution,
+                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                activeCameraIndex = state.activeCameraIndex,
+                selectedCameraCount = state.selectedCameras.size,
+                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                suppressStream =
+                  state.isCameraSelectionOpen ||
+                    state.isCameraReorderOpen ||
+                    state.isCameraFullscreen ||
+                    heroGroupState == HeroGroupState.APP_PREVIEW,
+                enterCarouselTick = enterCarouselTick,
+                restoreCarouselTick = restoreCarouselTick,
+                onOpenFullscreen = onOpenCameraFullscreen,
+                onRetry = onRetryCamera,
+                onPrevCamera = onPrevCamera,
+                onNextCamera = onNextCamera,
+                onNavigateUpToTopBar = onCarouselUpAction,
+                onReturnToDock = onCarouselDownAction,
+                onHomeBack = triggerHomeBackReset,
+                onCarouselFocusChanged = onCarouselFocusChanged,
+                isCompact = isCompact,
+              )
+            }
+            !showSpecialHeroNow && !state.settings.disableCamera && previewApp?.isCamera == true -> {
               CameraPreviewHero(
                 cameraResolution = state.cameraResolution,
                 activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
@@ -1273,95 +1594,115 @@ fun HomeDashboardContent(
                 onHomeBack = triggerHomeBackReset,
                 onCarouselFocusChanged = onCarouselFocusChanged,
                 isCompact = isCompact,
-                isSplitCompact = true,
-                onNavigateRight = { enterYandexTick++ },
-                modifier = Modifier.weight(0.47f),
               )
-              HomeYandexSmartHomePanel(
-                state = state.yandexSmartHome,
-                isSplitMode = true,
-                isCompact = isCompact,
-                enterTick = enterYandexTick,
-                restoreTick = restoreYandexTick,
-                onOpenDialog = onOpenYandexSmartHome,
-                onRefresh = onRefreshYandex,
-                onSelectRoom = onSelectYandexRoom,
-                onToggleDevice = onToggleYandexDevice,
-                onChangeBrightness = onChangeYandexBrightness,
-                onRunScenario = onRunYandexScenario,
-                onNavigateUp = onCarouselUpAction,
-                onNavigateDown = onCarouselDownAction,
-                onNavigateLeft = { enterCarouselTick++ },
+            }
+            state.isCarouselLoading -> {
+              PreviewSkeletonRow(isCompact = isCompact)
+            }
+            else -> {
+              AppVideoPreviewRow(
+                previews = state.activePreviews,
+                focusedPreviewId = state.focusedPreviewId,
+                autoplayEnabled = state.settings.autoplayVideoPreviews,
+                enterCarouselTick = enterCarouselTick,
+                restoreCarouselTick = restoreCarouselTick,
+                homeResetTick = state.homeResetTick,
+                onPreviewFocused = onPreviewFocused,
+                onPreviewActivated = onPreviewActivated,
+                onNavigateUpToTopBar = onCarouselUpAction,
+                onReturnToDock = onCarouselDownAction,
                 onHomeBack = triggerHomeBackReset,
-                onPanelFocusChanged = onCarouselFocusChanged,
-                modifier = Modifier.weight(0.53f),
+                onCarouselFocusChanged = onCarouselFocusChanged,
+                isCompact = isCompact,
               )
             }
           }
-          forceYandexHero -> {
-            HomeYandexSmartHomePanel(
-              state = state.yandexSmartHome,
-              isSplitMode = false,
-              isCompact = isCompact,
-              enterTick = enterCarouselTick + enterYandexTick,
-              restoreTick = restoreCarouselTick + restoreYandexTick,
-              onOpenDialog = onOpenYandexSmartHome,
-              onRefresh = onRefreshYandex,
-              onSelectRoom = onSelectYandexRoom,
-              onToggleDevice = onToggleYandexDevice,
-              onChangeBrightness = onChangeYandexBrightness,
-              onRunScenario = onRunYandexScenario,
-              onNavigateUp = onCarouselUpAction,
-              onNavigateDown = onCarouselDownAction,
-              onHomeBack = triggerHomeBackReset,
-              onPanelFocusChanged = onCarouselFocusChanged,
-              modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
-            )
+        }
+
+        if (showSpecialHeroNow && hasPinnedSpecialHeroInit && layoutTheme.layoutId == LayoutThemeId.STANDARD) {
+          val outlineActive = showGroupOutline && heroGroupFocused
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .focusRequester(heroGroupFocusRequester)
+                .focusProperties { canFocus = showGroupOutline }
+                .onFocusChanged {
+                  heroGroupFocused = it.isFocused
+                  if (it.isFocused) dockFocusRef.zone = HomeFocusZone.CAROUSEL
+                }
+                .onPreviewKeyEvent { keyEvent ->
+                  if (!showGroupOutline) return@onPreviewKeyEvent false
+                  val k = keyEvent.key
+                  val isSelect =
+                    k == Key.DirectionCenter ||
+                      k == Key.Enter ||
+                      k == Key.NumPadEnter ||
+                      keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                  when {
+                    isSelect -> {
+                      if (keyEvent.type == KeyEventType.KeyDown &&
+                        keyEvent.nativeKeyEvent.repeatCount == 0
+                      ) {
+                        heroGroupState = HeroGroupState.INNER_CONTROL
+                        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+                        pendingEnterInnerHero = true
+                      }
+                      true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionDown -> {
+                      heroGroupState = HeroGroupState.APP_PREVIEW
+                      currentOnCarouselEntered()
+                      onReturnToDockFromCarousel()
+                      true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown && k == Key.DirectionUp -> {
+                      navigateUpToAppsTab()
+                      true
+                    }
+                    else -> false
+                  }
+                }
+                .focusable()
+                .clip(RoundedCornerShape(20.dp))
+                .border(
+                  width = if (outlineActive) 3.dp else if (showGroupOutline) 1.5.dp else 0.dp,
+                  color =
+                    when {
+                      outlineActive -> Color.White
+                      showGroupOutline -> Color.White.copy(alpha = 0.28f)
+                      else -> Color.Transparent
+                    },
+                  shape = RoundedCornerShape(20.dp),
+                )
+                .padding(if (showGroupOutline) 4.dp else 0.dp)
+                .testTag("home_hero_unified_wrapper"),
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxSize()
+                  .focusProperties { canFocus = allowInnerHeroFocus },
+            ) {
+              renderInnerHero()
+            }
+            if (outlineActive) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp),
+              ) {
+                Text(
+                  text = "OK — управление  •  ▼ — приложения",
+                  color = Color.White,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+              }
+            }
           }
-          isCameraMode -> {
-            CameraPreviewHero(
-              cameraResolution = state.cameraResolution,
-              activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-              activeCameraIndex = state.activeCameraIndex,
-              selectedCameraCount = state.selectedCameras.size,
-              hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-              suppressStream =
-                state.isCameraSelectionOpen ||
-                  state.isCameraReorderOpen ||
-                  state.isCameraFullscreen,
-              enterCarouselTick = enterCarouselTick,
-              restoreCarouselTick = restoreCarouselTick,
-              onOpenFullscreen = onOpenCameraFullscreen,
-              onRetry = onRetryCamera,
-              onPrevCamera = onPrevCamera,
-              onNextCamera = onNextCamera,
-              onNavigateUpToTopBar = onCarouselUpAction,
-              onReturnToDock = onCarouselDownAction,
-              onHomeBack = triggerHomeBackReset,
-              onCarouselFocusChanged = onCarouselFocusChanged,
-              isCompact = isCompact,
-            )
-          }
-          state.isCarouselLoading -> {
-            PreviewSkeletonRow(isCompact = isCompact)
-          }
-          else -> {
-            AppVideoPreviewRow(
-              previews = state.activePreviews,
-              focusedPreviewId = state.focusedPreviewId,
-              autoplayEnabled = state.settings.autoplayVideoPreviews,
-              enterCarouselTick = enterCarouselTick,
-              restoreCarouselTick = restoreCarouselTick,
-              homeResetTick = state.homeResetTick,
-              onPreviewFocused = onPreviewFocused,
-              onPreviewActivated = onPreviewActivated,
-              onNavigateUpToTopBar = onCarouselUpAction,
-              onReturnToDock = onCarouselDownAction,
-              onHomeBack = triggerHomeBackReset,
-              onCarouselFocusChanged = onCarouselFocusChanged,
-              isCompact = isCompact,
-            )
-          }
+        } else {
+          renderInnerHero()
         }
       }
     }
@@ -2351,8 +2692,37 @@ private fun QuickInputsBar(
       else -> "Подключено"
     }
 
+  val scrollScope = rememberCoroutineScope()
+  var isFastScrolling by remember { mutableStateOf(false) }
+  var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
+
+  fun markHorizontalScroll(isRepeat: Boolean) {
+    if (isRepeat) {
+      isFastScrolling = true
+      fastScrollResetJob?.cancel()
+      fastScrollResetJob =
+        scrollScope.launch {
+          delay(140L)
+          isFastScrolling = false
+        }
+    } else {
+      fastScrollResetJob?.cancel()
+      isFastScrolling = false
+    }
+  }
+
   val keyUpBubbleModifier =
-    Modifier.onKeyEvent { keyEvent ->
+    Modifier.onPreviewKeyEvent { keyEvent ->
+      val k = keyEvent.key
+      if (k == Key.DirectionLeft || k == Key.DirectionRight) {
+        if (keyEvent.type == KeyEventType.KeyUp) {
+          markHorizontalScroll(false)
+        } else if (keyEvent.type == KeyEventType.KeyDown) {
+          markHorizontalScroll(keyEvent.nativeKeyEvent.repeatCount > 0)
+        }
+      }
+      false
+    }.onKeyEvent { keyEvent ->
       if (keyEvent.type == KeyEventType.KeyDown) {
         when (keyEvent.key) {
           Key.DirectionUp -> {
@@ -2386,6 +2756,7 @@ private fun QuickInputsBar(
           title = input.title,
           subtitle = input.subtitle,
           isConnected = input.isConnected,
+          instantFocus = isFastScrolling,
           onClick = { onHdmiClick(input) },
           onLongClick =
             if (input.actionKind == QuickActionKind.TV_INPUT) {
@@ -2406,6 +2777,7 @@ private fun QuickInputsBar(
         val volIdx = inputs.size
         VolumeQuickPillItem(
           volumePercent = volumePercent,
+          instantFocus = isFastScrolling,
           onAdjustVolume = onAdjustVolume,
           onStopVolumeAdjust = onStopVolumeAdjust,
           modifier =
@@ -2424,6 +2796,7 @@ private fun QuickInputsBar(
           title = "Wi-Fi",
           subtitle = wifiSubtitle,
           isConnected = isWifiConnected,
+          instantFocus = isFastScrolling,
           onClick = onOpenWifiSettings,
           modifier =
             Modifier.width(150.dp)
@@ -2447,6 +2820,7 @@ private fun QuickInputsBar(
           title = input.title,
           subtitle = input.subtitle,
           isConnected = input.isConnected,
+          instantFocus = isFastScrolling,
           onClick = { onHdmiClick(input) },
           onLongClick =
             if (input.actionKind == QuickActionKind.TV_INPUT) {
@@ -2470,6 +2844,7 @@ private fun QuickInputsBar(
       val volIdx = inputs.size
       VolumeQuickPillItem(
         volumePercent = volumePercent,
+        instantFocus = isFastScrolling,
         onAdjustVolume = onAdjustVolume,
         onStopVolumeAdjust = onStopVolumeAdjust,
         isMacOsSlim = isMacOsSlim,
@@ -2489,6 +2864,7 @@ private fun QuickInputsBar(
         title = "Wi-Fi",
         subtitle = wifiSubtitle,
         isConnected = isWifiConnected,
+        instantFocus = isFastScrolling,
         onClick = onOpenWifiSettings,
         isMacOsSlim = isMacOsSlim,
         isPsTallCard = isPsTallCard,
@@ -2509,6 +2885,7 @@ private fun QuickInputsBar(
 @Composable
 private fun VolumeQuickPillItem(
   volumePercent: Int,
+  instantFocus: Boolean = false,
   onAdjustVolume: (Int, Boolean) -> Unit,
   onStopVolumeAdjust: () -> Unit = {},
   isMacOsSlim: Boolean = false,
@@ -2517,8 +2894,19 @@ private fun VolumeQuickPillItem(
 ) {
   val colors = ViturTheme.colors
   val layoutTheme = LocalViturLayoutTheme.current
-  val pillShape = layoutTheme.pillShape
-  val pillCorner = layoutTheme.pillCornerRadius
+  val pillCorner =
+    when {
+      isPsTallCard -> 16.dp
+      isMacOsSlim -> 12.dp
+      else -> layoutTheme.pillCornerRadius
+    }
+  val pillSmallCorner = if (layoutTheme.asymmetricShapes && !isPsTallCard && !isMacOsSlim) 6.dp else pillCorner
+  val pillShape =
+    when {
+      isPsTallCard -> RoundedCornerShape(16.dp)
+      isMacOsSlim -> RoundedCornerShape(12.dp)
+      else -> layoutTheme.pillShape
+    }
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   var isVolumeEditMode by remember { mutableStateOf(false) }
@@ -2526,43 +2914,36 @@ private fun VolumeQuickPillItem(
   var holdRepeatJob by remember { mutableStateOf<Job?>(null) }
   var heldDirection by remember { mutableIntStateOf(0) }
   val active = isFocused || isHovered
-  val scaleState =
+  val focusProgressState =
     animateFloatAsState(
-      targetValue = if (isVolumeEditMode) 1.05f else if (active) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
-      label = "volume_pill_scale",
+      targetValue = if (active || isVolumeEditMode) 1f else 0f,
+      animationSpec =
+        if (instantFocus && !isVolumeEditMode) snap()
+        else tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      label = "volume_pill_focus",
     )
 
   val fillFractionState =
     animateFloatAsState(
       targetValue = (volumePercent.coerceIn(0, 100) / 100f),
-      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
       label = "volume_fill_fraction",
     )
 
+  // Static cached fill brush so focus movement never reallocates gradients or redraws the fill bar.
   val fillBrush =
     remember(
-      active,
-      isVolumeEditMode,
       colors.pillGradientStart,
       colors.pillGradientEnd,
       colors.glowAccent,
     ) {
       Brush.horizontalGradient(
         colors =
-          if (isVolumeEditMode || active) {
-            listOf(
-              colors.pillGradientStart.copy(alpha = 0.65f),
-              colors.glowAccent.copy(alpha = 0.72f),
-              colors.pillGradientEnd.copy(alpha = 0.65f),
-            )
-          } else {
-            listOf(
-              colors.pillGradientStart.copy(alpha = 0.35f),
-              colors.glowAccent.copy(alpha = 0.40f),
-              colors.pillGradientEnd.copy(alpha = 0.35f),
-            )
-          }
+          listOf(
+            colors.pillGradientStart.copy(alpha = 0.42f),
+            colors.glowAccent.copy(alpha = 0.48f),
+            colors.pillGradientEnd.copy(alpha = 0.42f),
+          )
       )
     }
 
@@ -2574,23 +2955,28 @@ private fun VolumeQuickPillItem(
     }
 
   val isPsStyle = layoutTheme.isPlayStationStyle
-  val pillBg =
+  val isMacOsStyle = layoutTheme.isMacOsStyle
+  val basePillBg =
     when {
-      isPsStyle && (isVolumeEditMode || active) -> Color(0xDC15264A)
+      isMacOsStyle -> Color(0x8C121622)
       isPsStyle -> Color(0xB80E1A35)
-      isVolumeEditMode || active -> colors.surfaceGlassStrong
       else -> colors.surfaceGlass
     }
-  val pillBorderColor =
+  val baseBorderColor =
+    if (isPsStyle || isMacOsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+  val focusBorderColor =
     when {
       isPsStyle && isVolumeEditMode -> Color(0xFF93C5FD)
-      isPsStyle && active -> Color.White
-      isPsStyle -> Color.White.copy(alpha = 0.14f)
+      isPsStyle || isMacOsStyle -> Color.White
       isVolumeEditMode -> colors.glowAccent
-      active -> colors.borderFocus
-      else -> colors.borderSubtle
+      else -> colors.borderFocus
     }
-  val pillBorderDp = if (isVolumeEditMode) 3.dp else if (active) 2.5.dp else 1.dp
+  val focusBorderWidth =
+    when {
+      isVolumeEditMode -> 3.dp
+      isPsStyle -> 2.5.dp
+      else -> layoutTheme.focusBorderWidth
+    }
 
   fun stopHoldRepeat() {
     holdRepeatJob?.cancel()
@@ -2630,12 +3016,12 @@ private fun VolumeQuickPillItem(
           }
         )
         .graphicsLayer {
-          val s = scaleState.value
+          val s = 1f + (if (isVolumeEditMode) 0.04f else 0.02f) * focusProgressState.value
           scaleX = s
           scaleY = s
         }
-        .background(pillBg, pillShape)
-        .border(width = pillBorderDp, color = pillBorderColor, shape = pillShape)
+        .background(basePillBg, pillShape)
+        .border(width = 1.dp, color = baseBorderColor, shape = pillShape)
         .focusProperties {
           if (isVolumeEditMode) {
             left = FocusRequester.Cancel
@@ -2734,16 +3120,35 @@ private fun VolumeQuickPillItem(
           },
         ),
   ) {
-    // Pure GPU-scaled fill bar (zero draw-phase invalidations while animating volume)
-    Spacer(
+    // Clip inside graphicsLayer so volume fill scaling uses zero offscreen saveLayer passes
+    Box(
       modifier =
         Modifier.fillMaxSize()
-          .clip(pillShape)
           .graphicsLayer {
-            scaleX = fillFractionState.value.coerceIn(0f, 1f)
-            transformOrigin = TransformOrigin(0f, 0.5f)
+            clip = true
+            shape = pillShape
           }
-          .background(fillBrush)
+    ) {
+      Spacer(
+        modifier =
+          Modifier.fillMaxSize()
+            .graphicsLayer {
+              scaleX = fillFractionState.value.coerceIn(0f, 1f)
+              transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .background(fillBrush)
+      )
+    }
+
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = pillCorner,
+      smallCornerRadius = pillSmallCorner,
+      accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
+      borderColor = focusBorderColor,
+      borderWidth = focusBorderWidth,
+      focusFillColor = Color.White.copy(alpha = 0.08f),
+      outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
     )
 
     Row(
@@ -2753,7 +3158,7 @@ private fun VolumeQuickPillItem(
       Icon(
         imageVector = volumeIcon,
         contentDescription = "Громкость $volumePercent%",
-        tint = if (isVolumeEditMode || active || volumePercent > 0) colors.glowAccent else colors.textSecondary,
+        tint = if (isVolumeEditMode || volumePercent > 0) colors.glowAccent else colors.textSecondary,
         modifier = Modifier.size(18.dp),
       )
       Spacer(modifier = Modifier.width(8.dp))
@@ -2767,13 +3172,8 @@ private fun VolumeQuickPillItem(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text =
-            when {
-              isVolumeEditMode -> "◀ $volumePercent% ▶"
-              active -> "$volumePercent% • OK: изм."
-              else -> "$volumePercent%"
-            },
-          color = if (isVolumeEditMode) Color.White else if (active) colors.textPrimary else colors.glowAccent,
+          text = if (isVolumeEditMode) "◀ $volumePercent% ▶" else "$volumePercent%",
+          color = if (isVolumeEditMode) Color.White else colors.glowAccent,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = if (isVolumeEditMode) FontWeight.Bold else FontWeight.Medium,
           maxLines = 1,
@@ -2797,6 +3197,7 @@ private fun QuickPillItem(
   title: String,
   subtitle: String,
   isConnected: Boolean,
+  instantFocus: Boolean = false,
   onClick: () -> Unit,
   onLongClick: (() -> Unit)? = null,
   isMacOsSlim: Boolean = false,
@@ -2822,7 +3223,8 @@ private fun QuickPillItem(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      animationSpec =
+        if (instantFocus) snap() else tween(durationMillis = 70, easing = FastOutSlowInEasing),
       label = "quick_pill_focus",
     )
   val pillShape =
@@ -2839,12 +3241,6 @@ private fun QuickPillItem(
       isPsStyle -> Color(0xA6111B2E)
       else -> colors.surfaceGlass
     }
-  val glassStrongBg =
-    when {
-      isMacOsStyle -> Color(0xCC1E2434)
-      isPsStyle -> Color(0xDC192948)
-      else -> colors.surfaceGlassStrong
-    }
   val subtleBorder =
     if (isPsStyle || isMacOsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
   val focusBorder = if (isPsStyle || isMacOsStyle) Color.White else colors.borderFocus
@@ -2860,7 +3256,7 @@ private fun QuickPillItem(
           }
         )
         .graphicsLayer {
-          val s = 1f + 0.03f * focusProgressState.value
+          val s = 1f + 0.02f * focusProgressState.value
           scaleX = s
           scaleY = s
         }
@@ -2952,7 +3348,7 @@ private fun QuickPillItem(
         accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
         borderColor = focusBorder,
         borderWidth = if (isPsStyle) 2.5.dp else layoutTheme.focusBorderWidth,
-        focusFillColor = glassStrongBg.copy(alpha = 0.65f),
+        focusFillColor = Color.White.copy(alpha = 0.08f),
         outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
       )
 

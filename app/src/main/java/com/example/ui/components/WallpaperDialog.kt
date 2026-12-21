@@ -128,7 +128,7 @@ fun WallpaperDialog(
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = "Режим фона для темы MacOS (по умолчанию — статические для 60 FPS)",
+                text = "Фоновый режим экрана (по умолчанию — статические для 60 FPS)",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
               )

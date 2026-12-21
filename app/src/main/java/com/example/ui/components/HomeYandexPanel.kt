@@ -136,27 +136,43 @@ fun HomeYandexSmartHomePanel(
     }
 
   val primaryFocusRequester = remember { FocusRequester() }
+  val deviceFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+  var focusedDeviceId by remember { mutableStateOf<String?>(null) }
   var panelHasFocus by remember { mutableStateOf(false) }
   var lastEnterTick by remember { mutableIntStateOf(enterTick) }
   var lastRestoreTick by remember { mutableIntStateOf(restoreTick) }
 
   BackHandler(enabled = panelHasFocus, onBack = onHomeBack)
 
+  val requestRememberedFocus: () -> Unit = {
+    val targetId = focusedDeviceId?.takeIf { id -> visibleDevices.any { it.id == id } }
+    val req = targetId?.let { deviceFocusRequesters[it] } ?: primaryFocusRequester
+    runCatching { req.requestFocus() }
+  }
+
   LaunchedEffect(enterTick) {
     if (enterTick > lastEnterTick) {
       lastEnterTick = enterTick
-      runCatching { primaryFocusRequester.requestFocus() }
+      requestRememberedFocus()
     }
   }
 
   LaunchedEffect(restoreTick) {
     if (restoreTick > lastRestoreTick) {
       lastRestoreTick = restoreTick
-      runCatching { primaryFocusRequester.requestFocus() }
+      requestRememberedFocus()
       delay(60L)
       if (!panelHasFocus) {
-        runCatching { primaryFocusRequester.requestFocus() }
+        requestRememberedFocus()
       }
+    }
+  }
+
+  LaunchedEffect(visibleDevices) {
+    val id = focusedDeviceId
+    if (panelHasFocus && id != null && visibleDevices.any { it.id == id }) {
+      delay(30L)
+      deviceFocusRequesters[id]?.let { runCatching { it.requestFocus() } }
     }
   }
 
@@ -181,17 +197,18 @@ fun HomeYandexSmartHomePanel(
         color = if (panelHasFocus) colors.borderFocus else borderColor,
       ),
   ) {
-    Column(
-      modifier =
-        Modifier.fillMaxSize()
-          .padding(
-            start = if (isSplitMode) 10.dp else 14.dp,
-            end = if (isSplitMode) 10.dp else 14.dp,
-            top = 4.dp,
-            bottom = if (isSplitMode) 10.dp else 12.dp,
-          ),
-      verticalArrangement = Arrangement.spacedBy(if (isSplitMode) 4.dp else 8.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .padding(
+              start = if (isSplitMode) 10.dp else 14.dp,
+              end = if (isSplitMode) 10.dp else 14.dp,
+              top = 4.dp,
+              bottom = if (isSplitMode) 10.dp else 12.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (isSplitMode) 4.dp else 8.dp),
+      ) {
       // Compact single-line header: icon + title + status chip on left, Refresh & Expand on right
       Row(
         modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -465,6 +482,7 @@ fun HomeYandexSmartHomePanel(
               ) {
                 rowItems.forEachIndexed { colIdx, device ->
                   val isFirstDevice = rowIdx == 0 && colIdx == 0
+                  val devReq = remember(device.id) { deviceFocusRequesters.getOrPut(device.id) { FocusRequester() } }
                   HomeYandexDeviceTile(
                     device = device,
                     isBusy = state.busyDeviceIds.contains(device.id),
@@ -477,10 +495,12 @@ fun HomeYandexSmartHomePanel(
                     modifier =
                       Modifier.weight(1f)
                         .fillMaxHeight()
+                        .focusRequester(devReq)
                         .then(
                           if (isFirstDevice) Modifier.focusRequester(primaryFocusRequester)
                           else Modifier
                         )
+                        .onFocusChanged { if (it.isFocused) focusedDeviceId = device.id }
                         .onPreviewKeyEvent { keyEvent ->
                           if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                           when (keyEvent.key) {
@@ -514,6 +534,12 @@ fun HomeYandexSmartHomePanel(
           }
         }
       }
+    }
+    NewYearSnowCap(
+      cornerRadius = 16.dp,
+      seed = 901,
+      modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
+    )
     }
   }
 }
@@ -571,10 +597,10 @@ private fun HomeYandexHeaderIconButton(
           }
         }
         .clickable(
-          enabled = enabled,
+          enabled = true,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = { latestOnClick() },
+          onClick = { if (latestEnabled) latestOnClick() },
         )
         .padding(horizontal = 3.dp),
     contentAlignment = Alignment.Center,
@@ -644,7 +670,8 @@ private fun HomeYandexDeviceTile(
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
   val latestOnToggle by rememberUpdatedState(onToggle)
-  val latestEnabled by rememberUpdatedState(device.supportsOnOff && !isBusy)
+  val latestIsBusy by rememberUpdatedState(isBusy)
+  val latestCanToggle by rememberUpdatedState(device.supportsOnOff)
 
   val scaleState =
     animateFloatAsState(
@@ -700,8 +727,8 @@ private fun HomeYandexDeviceTile(
               k == Key.Enter ||
               k == Key.NumPadEnter ||
               keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (latestEnabled && isSelect) {
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+          if (latestCanToggle && isSelect) {
+            if (!latestIsBusy && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
               latestOnToggle()
             }
             true
@@ -709,17 +736,23 @@ private fun HomeYandexDeviceTile(
             false
           }
         }
+        // Keep clickable enabled while busy so Android TV focus NEVER gets yanked away mid-toggle!
         .clickable(
-          enabled = device.supportsOnOff && !isBusy,
+          enabled = device.supportsOnOff,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = { latestOnToggle() },
+          onClick = { if (!latestIsBusy) latestOnToggle() },
         ),
   ) {
     Box(
       modifier = Modifier.fillMaxSize().background(bgBrush),
       contentAlignment = Alignment.Center,
     ) {
+      NewYearSnowCap(
+        cornerRadius = 14.dp,
+        seed = 920 + device.id.hashCode(),
+        modifier = Modifier.fillMaxWidth().height(8.dp).align(Alignment.TopCenter),
+      )
       if (isVerticalTile) {
         // Full-width mode: square-ish showcase card with centered icon well & clean labels
         Column(

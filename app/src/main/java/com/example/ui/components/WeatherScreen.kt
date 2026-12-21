@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,13 +69,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -130,57 +134,83 @@ fun NewYearSnowCap(
     Brush.verticalGradient(
       colors =
         listOf(
-          Color(0xFAFFFFFF),
-          Color(0xECF1F5F9),
-          Color(0xCEDBEAFE),
-          Color(0x55BAE6FD),
+          Color(0xE8FFFFFF),
+          Color(0xC2F1F7FD),
+          Color(0x70DBEAFE),
+          Color(0x00BAE6FD),
         )
     )
   }
 
-  val frostGlowBrush = remember {
+  val frostHaloBrush = remember {
     Brush.verticalGradient(
-      colors = listOf(Color(0x6693C5FD), Color(0x0093C5FD))
+      colors = listOf(Color(0x3D93C5FD), Color(0x0093C5FD))
     )
   }
 
   val randomSeed = remember(seed, cornerRadius) {
-    val raw = seed * 31 + (cornerRadius.value * 100).toInt()
+    val raw = seed * 73 + (cornerRadius.value * 137).toInt() + 19
     raw and 0x7FFFFFFF
   }
 
   Box(
     modifier =
       modifier
-        .graphicsLayer { translationY = -1.5.dp.toPx() }
-        .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
+        .offset(y = (-1).dp)
         .drawWithCache {
           val w = size.width
           val h = size.height
           if (w <= 0f || h <= 0f) {
             onDrawBehind {}
           } else {
-            val effectiveSeed = (randomSeed xor w.toInt()) and 0x7FFFFFFF
+            val effectiveSeed = (randomSeed xor (w.toInt() * 17)) and 0x7FFFFFFF
             val rng = Random(effectiveSeed)
-            val maxThick = (h * 0.72f).coerceAtMost(9.5.dp.toPx())
-            val segments = (w / 28.dp.toPx()).toInt().coerceIn(6, 16)
-            val segW = w / segments
-            val phase = rng.nextFloat() * 6.28f
-            val waveWeights = FloatArray(segments) { 0.55f + rng.nextFloat() * 0.65f }
-            val endWeights = FloatArray(segments) { 0.35f + rng.nextFloat() * 0.45f }
+            val maxThick = (h * 0.68f).coerceAtMost(8.5.dp.toPx())
+            val minGap = 0.6.dp.toPx()
+            // Build organic, irregular drift nodes with non-uniform widths so snow never looks stamped
+            val nodeCount = (w / 22.dp.toPx()).toInt().coerceIn(5, 22)
+            val xs = FloatArray(nodeCount + 1)
+            xs[0] = 0f
+            xs[nodeCount] = w
+            val rawWidths = FloatArray(nodeCount) { 0.55f + rng.nextFloat() * 1.15f }
+            val totalWeight = rawWidths.sum().coerceAtLeast(1f)
+            var acc = 0f
+            for (i in 0 until nodeCount - 1) {
+              acc += rawWidths[i]
+              xs[i + 1] = (acc / totalWeight) * w
+            }
+
+            // Occasionally taper edges or random dips almost to zero for an airy, windswept look
+            val phase = rng.nextFloat() * 6.283f
+            val peakHeights =
+              FloatArray(nodeCount) { i ->
+                val wave = 0.5f + 0.5f * sin((i * 1.7 + phase)).toFloat()
+                val roll = rng.nextFloat()
+                when {
+                  roll < 0.22f -> maxThick * (0.12f + rng.nextFloat() * 0.20f) // delicate thin dip
+                  roll > 0.78f -> maxThick * (0.78f + rng.nextFloat() * 0.30f) // fluffy soft mound
+                  else -> maxThick * (0.28f + 0.44f * wave * (0.65f + rng.nextFloat() * 0.55f))
+                }
+              }
+            val valleyHeights =
+              FloatArray(nodeCount + 1) { i ->
+                val edgeTaper = if (i == 0 || i == nodeCount) 0.35f + rng.nextFloat() * 0.3f else 1f
+                val base =
+                  if (i == 0) peakHeights[0] * 0.55f
+                  else if (i == nodeCount) peakHeights[nodeCount - 1] * 0.55f
+                  else ((peakHeights[i - 1] + peakHeights[i]) * 0.32f)
+                (base * edgeTaper).coerceIn(minGap * 0.4f, maxThick * 0.75f)
+              }
 
             val shadowPath = Path().apply {
               moveTo(0f, 0f)
               lineTo(w, 0f)
-              lineTo(w, maxThick * 0.72f)
-              for (i in segments - 1 downTo 0) {
-                val xMid = (i + 0.5f) * segW
-                val xStart = i * segW
-                val waveDepth =
-                  maxThick * (0.76f + 0.24f * waveWeights[i] + 0.14f * sin((i * 1.45 + phase)).toFloat())
-                val endDepth =
-                  maxThick * (0.56f + 0.20f * endWeights[i] + 0.10f * cos((i * 1.15 + phase)).toFloat())
-                quadraticTo(xMid, waveDepth, xStart, endDepth)
+              lineTo(w, valleyHeights[nodeCount] * 1.25f)
+              for (i in nodeCount - 1 downTo 0) {
+                val xMid = (xs[i] + xs[i + 1]) * 0.5f + (rng.nextFloat() - 0.5f) * (xs[i + 1] - xs[i]) * 0.22f
+                val yMid = (peakHeights[i] * 1.22f).coerceAtMost(h)
+                val yEnd = (valleyHeights[i] * 1.18f).coerceAtMost(h)
+                quadraticTo(xMid, yMid, xs[i], yEnd)
               }
               close()
             }
@@ -188,46 +218,65 @@ fun NewYearSnowCap(
             val driftPath = Path().apply {
               moveTo(0f, 0f)
               lineTo(w, 0f)
-              lineTo(w, maxThick * 0.56f)
-              for (i in segments - 1 downTo 0) {
-                val xMid = (i + 0.5f) * segW
-                val xStart = i * segW
-                val waveDepth =
-                  maxThick * (0.64f + 0.24f * waveWeights[i] + 0.14f * sin((i * 1.45 + phase)).toFloat())
-                val endDepth =
-                  maxThick * (0.42f + 0.18f * endWeights[i] + 0.10f * cos((i * 1.15 + phase)).toFloat())
-                quadraticTo(xMid, waveDepth, xStart, endDepth)
+              lineTo(w, valleyHeights[nodeCount])
+              for (i in nodeCount - 1 downTo 0) {
+                val xMid = (xs[i] + xs[i + 1]) * 0.5f
+                val yMid = peakHeights[i].coerceAtLeast(minGap)
+                val yEnd = valleyHeights[i]
+                quadraticTo(xMid, yMid, xs[i], yEnd)
               }
               close()
             }
 
-            val rimY = 0.8.dp.toPx()
-            val rimStroke = 1.6.dp.toPx()
-            val glintCount = (w / 34.dp.toPx()).toInt().coerceIn(3, 18)
-            val bigRadius = 1.35.dp.toPx()
-            val smallRadius = 0.95.dp.toPx()
-            val glints =
-              Array(glintCount) { i ->
-                val gx = ((i + 0.25f + rng.nextFloat() * 0.5f) / glintCount) * w
-                val gy = maxThick * (0.20f + rng.nextFloat() * 0.28f)
-                Triple(gx, gy, if (i % 2 == 0) bigRadius else smallRadius)
+            // Soft individual puff highlights & faint drifting powder dots (no harsh full-width bar)
+            val glints = ArrayList<Triple<Float, Float, Float>>()
+            for (i in 0 until nodeCount) {
+              if (peakHeights[i] > maxThick * 0.48f && rng.nextFloat() > 0.25f) {
+                val gx = xs[i] + (xs[i + 1] - xs[i]) * (0.28f + rng.nextFloat() * 0.44f)
+                val gy = peakHeights[i] * (0.22f + rng.nextFloat() * 0.26f)
+                glints.add(Triple(gx, gy, (0.75f + rng.nextFloat() * 0.75f).dp.toPx()))
+              }
+            }
+            val specksCount = (w / 48.dp.toPx()).toInt().coerceIn(2, 10)
+            val specks =
+              Array(specksCount) {
+                val sx = rng.nextFloat() * w
+                val sy = maxThick * (0.75f + rng.nextFloat() * 0.6f).coerceAtMost(h - 1f)
+                Triple(sx, sy, (0.55f + rng.nextFloat() * 0.55f).dp.toPx())
               }
 
-            onDrawBehind {
-              drawPath(path = shadowPath, brush = frostGlowBrush)
-              drawPath(path = driftPath, brush = snowTopBrush)
-              drawLine(
-                color = Color(0xD9FFFFFF),
-                start = Offset(0f, rimY),
-                end = Offset(w, rimY),
-                strokeWidth = rimStroke,
-              )
-              for (glint in glints) {
-                drawCircle(
-                  color = Color(0xB8FFFFFF),
-                  radius = glint.third,
-                  center = Offset(glint.first, glint.second),
+            val rPx = cornerRadius.toPx().coerceAtMost(w * 0.5f)
+            val topClipPath = Path().apply {
+              addRoundRect(
+                RoundRect(
+                  left = 0f,
+                  top = 0f,
+                  right = w,
+                  bottom = h + rPx,
+                  topLeftCornerRadius = CornerRadius(rPx, rPx),
+                  topRightCornerRadius = CornerRadius(rPx, rPx),
                 )
+              )
+            }
+
+            onDrawBehind {
+              clipPath(topClipPath) {
+                drawPath(path = shadowPath, brush = frostHaloBrush)
+                drawPath(path = driftPath, brush = snowTopBrush)
+                for (glint in glints) {
+                  drawCircle(
+                    color = Color(0xCCFFFFFF),
+                    radius = glint.third,
+                    center = Offset(glint.first, glint.second),
+                  )
+                }
+                for (speck in specks) {
+                  drawCircle(
+                    color = Color(0x66F0F9FF),
+                    radius = speck.third,
+                    center = Offset(speck.first, speck.second),
+                  )
+                }
               }
             }
           }

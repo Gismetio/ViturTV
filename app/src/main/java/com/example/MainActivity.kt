@@ -480,15 +480,25 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     LocalViturLayoutTheme provides activeLayoutTheme,
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
+      val wallpaperMode =
+        remember(state.settings.macOsWallpaperMode) {
+          com.example.model.MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode)
+        }
+      val useCustomWallpaper =
+        !activeLayoutTheme.isPlayStationStyle &&
+          (activeLayoutTheme.isMacOsStyle ||
+            wallpaperMode == com.example.model.MacOsWallpaperMode.LIVE ||
+            wallpaperMode == com.example.model.MacOsWallpaperMode.AMBIENT ||
+            (wallpaperMode == com.example.model.MacOsWallpaperMode.STATIC &&
+              state.settings.macOsStaticWallpaperId != "midnight"))
       when {
-        activeLayoutTheme.isMacOsStyle -> {
+        useCustomWallpaper -> {
           val animateLiveOrbs =
             state.activeTab == LauncherTab.HOME &&
               !isSettingsMenuOpen &&
               !state.isSettingsOpen &&
               !state.isAppearanceOpen &&
-              !state.isThemesOpen &&
-              !state.isWallpaperOpen
+              !state.isThemesOpen
           MacOsWallpaperBackdrop(
             modeId = state.settings.macOsWallpaperMode,
             staticPresetId = state.settings.macOsStaticWallpaperId,
@@ -818,6 +828,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           githubBuildNumber = state.githubBuildNumber,
           isCheckingGithubBuild = state.isCheckingGithubBuild,
           onForceUpdate = viewModel::checkGithubAndForceUpdate,
+          onOpenNetworkDiagnostics = {
+            viewModel.closeAbout()
+            viewModel.openNetworkDiagnostics()
+          },
           onDismiss = viewModel::closeAbout,
         )
       }

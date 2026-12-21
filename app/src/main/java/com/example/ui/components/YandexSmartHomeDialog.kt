@@ -672,11 +672,27 @@ private fun YandexDeviceCard(
           scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+          if (device.supportsOnOff && isSelect) {
+            if (!isBusy && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              onToggle()
+            }
+            true
+          } else {
+            false
+          }
+        }
         .clickable(
-          enabled = device.supportsOnOff && !isBusy,
+          enabled = device.supportsOnOff,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onToggle,
+          onClick = { if (!isBusy) onToggle() },
         )
         .testTag("yandex_device_${device.id}"),
   ) {
@@ -892,8 +908,8 @@ private fun SmartHomePillButton(
               k == Key.Enter ||
               k == Key.NumPadEnter ||
               keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-          if (enabled && isSelect) {
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+          if (isSelect) {
+            if (enabled && keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
               onClick()
             }
             // Consume KeyUp as well so Modifier.clickable does not fire a second time on remote release.
@@ -903,10 +919,10 @@ private fun SmartHomePillButton(
           }
         }
         .clickable(
-          enabled = enabled,
+          enabled = true,
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onClick,
+          onClick = { if (enabled) onClick() },
         ),
     shape = RoundedCornerShape(14.dp),
     color = bg,

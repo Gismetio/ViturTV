@@ -640,6 +640,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     observeWeatherCity()
     observeCameraPreferences()
     observeYandexPreferences()
+    startYandexAutoPolling()
     observeSnapshotUpdates()
     viewModelScope.launch {
       delay(4_500L)
@@ -1329,6 +1330,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             refreshYandexSmartHome()
           }
         }
+    }
+  }
+
+  private fun startYandexAutoPolling() {
+    viewModelScope.launch {
+      while (true) {
+        delay(8_000L)
+        val st = yandexSmartHomeState.value
+        val panelVisible = settingsFlow.value.yandexInsteadOfCarousel
+        if (yandexSmartHomeService.hasToken() &&
+          (st.isOpen || panelVisible) &&
+          st.busyDeviceIds.isEmpty() &&
+          !st.isLoading
+        ) {
+          refreshYandexSmartHome(silent = true)
+        }
+      }
     }
   }
 
@@ -2444,45 +2462,67 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       )
   }
 
-  fun refreshYandexSmartHome() {
+  fun refreshYandexSmartHome() = refreshYandexSmartHome(silent = false)
+
+  fun refreshYandexSmartHome(silent: Boolean) {
     if (!yandexSmartHomeService.hasToken()) {
-      yandexSmartHomeState.value =
-        yandexSmartHomeState.value.copy(hasToken = false, showTokenSetup = true)
+      if (!silent) {
+        yandexSmartHomeState.value =
+          yandexSmartHomeState.value.copy(hasToken = false, showTokenSetup = true)
+      }
       return
     }
-    yandexSmartHomeJob?.cancel()
-    yandexSmartHomeState.value =
-      yandexSmartHomeState.value.copy(
-        isLoading = true,
-        statusMessage = null,
-        statusIsError = false,
-      )
+    if (silent && (yandexSmartHomeState.value.isLoading || yandexSmartHomeState.value.busyDeviceIds.isNotEmpty())) {
+      return
+    }
+    if (!silent) {
+      yandexSmartHomeJob?.cancel()
+      yandexSmartHomeState.value =
+        yandexSmartHomeState.value.copy(
+          isLoading = true,
+          statusMessage = null,
+          statusIsError = false,
+        )
+    }
     yandexSmartHomeJob =
       viewModelScope.launch {
         val result = yandexSmartHomeService.fetchHomeInfo()
         result
           .onSuccess { snap ->
-            val currentRoom = yandexSmartHomeState.value.selectedRoomId
+            val current = yandexSmartHomeState.value
+            val currentRoom = current.selectedRoomId
             val validRoom =
               if (currentRoom != null && snap.rooms.any { it.id == currentRoom }) currentRoom
               else null
+            // Preserve optimistic state for any device still mid-toggle to prevent visual flicker
+            val busyIds = current.busyDeviceIds
+            val mergedDevices =
+              if (busyIds.isEmpty()) snap.devices
+              else {
+                val localById = current.devices.associateBy { it.id }
+                snap.devices.map { remote ->
+                  if (busyIds.contains(remote.id)) localById[remote.id] ?: remote else remote
+                }
+              }
             yandexSmartHomeState.value =
-              yandexSmartHomeState.value.copy(
+              current.copy(
                 isLoading = false,
                 rooms = snap.rooms,
-                devices = snap.devices,
+                devices = mergedDevices,
                 scenarios = snap.scenarios,
                 selectedRoomId = validRoom,
                 lastUpdatedLabel = yandexSmartHomeService.currentTimeLabel(),
               )
           }
           .onFailure { err ->
-            yandexSmartHomeState.value =
-              yandexSmartHomeState.value.copy(
-                isLoading = false,
-                statusMessage = err.message ?: "Не удалось обновить список устройств",
-                statusIsError = true,
-              )
+            if (!silent) {
+              yandexSmartHomeState.value =
+                yandexSmartHomeState.value.copy(
+                  isLoading = false,
+                  statusMessage = err.message ?: "Не удалось обновить список устройств",
+                  statusIsError = true,
+                )
+            }
           }
       }
   }
@@ -2514,6 +2554,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               statusMessage = "${device.name}: ${if (targetOn) "включено" else "выключено"}",
               statusIsError = false,
             )
+          delay(1_800L)
+          refreshYandexSmartHome(silent = true)
         }
         .onFailure { err ->
           yandexSmartHomeState.value =
