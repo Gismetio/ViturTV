@@ -434,7 +434,7 @@ private fun YandexTokenSetupSection(
   onCancel: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  var tokenInput by remember { mutableStateOf("") }
+  var tokenInput by remember { mutableStateOf(YandexSmartHomeService.configuredBuildToken()) }
   var showPlain by remember { mutableStateOf(false) }
   val cleanedInput = remember(tokenInput) { YandexSmartHomeService.sanitizeToken(tokenInput) }
   val looksLikeClientId =

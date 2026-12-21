@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.compose.runtime.Immutable
+import com.example.BuildConfig
 import java.io.IOException
 import java.security.KeyStore
 import java.text.SimpleDateFormat
@@ -476,6 +477,21 @@ class YandexSmartHomeService(context: Context) {
       return extracted
         .trim('"', '\'')
         .replace(WHITESPACE_AND_INVISIBLE, "")
+    }
+
+    private const val DEFAULT_TOKEN_PLACEHOLDER = "YOUR_YANDEX_OAUTH_TOKEN"
+
+    fun configuredBuildToken(): String {
+      val candidate = sanitizeToken(BuildConfig.YANDEX_SMART_HOME_TOKEN)
+      return if (
+        candidate.isBlank() ||
+          candidate == DEFAULT_TOKEN_PLACEHOLDER ||
+          isLikelyClientId(candidate)
+      ) {
+        ""
+      } else {
+        candidate
+      }
     }
 
     fun isLikelyClientId(token: String): Boolean = CLIENT_ID_HEX_REGEX.matches(token)
