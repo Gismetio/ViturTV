@@ -16,6 +16,7 @@ import android.view.KeyEvent as AndroidKeyEvent
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -512,6 +513,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           MacOsWallpaperBackdrop(
             modeId = state.settings.macOsWallpaperMode,
             staticPresetId = state.settings.macOsStaticWallpaperId,
+            livePresetId = state.settings.macOsLiveWallpaperId,
             controller = ambientBackdropController,
             animateLiveOrbs = animateLiveOrbs,
             modifier = Modifier.fillMaxSize(),
@@ -583,6 +585,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onMoveDownToCarousel = moveDownToCarouselCallback,
           onToggleSettingsMenu = { isSettingsMenuOpen = !isSettingsMenuOpen },
         )
+
+        BackHandler(enabled = state.activeTab == LauncherTab.HOME && !isSettingsMenuOpen && !anyDialogOpen) {
+          viewModel.resetHomeToFirstFavorite()
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp)) {
           when (state.activeTab) {
@@ -880,8 +886,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         WallpaperDialog(
           currentModeId = state.settings.macOsWallpaperMode,
           currentStaticId = state.settings.macOsStaticWallpaperId,
+          currentLiveId = state.settings.macOsLiveWallpaperId,
           onSelectMode = viewModel::setMacOsWallpaperMode,
           onSelectStaticPreset = viewModel::setMacOsStaticWallpaperId,
+          onSelectLivePreset = viewModel::setMacOsLiveWallpaperId,
           onDismiss = viewModel::closeWallpaperSettings,
         )
       }

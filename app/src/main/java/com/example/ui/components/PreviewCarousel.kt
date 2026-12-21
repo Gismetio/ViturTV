@@ -468,6 +468,14 @@ fun AppVideoPreviewRow(
                 }
               }
 
+              if (key == Key.Back || key == Key.Escape || keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  if (isFastScrolling) isFastScrolling = false
+                  onPreviewFocused(null)
+                  onHomeBack()
+                }
+                return@onPreviewKeyEvent true
+              }
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (key) {
                   Key.DirectionUp -> {
@@ -479,12 +487,6 @@ fun AppVideoPreviewRow(
                     if (isFastScrolling) isFastScrolling = false
                     onPreviewFocused(null)
                     onReturnToDock()
-                    true
-                  }
-                  Key.Back -> {
-                    if (isFastScrolling) isFastScrolling = false
-                    onPreviewFocused(null)
-                    onHomeBack()
                     true
                   }
                   else -> false
@@ -865,8 +867,15 @@ fun CameraPreviewHero(
             onCarouselFocusChanged(it.hasFocus)
           }
           .onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Back) {
-              onHomeBack()
+            val k = keyEvent.key
+            val isBackKey =
+              k == Key.Back ||
+                k == Key.Escape ||
+                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK
+            if (isBackKey) {
+              if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                onHomeBack()
+              }
               true
             } else {
               false
@@ -1096,18 +1105,25 @@ fun CameraPreviewHero(
           onCarouselFocusChanged(it.hasFocus)
         }
         .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isBackKey =
+            k == Key.Back ||
+              k == Key.Escape ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK
+          if (isBackKey) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              onHomeBack()
+            }
+            return@onPreviewKeyEvent true
+          }
           if (keyEvent.type == KeyEventType.KeyDown) {
-            when (keyEvent.key) {
+            when (k) {
               Key.DirectionUp -> {
                 onNavigateUpToTopBar()
                 true
               }
               Key.DirectionDown -> {
                 onReturnToDock()
-                true
-              }
-              Key.Back -> {
-                onHomeBack()
                 true
               }
               else -> false

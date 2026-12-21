@@ -23,6 +23,7 @@ data class StartupSnapshot(
   val layoutThemeId: String = "standard",
   val macOsWallpaperMode: String = "static",
   val macOsStaticWallpaperId: String = "midnight",
+  val macOsLiveWallpaperId: String = "aurora",
   val weatherCity: String = LauncherDefaults.DEFAULT_WEATHER_CITY,
   val autoplayVideoPreviews: Boolean = true,
   val showTrailers: Boolean = true,
@@ -50,6 +51,7 @@ data class StartupSnapshot(
       layoutThemeId = layoutThemeId.ifBlank { "standard" },
       macOsWallpaperMode = macOsWallpaperMode.ifBlank { "static" },
       macOsStaticWallpaperId = macOsStaticWallpaperId.ifBlank { "midnight" },
+      macOsLiveWallpaperId = macOsLiveWallpaperId.ifBlank { "aurora" },
       showWeatherTab = showWeatherTab,
       disableCamera = disableCamera,
       cameraInsteadOfCarousel = cameraInsteadOfCarousel,
@@ -225,6 +227,7 @@ class StartupSnapshotCache(context: Context) {
           layoutThemeId = root.optString("layoutThemeId", "standard").ifBlank { "standard" },
           macOsWallpaperMode = root.optString("macOsWallpaperMode", "static").ifBlank { "static" },
           macOsStaticWallpaperId = root.optString("macOsStaticWallpaperId", "midnight").ifBlank { "midnight" },
+          macOsLiveWallpaperId = root.optString("macOsLiveWallpaperId", "aurora").ifBlank { "aurora" },
           weatherCity =
             root.optString("weatherCity", LauncherDefaults.DEFAULT_WEATHER_CITY)
               .ifBlank { LauncherDefaults.DEFAULT_WEATHER_CITY },
@@ -316,6 +319,7 @@ class StartupSnapshotCache(context: Context) {
           put("layoutThemeId", snapshot.layoutThemeId)
           put("macOsWallpaperMode", snapshot.macOsWallpaperMode)
           put("macOsStaticWallpaperId", snapshot.macOsStaticWallpaperId)
+          put("macOsLiveWallpaperId", snapshot.macOsLiveWallpaperId)
           put("weatherCity", snapshot.weatherCity)
           put("autoplayVideoPreviews", snapshot.autoplayVideoPreviews)
           put("showTrailers", snapshot.showTrailers)

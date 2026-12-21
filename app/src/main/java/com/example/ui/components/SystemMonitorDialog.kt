@@ -188,10 +188,10 @@ fun SystemMonitorDialog(
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 880.dp)
+        Modifier.widthIn(max = 900.dp)
           .fillMaxWidth(0.94f)
-          .fillMaxHeight(0.88f)
-          .heightIn(max = 600.dp)
+          .fillMaxHeight(0.93f)
+          .heightIn(max = 620.dp)
           .testTag("system_monitor_dialog"),
       shape = RoundedCornerShape(22.dp),
       color = surfaceColor,
@@ -205,8 +205,8 @@ fun SystemMonitorDialog(
                 colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent)
               )
             )
-            .padding(horizontal = 22.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         // 1. Clean Header Row
         Row(
@@ -221,8 +221,8 @@ fun SystemMonitorDialog(
           ) {
             Box(
               modifier =
-                Modifier.size(40.dp)
-                  .clip(RoundedCornerShape(12.dp))
+                Modifier.size(38.dp)
+                  .clip(RoundedCornerShape(11.dp))
                   .background(accentColor.copy(alpha = 0.24f)),
               contentAlignment = Alignment.Center,
             ) {
@@ -230,7 +230,7 @@ fun SystemMonitorDialog(
                 imageVector = Icons.Rounded.CleaningServices,
                 contentDescription = "Чистка ТВ",
                 tint = Color.White,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(20.dp),
               )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -264,46 +264,76 @@ fun SystemMonitorDialog(
           )
         }
 
-        // 2. Optional result banner after cleanup
-        if (!state.lastResultMessage.isNullOrBlank()) {
-          val bannerColor = if (state.lastResultIsWarning) Color(0xFFFBBF24) else Color(0xFF4ADE80)
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = bannerColor.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.42f)),
-            modifier = Modifier.fillMaxWidth().testTag("monitor_result_banner"),
+        // 2. Fixed-height status strip (never shifts cards down when cleanup result appears)
+        val hasResult = !state.lastResultMessage.isNullOrBlank()
+        val bannerColor =
+          when {
+            hasResult && state.lastResultIsWarning -> Color(0xFFFBBF24)
+            hasResult -> Color(0xFF4ADE80)
+            busy -> accentColor
+            else -> Color.White.copy(alpha = 0.45f)
+          }
+        val statusText =
+          when {
+            hasResult -> state.lastResultMessage.orEmpty()
+            state.isCleaningRam -> "Выгружаем фоновые приложения и освобождаем ОЗУ…"
+            state.isClearingCovers -> "Очищаем кэш обложек и видеопревью…"
+            else -> "Мониторинг в реальном времени • обновление каждые 3.5 сек"
+          }
+        Surface(
+          shape = RoundedCornerShape(11.dp),
+          color =
+            if (hasResult || busy) bannerColor.copy(alpha = 0.14f)
+            else Color.White.copy(alpha = 0.05f),
+          border =
+            BorderStroke(
+              1.dp,
+              if (hasResult || busy) bannerColor.copy(alpha = 0.42f)
+              else Color.White.copy(alpha = 0.10f),
+            ),
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(34.dp)
+              .testTag("monitor_result_banner"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = if (state.lastResultIsWarning) Icons.Rounded.Info else Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = bannerColor,
-                modifier = Modifier.size(17.dp),
-              )
-              Text(
-                text = state.lastResultMessage,
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
+            Icon(
+              imageVector =
+                when {
+                  hasResult && !state.lastResultIsWarning -> Icons.Rounded.CheckCircle
+                  else -> Icons.Rounded.Info
+                },
+              contentDescription = null,
+              tint = bannerColor,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = statusText,
+              color = if (hasResult || busy) colors.textPrimary else colors.textSecondary,
+              style =
+                MaterialTheme.typography.bodySmall.copy(
+                  lineHeight = 16.sp,
+                  platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+              fontWeight = if (hasResult) FontWeight.SemiBold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
 
         // 3. Full-space 2x2 Bento System Health Grid
         Column(
           modifier = Modifier.weight(1f).fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Row(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             // Card 1: RAM
             CleanerCardShell(
@@ -319,42 +349,56 @@ fun SystemMonitorDialog(
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Memory,
                     contentDescription = "ОЗУ",
                     tint = Color(0xFF818CF8),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                   )
                   Text(
                     text = "Оперативная память (ОЗУ)",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 StatusBadgeChip(text = "${snap.usedPercent}%", tint = ramBarColor)
               }
 
-              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                   text =
                     "${SystemMonitorService.formatMbSmart(snap.usedRamMb)} / ${SystemMonitorService.formatMbSmart(snap.totalRamMb)}",
                   color = Color.White,
-                  fontSize = 24.sp,
+                  fontSize = 22.sp,
+                  lineHeight = 25.sp,
+                  style = MaterialTheme.typography.titleLarge.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                  ),
                   fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   text = "Свободно: ${SystemMonitorService.formatMbSmart(snap.availRamMb)}",
                   color = ramBarColor,
-                  style = MaterialTheme.typography.bodyMedium,
+                  style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                      lineHeight = 17.sp,
+                      platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                   fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
                 )
               }
 
               LinearProgressIndicator(
                 progress = { (snap.usedPercent / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)),
+                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                 color = ramBarColor,
                 trackColor = Color.White.copy(alpha = 0.12f),
                 strokeCap = StrokeCap.Round,
@@ -365,7 +409,12 @@ fun SystemMonitorDialog(
                   if (snap.isLowMemory) "Нехватка памяти — рекомендуется очистить ОЗУ"
                   else "Очистка выгружает фоновые приложения и освобождает буферы",
                 color = colors.textSecondary,
-                style = MaterialTheme.typography.labelMedium,
+                style =
+                  MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                  ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -385,18 +434,21 @@ fun SystemMonitorDialog(
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.DeviceThermostat,
                     contentDescription = "Процессор и нагрев",
                     tint = tempColor,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                   )
                   Text(
                     text = "Процессор и нагрев",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 StatusBadgeChip(text = tempBadge, tint = tempColor)
@@ -411,13 +463,22 @@ fun SystemMonitorDialog(
                   Text(
                     text = tempText,
                     color = tempColor,
-                    fontSize = 26.sp,
+                    fontSize = 23.sp,
+                    lineHeight = 26.sp,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                      platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                   )
                   Text(
                     text = "Датчик: ${snap.tempSourceLabel}",
                     color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style =
+                      MaterialTheme.typography.labelMedium.copy(
+                        lineHeight = 15.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                      ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -426,14 +487,23 @@ fun SystemMonitorDialog(
                   Text(
                     text = snap.cpuPercent?.let { "$it%" } ?: "—",
                     color = Color(0xFF22D3EE),
-                    fontSize = 26.sp,
+                    fontSize = 23.sp,
+                    lineHeight = 26.sp,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                      platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                   )
                   val abiSuffix = snap.cpuAbi.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                   Text(
                     text = "${snap.cpuCores} ядра$abiSuffix",
                     color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelMedium,
+                    style =
+                      MaterialTheme.typography.labelMedium.copy(
+                        lineHeight = 15.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                      ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -442,7 +512,7 @@ fun SystemMonitorDialog(
 
               LinearProgressIndicator(
                 progress = { ((snap.cpuPercent ?: 0) / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)),
+                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                 color = Color(0xFF22D3EE),
                 trackColor = Color.White.copy(alpha = 0.12f),
                 strokeCap = StrokeCap.Round,
@@ -452,7 +522,11 @@ fun SystemMonitorDialog(
               Text(
                 text = "Устройство: $modelLabel",
                 color = colors.textSecondary,
-                style = MaterialTheme.typography.labelMedium,
+                style =
+                  MaterialTheme.typography.labelMedium.copy(
+                    lineHeight = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                  ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -461,7 +535,7 @@ fun SystemMonitorDialog(
 
           Row(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             // Card 3: Internal Storage & Caches
             CleanerCardShell(
@@ -477,24 +551,27 @@ fun SystemMonitorDialog(
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.Storage,
                     contentDescription = "Накопитель и кэш",
                     tint = storageColor,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                   )
                   Text(
                     text = "Накопитель и кэш",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 StatusBadgeChip(text = "${snap.storageUsedPercent}%", tint = storageColor)
               }
 
-              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
@@ -504,19 +581,31 @@ fun SystemMonitorDialog(
                     text =
                       "${SystemMonitorService.formatBytesGb(snap.storageUsedBytes)} / ${SystemMonitorService.formatBytesGb(snap.storageTotalBytes)}",
                     color = Color.White,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
+                    lineHeight = 20.sp,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                      platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                   )
                   Text(
                     text = "Своб. ${SystemMonitorService.formatBytesGb(snap.storageFreeBytes)}",
                     color = storageColor,
-                    style = MaterialTheme.typography.labelLarge,
+                    style =
+                      MaterialTheme.typography.labelLarge.copy(
+                        lineHeight = 16.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                      ),
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                   )
                 }
                 LinearProgressIndicator(
                   progress = { (snap.storageUsedPercent / 100f).coerceIn(0f, 1f) },
-                  modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                  modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                   color = storageColor,
                   trackColor = Color.White.copy(alpha = 0.12f),
                   strokeCap = StrokeCap.Round,
@@ -525,7 +614,7 @@ fun SystemMonitorDialog(
 
               HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-              Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 KeyValueStatLine(
                   label = "Кэш обложек и превью",
                   value = SystemMonitorService.formatBytesAsMb(snap.coverCacheBytes),
@@ -553,18 +642,21 @@ fun SystemMonitorDialog(
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.weight(1f).padding(end = 8.dp),
                 ) {
                   Icon(
                     imageVector = netIcon,
                     contentDescription = "Сеть и система",
                     tint = netColor,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                   )
                   Text(
                     text = "Сеть и система",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 StatusBadgeChip(
@@ -576,7 +668,11 @@ fun SystemMonitorDialog(
               Text(
                 text = netHeadline,
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = 16.sp,
+                lineHeight = 19.sp,
+                style = MaterialTheme.typography.titleMedium.copy(
+                  platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -584,14 +680,15 @@ fun SystemMonitorDialog(
 
               HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val linkDetails =
                   listOfNotNull(
-                    net.ssidOrName?.takeIf { it.isNotBlank() },
                     net.frequencyLabel,
                     net.linkSpeedMbps?.let { "$it Мбит/с" },
                     net.signalQuality,
-                  ).joinToString(" • ").ifBlank { net.transportLabel }
+                  ).joinToString(" • ").ifBlank {
+                    net.ssidOrName?.takeIf { it.isNotBlank() } ?: net.transportLabel
+                  }
                 KeyValueStatLine(
                   label = "Подключение",
                   value = linkDetails,
@@ -674,7 +771,7 @@ private fun CleanerCardShell(
     modifier = modifier,
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+      modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 11.dp),
       verticalArrangement = Arrangement.SpaceBetween,
       content = content,
     )
@@ -721,7 +818,11 @@ private fun KeyValueStatLine(
     Text(
       text = label,
       color = colors.textSecondary,
-      style = MaterialTheme.typography.labelMedium,
+      style =
+        MaterialTheme.typography.labelMedium.copy(
+          lineHeight = 15.sp,
+          platformStyle = PlatformTextStyle(includeFontPadding = false),
+        ),
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -729,9 +830,14 @@ private fun KeyValueStatLine(
     Text(
       text = value,
       color = valueColor,
-      style = MaterialTheme.typography.labelLarge,
+      style =
+        MaterialTheme.typography.labelLarge.copy(
+          lineHeight = 15.sp,
+          platformStyle = PlatformTextStyle(includeFontPadding = false),
+        ),
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
     )
   }
 }

@@ -1036,4 +1036,26 @@ class ExampleRobolectricTest {
       assertFalse(returned.isSettingsOpen)
       prefs.resetDefaults()
     }
+
+  @Test
+  fun `live wallpaper preset selection switches mode to LIVE and persists cleanly`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val prefs = LauncherPreferencesRepository(app)
+      prefs.resetDefaults()
+      val vm = LauncherViewModel(app)
+      withTimeout(5000) { vm.uiState.first { it.allApps.isNotEmpty() } }
+
+      vm.setMacOsLiveWallpaperId(com.example.model.MacOsLiveWallpaper.COSMOS.id)
+      val afterSelect =
+        withTimeout(5000) {
+          vm.uiState.first {
+            it.settings.macOsWallpaperMode == com.example.model.MacOsWallpaperMode.LIVE.id &&
+              it.settings.macOsLiveWallpaperId == com.example.model.MacOsLiveWallpaper.COSMOS.id
+          }
+        }
+      assertEquals(com.example.model.MacOsWallpaperMode.LIVE.id, afterSelect.settings.macOsWallpaperMode)
+      assertEquals(com.example.model.MacOsLiveWallpaper.COSMOS.id, afterSelect.settings.macOsLiveWallpaperId)
+      prefs.resetDefaults()
+    }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -212,6 +213,21 @@ fun HomeYandexSmartHomePanel(
         .onFocusChanged {
           panelHasFocus = it.hasFocus
           onPanelFocusChanged(it.hasFocus)
+        }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isBackKey =
+            k == Key.Back ||
+              k == Key.Escape ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK
+          if (isBackKey) {
+            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+              onHomeBack()
+            }
+            true
+          } else {
+            false
+          }
         }
         .testTag("home_yandex_panel"),
     shape = RoundedCornerShape(16.dp),

@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.example.model.MacOsLiveWallpaper
 import com.example.model.MacOsStaticWallpaper
 import com.example.model.MacOsWallpaperMode
 import com.example.ui.theme.ViturTheme
@@ -64,13 +65,16 @@ import kotlinx.coroutines.delay
 fun WallpaperDialog(
   currentModeId: String,
   currentStaticId: String,
+  currentLiveId: String = "aurora",
   onSelectMode: (String) -> Unit,
   onSelectStaticPreset: (String) -> Unit,
+  onSelectLivePreset: (String) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
   val activeMode = remember(currentModeId) { MacOsWallpaperMode.fromId(currentModeId) }
   val activeStatic = remember(currentStaticId) { MacOsStaticWallpaper.fromId(currentStaticId) }
+  val activeLive = remember(currentLiveId) { MacOsLiveWallpaper.fromId(currentLiveId) }
   val initialFocus = remember { FocusRequester() }
 
   LaunchedEffect(Unit) {
@@ -163,6 +167,28 @@ fun WallpaperDialog(
                 Modifier.testTag("wallpaper_mode_${mode.id}")
                   .then(if (idx == 0) Modifier.focusRequester(initialFocus) else Modifier),
             )
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Стиль живых обоев",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            MacOsLiveWallpaper.entries.forEach { preset ->
+              LiveWallpaperPresetCard(
+                preset = preset,
+                selected = activeMode == MacOsWallpaperMode.LIVE && preset == activeLive,
+                onClick = { onSelectLivePreset(preset.id) },
+                modifier = Modifier.weight(1f).testTag("wallpaper_live_preset_${preset.id}"),
+              )
+            }
           }
         }
 
@@ -306,6 +332,89 @@ private fun StaticWallpaperPresetCard(
     remember(preset) {
       Brush.verticalGradient(
         listOf(Color(preset.topHex), Color(preset.midHex), Color(preset.glowHex), Color(preset.bottomHex))
+      )
+    }
+
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .background(if (active) Color(0xFFEEF2F7) else Color(0xFF1A2130), shape)
+        .border(
+          width = if (active || selected) 2.dp else 1.dp,
+          color = if (active) Color.White else if (selected) colors.glowAccent else Color.White.copy(alpha = 0.12f),
+          shape = shape,
+        )
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(preset.id) {
+          awaitPointerEventScope {
+            while (true) {
+              when (awaitPointerEvent().type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .padding(8.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(42.dp)
+          .clip(RoundedCornerShape(8.dp))
+          .background(previewBrush),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (selected) {
+        Icon(
+          imageVector = Icons.Rounded.Check,
+          contentDescription = null,
+          tint = Color.White,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = preset.label,
+      color = if (active) Color(0xFF0F172A) else Color.White,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (active || selected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun LiveWallpaperPresetCard(
+  preset: MacOsLiveWallpaper,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val shape = remember { RoundedCornerShape(14.dp) }
+  val previewBrush =
+    remember(preset) {
+      Brush.linearGradient(
+        listOf(
+          Color(preset.baseHex),
+          Color(preset.wave1Hex),
+          Color(preset.ribbonHex),
+          Color(preset.wave2Hex),
+        )
       )
     }
 

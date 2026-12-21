@@ -1053,6 +1053,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             layoutThemeId = s.layoutThemeId,
             macOsWallpaperMode = s.macOsWallpaperMode,
             macOsStaticWallpaperId = s.macOsStaticWallpaperId,
+            macOsLiveWallpaperId = s.macOsLiveWallpaperId,
             weatherCity = s.weatherCity,
             autoplayVideoPreviews = s.autoplayVideoPreviews,
             showTrailers = s.showTrailers,
@@ -2120,6 +2121,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       scheduleSnapshotPersist()
       val label = com.example.model.MacOsStaticWallpaper.fromId(presetId).label
       showBanner("Обои: $label")
+    }
+  }
+
+  fun setMacOsLiveWallpaperId(presetId: String) {
+    viewModelScope.launch {
+      prefsRepo.updateMacOsLiveWallpaperId(presetId)
+      prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.LIVE.id)
+      scheduleSnapshotPersist()
+      val label = com.example.model.MacOsLiveWallpaper.fromId(presetId).label
+      showBanner("Живые обои: $label")
     }
   }
 

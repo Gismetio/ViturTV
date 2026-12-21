@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -872,24 +873,44 @@ fun HomeDashboardContent(
         currentLayoutId != LayoutThemeId.STANDARD ||
         latestHeroGroupState != HeroGroupState.GROUP_SELECTED
       ) {
+        holdingGroupBridgeFocus = false
         return
       }
       val requested = runCatching { heroGroupFocusRequester.requestFocus() }.isSuccess
-      if (requested && latestHeroGroupFocused) return
-      delay(45L)
+      if (requested && latestHeroGroupFocused) {
+        withFrameNanos {}
+        holdingGroupBridgeFocus = false
+        return
+      }
+      delay(40L)
+    }
+    holdingGroupBridgeFocus = false
+  }
+
+  val exitInnerHeroToGroupOutline = remember {
+    {
+      if (latestHeroGroupState == HeroGroupState.INNER_CONTROL ||
+        dockFocusRef.zone == HomeFocusZone.CAROUSEL
+      ) {
+        holdingGroupBridgeFocus = true
+      }
+      currentPage = 0
+      heroGroupState = HeroGroupState.GROUP_SELECTED
+      dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      allowCarouselBridgeFocus = false
+      pendingCarouselFocusAfterLoad = false
+      heroGroupFocusTick++
     }
   }
 
   val triggerHomeBackReset = remember {
     {
       if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
-        holdingGroupBridgeFocus = false
-        currentPage = 0
-        heroGroupState = HeroGroupState.GROUP_SELECTED
-        dockFocusRef.zone = HomeFocusZone.CAROUSEL
-        allowCarouselBridgeFocus = false
-        pendingCarouselFocusAfterLoad = false
-        heroGroupFocusTick++
+        val wasInnerControl = latestHeroGroupState == HeroGroupState.INNER_CONTROL
+        exitInnerHeroToGroupOutline()
+        if (!wasInnerControl) {
+          currentOnHomeBack()
+        }
       } else {
         dockFocusRef.zone = HomeFocusZone.DOCK
         allowDockBridgeFocus = true
@@ -897,8 +918,8 @@ fun HomeDashboardContent(
         pendingDockFocusIndex = 0
         dockTransitionTick++
         currentPage = 0
+        currentOnHomeBack()
       }
-      currentOnHomeBack()
     }
   }
 
@@ -934,13 +955,7 @@ fun HomeDashboardContent(
     if (state.homeResetTick > lastHandledHomeResetTick) {
       lastHandledHomeResetTick = state.homeResetTick
       if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
-        holdingGroupBridgeFocus = false
-        currentPage = 0
-        heroGroupState = HeroGroupState.GROUP_SELECTED
-        dockFocusRef.zone = HomeFocusZone.CAROUSEL
-        allowCarouselBridgeFocus = false
-        pendingCarouselFocusAfterLoad = false
-        requestHeroGroupOutlineFocus()
+        exitInnerHeroToGroupOutline()
       } else {
         dockFocusRef.zone = HomeFocusZone.DOCK
         dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
@@ -1698,6 +1713,8 @@ fun HomeDashboardContent(
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
             enterInnerHeroTick++
           }
+          val latestShowGroupOutline by rememberUpdatedState(showGroupOutline)
+          val latestEnterHeroInnerControl by rememberUpdatedState(enterHeroInnerControl)
           Box(
             modifier =
               Modifier.fillMaxSize()
@@ -1708,13 +1725,27 @@ fun HomeDashboardContent(
                   if (it.isFocused) dockFocusRef.zone = HomeFocusZone.CAROUSEL
                 }
                 .onPreviewKeyEvent { keyEvent ->
-                  if (!showGroupOutline && !holdingGroupBridgeFocus) return@onPreviewKeyEvent false
                   val k = keyEvent.key
+                  val nativeCode = keyEvent.nativeKeyEvent.keyCode
+                  val isBackKey =
+                    k == Key.Back ||
+                      k == Key.Escape ||
+                      nativeCode == AndroidKeyEvent.KEYCODE_BACK
+                  if (isBackKey && (showGroupOutline || holdingGroupBridgeFocus)) {
+                    if (keyEvent.type == KeyEventType.KeyDown &&
+                      keyEvent.nativeKeyEvent.repeatCount == 0 &&
+                      latestHeroGroupState != HeroGroupState.GROUP_SELECTED
+                    ) {
+                      triggerHomeBackReset()
+                    }
+                    return@onPreviewKeyEvent true
+                  }
+                  if (!showGroupOutline && !holdingGroupBridgeFocus) return@onPreviewKeyEvent false
                   val isSelect =
                     k == Key.DirectionCenter ||
                       k == Key.Enter ||
                       k == Key.NumPadEnter ||
-                      keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                      nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
                   when {
                     isSelect -> {
                       if (keyEvent.type == KeyEventType.KeyDown &&
@@ -1739,16 +1770,16 @@ fun HomeDashboardContent(
                     else -> false
                   }
                 }
-                .clickable(
-                  enabled = showGroupOutline || holdingGroupBridgeFocus,
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = null,
-                  onClick = {
-                    if (showGroupOutline) {
-                      enterHeroInnerControl()
+                .pointerInput(Unit) {
+                  detectTapGestures(
+                    onTap = {
+                      if (latestShowGroupOutline) {
+                        latestEnterHeroInnerControl()
+                      }
                     }
-                  },
-                )
+                  )
+                }
+                .focusable()
                 .clip(RoundedCornerShape(20.dp))
                 .border(
                   width = if (outlineActive) 3.dp else if (showGroupOutline) 1.5.dp else 0.dp,
@@ -1769,22 +1800,6 @@ fun HomeDashboardContent(
                   .focusProperties { canFocus = allowInnerHeroFocus },
             ) {
               renderInnerHero()
-            }
-            if (outlineActive) {
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Black.copy(alpha = 0.78f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp),
-              ) {
-                Text(
-                  text = "OK — управление  •  ▼ — приложения",
-                  color = Color.White,
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                )
-              }
             }
           }
         } else {

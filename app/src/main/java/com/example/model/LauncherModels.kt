@@ -295,4 +295,51 @@ enum class MacOsStaticWallpaper(
   }
 }
 
+enum class MacOsLiveWallpaper(
+  val id: String,
+  val label: String,
+  val baseHex: Long,
+  val wave1Hex: Long,
+  val wave2Hex: Long,
+  val ribbonHex: Long,
+) {
+  AURORA(
+    id = "aurora",
+    label = "Северное сияние",
+    baseHex = 0xFF040B14,
+    wave1Hex = 0xFF0F766E,
+    wave2Hex = 0xFF1D4ED8,
+    ribbonHex = 0xFF34D399,
+  ),
+  COSMOS(
+    id = "cosmos",
+    label = "Космос",
+    baseHex = 0xFF050714,
+    wave1Hex = 0xFF2563EB,
+    wave2Hex = 0xFF7C3AED,
+    ribbonHex = 0xFFA855F7,
+  ),
+  SUNSET(
+    id = "sunset",
+    label = "Неоновый закат",
+    baseHex = 0xFF100614,
+    wave1Hex = 0xFFBE185D,
+    wave2Hex = 0xFF7C2D12,
+    ribbonHex = 0xFFF59E0B,
+  ),
+  OCEAN(
+    id = "ocean",
+    label = "Ночной океан",
+    baseHex = 0xFF030A14,
+    wave1Hex = 0xFF0369A1,
+    wave2Hex = 0xFF0F766E,
+    ribbonHex = 0xFF38BDF8,
+  );
+
+  companion object {
+    fun fromId(id: String?): MacOsLiveWallpaper =
+      entries.firstOrNull { it.id == id } ?: AURORA
+  }
+}
+
 
