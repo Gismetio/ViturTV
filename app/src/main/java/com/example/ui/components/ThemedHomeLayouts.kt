@@ -1928,15 +1928,29 @@ private fun MacOsSpotlightCard(
         )
       }
     } else {
-      PreviewCardBackdrop(
-        preview = preview,
-        deferNetworkLoad = false,
-        forcePlaceholder = false,
+      Box(
         modifier =
           Modifier.width(thumbWidth)
             .fillMaxHeight()
-            .clip(MacOsSpotlightThumbShape),
-      )
+            .clip(MacOsSpotlightThumbShape)
+      ) {
+        PreviewCardBackdrop(
+          preview = preview,
+          deferNetworkLoad = false,
+          forcePlaceholder = false,
+          modifier = Modifier.fillMaxSize(),
+        )
+        val watchProgress = preview.watchProgressFraction
+        if (watchProgress > 0f) {
+          PreviewWatchProgressBar(
+            progress = watchProgress,
+            modifier =
+              Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .testTag("macos_preview_watch_progress_${preview.id}"),
+          )
+        }
+      }
     }
     Column(
       modifier = Modifier.weight(1f).fillMaxHeight().padding(vertical = 2.dp),
@@ -3162,8 +3176,16 @@ private fun PlayStatoonPreviewCard(
   ) {
     PreviewCardBackdrop(preview = preview, modifier = Modifier.fillMaxSize())
     Box(modifier = Modifier.fillMaxSize().background(scrim))
+    val watchProgress = preview.watchProgressFraction
     Column(
-      modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
+      modifier =
+        Modifier.align(Alignment.BottomStart)
+          .padding(
+            start = 12.dp,
+            end = 12.dp,
+            top = 10.dp,
+            bottom = if (watchProgress > 0f) 14.dp else 10.dp,
+          ),
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
       Text(
@@ -3180,6 +3202,15 @@ private fun PlayStatoonPreviewCard(
         fontSize = 10.5.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (watchProgress > 0f) {
+      PreviewWatchProgressBar(
+        progress = watchProgress,
+        modifier =
+          Modifier.align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .testTag("ps_preview_watch_progress_${preview.id}"),
       )
     }
     FocusHighlightOverlay(

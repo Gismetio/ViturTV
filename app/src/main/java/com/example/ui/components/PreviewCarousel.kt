@@ -758,21 +758,13 @@ private fun PreviewVideoCard(
 
         val watchProgress = item.watchProgressFraction
         if (watchProgress > 0f && !deferNetworkLoad) {
-          Box(
+          PreviewWatchProgressBar(
+            progress = watchProgress,
             modifier =
               Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(3.5.dp)
-                .background(Color.Black.copy(alpha = 0.58f))
-                .testTag("preview_watch_progress_${item.id}")
-          ) {
-            Box(
-              modifier =
-                Modifier.fillMaxHeight()
-                  .fillMaxWidth(watchProgress.coerceIn(0.03f, 1f))
-                  .background(Color(0xFFEF4444))
-            )
-          }
+                .testTag("preview_watch_progress_${item.id}"),
+          )
         }
       }
 
@@ -803,6 +795,26 @@ private fun PreviewVideoCard(
       style = MaterialTheme.typography.labelSmall,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+internal fun PreviewWatchProgressBar(
+  progress: Float,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier =
+      modifier
+        .height(4.dp)
+        .background(Color.Black.copy(alpha = 0.7f))
+  ) {
+    Box(
+      modifier =
+        Modifier.fillMaxHeight()
+          .fillMaxWidth(progress.coerceIn(0.04f, 1f))
+          .background(Color(0xFFEF4444))
     )
   }
 }

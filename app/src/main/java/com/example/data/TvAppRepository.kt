@@ -11,6 +11,7 @@ import android.media.tv.TvInputManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import com.example.model.AppItem
 import com.example.model.CameraEntry
 import com.example.model.HdmiInputItem
@@ -1084,9 +1085,18 @@ class TvAppRepository(private val context: Context) {
           val intentIdx =
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
           val authorIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_AUTHOR)
-          val durIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
+          val durIdx =
+            resolveColumnIndex(
+              cursor,
+              TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS,
+              "duration_millis",
+            )
           val posIdx =
-            cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+            resolveColumnIndex(
+              cursor,
+              TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+              "last_playback_position_millis",
+            )
           val pkgIdx = cursor.getColumnIndex("package_name")
 
           while (cursor.moveToNext() && watchNextItems.size < 16) {
@@ -1140,8 +1150,8 @@ class TvAppRepository(private val context: Context) {
                 accentStartHex = 0xFF0F294A,
                 accentEndHex = 0xFF1E3A8A,
                 artKind = PreviewArtKind.GENERIC,
-                durationMillis = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L,
-                playbackPositionMillis = if (posIdx >= 0 && !cursor.isNull(posIdx)) cursor.getLong(posIdx).coerceAtLeast(0L) else 0L,
+                durationMillis = readCursorMillis(cursor, durIdx),
+                playbackPositionMillis = readCursorMillis(cursor, posIdx),
               )
             )
           }
@@ -1228,9 +1238,18 @@ class TvAppRepository(private val context: Context) {
             val intentIdx =
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
             val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
-            val durIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS)
+            val durIdx =
+              resolveColumnIndex(
+                cursor,
+                TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS,
+                "duration_millis",
+              )
             val posIdx =
-              cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+              resolveColumnIndex(
+                cursor,
+                TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+                "last_playback_position_millis",
+              )
             val pkgIdx = cursor.getColumnIndex("package_name")
 
             while (cursor.moveToNext()) {
@@ -1303,8 +1322,8 @@ class TvAppRepository(private val context: Context) {
                   accentStartHex = 0xFF0F294A,
                   accentEndHex = 0xFF1E3A8A,
                   artKind = PreviewArtKind.GENERIC,
-                  durationMillis = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L,
-                  playbackPositionMillis = if (posIdx >= 0 && !cursor.isNull(posIdx)) cursor.getLong(posIdx).coerceAtLeast(0L) else 0L,
+                  durationMillis = readCursorMillis(cursor, durIdx),
+                  playbackPositionMillis = readCursorMillis(cursor, posIdx),
                 )
               )
             }
@@ -1340,9 +1359,18 @@ class TvAppRepository(private val context: Context) {
     val vidIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_PREVIEW_VIDEO_URI)
     val intentIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
     val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
-    val durIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS)
+    val durIdx =
+      resolveColumnIndex(
+        cursor,
+        TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS,
+        "duration_millis",
+      )
     val posIdx =
-      cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
+      resolveColumnIndex(
+        cursor,
+        TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
+        "last_playback_position_millis",
+      )
 
     while (cursor.moveToNext()) {
       val title = if (titleIdx >= 0) cursor.getString(titleIdx) else null
@@ -1384,10 +1412,68 @@ class TvAppRepository(private val context: Context) {
           accentStartHex = 0xFF0F294A,
           accentEndHex = 0xFF1E3A8A,
           artKind = PreviewArtKind.GENERIC,
-          durationMillis = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L,
-          playbackPositionMillis = if (posIdx >= 0 && !cursor.isNull(posIdx)) cursor.getLong(posIdx).coerceAtLeast(0L) else 0L,
+          durationMillis = readCursorMillis(cursor, durIdx),
+          playbackPositionMillis = readCursorMillis(cursor, posIdx),
         )
       )
+    }
+  }
+
+  private fun resolveColumnIndex(
+    cursor: android.database.Cursor,
+    primaryName: String,
+    fallbackName: String,
+  ): Int {
+    val primary = cursor.getColumnIndex(primaryName)
+    if (primary >= 0) return primary
+    return cursor.getColumnIndex(fallbackName)
+  }
+
+  private fun readCursorMillis(cursor: android.database.Cursor, colIdx: Int): Long {
+    if (colIdx < 0 || cursor.isNull(colIdx)) return 0L
+    return runCatching {
+        when (cursor.getType(colIdx)) {
+          android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(colIdx)
+          android.database.Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(colIdx).toLong()
+          android.database.Cursor.FIELD_TYPE_STRING ->
+            cursor.getString(colIdx)?.trim()?.toDoubleOrNull()?.toLong() ?: 0L
+          else -> 0L
+        }
+      }
+      .getOrDefault(0L)
+      .coerceAtLeast(0L)
+  }
+
+  internal fun enrichItemsWithWatchNextProgress(
+    items: List<PreviewItem>,
+    watchNext: List<PreviewItem>,
+  ): List<PreviewItem> {
+    if (items.isEmpty() || watchNext.isEmpty()) return items
+    val progressByYtId = HashMap<String, Pair<Long, Long>>()
+    val progressByTitle = HashMap<String, Pair<Long, Long>>()
+    for (wn in watchNext) {
+      if (wn.durationMillis <= 0L && wn.playbackPositionMillis <= 0L) continue
+      val pair = wn.durationMillis to wn.playbackPositionMillis
+      wn.youtubeVideoId?.takeIf { it.isNotBlank() }?.let { progressByYtId.putIfAbsent(it, pair) }
+      val normTitle = wn.title.trim().lowercase(Locale.ROOT)
+      if (normTitle.isNotBlank()) progressByTitle.putIfAbsent(normTitle, pair)
+    }
+    if (progressByYtId.isEmpty() && progressByTitle.isEmpty()) return items
+    return items.map { item ->
+      if (item.durationMillis > 0L && item.playbackPositionMillis > 0L) {
+        item
+      } else {
+        val match =
+          item.youtubeVideoId?.let { progressByYtId[it] }
+            ?: progressByTitle[item.title.trim().lowercase(Locale.ROOT)]
+        if (match != null) {
+          val dur = if (item.durationMillis > 0L) item.durationMillis else match.first
+          val pos = if (item.playbackPositionMillis > 0L) item.playbackPositionMillis else match.second
+          item.copy(durationMillis = dur, playbackPositionMillis = pos)
+        } else {
+          item
+        }
+      }
     }
   }
 
@@ -1710,8 +1796,20 @@ class TvAppRepository(private val context: Context) {
           }
 
         if (tvPool.isNotEmpty()) {
+          val enrichedProgressPool = enrichItemsWithWatchNextProgress(tvPool, tvQuery.watchNext)
+          if (isSmartTubeApp(app)) {
+            val withDur = enrichedProgressPool.count { it.durationMillis > 0L }
+            val withPos = enrichedProgressPool.count { it.playbackPositionMillis > 0L }
+            val withBoth = enrichedProgressPool.count { it.watchProgressFraction > 0f }
+            val wnWithBoth = tvQuery.watchNext.count { it.watchProgressFraction > 0f }
+            Log.d(
+              "ViturWatchProgress",
+              "SmartTube src=$effectiveSourceId isHist=$isStHistoryEffective total=${enrichedProgressPool.size} " +
+                "dur>0=$withDur pos>0=$withPos frac>0=$withBoth wnTotal=${tvQuery.watchNext.size} wnFrac>0=$wnWithBoth",
+            )
+          }
           val filteredTvPool =
-            if (isStHistoryEffective) filterSmartTubeHistoryItems(tvPool) else tvPool
+            if (isStHistoryEffective) filterSmartTubeHistoryItems(enrichedProgressPool) else enrichedProgressPool
           val isMovieCarouselApp =
             app.presetKey == "lampa" ||
               app.presetKey == "kinopoisk" ||

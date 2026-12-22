@@ -1228,8 +1228,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       if (settledAppId.value == app.id && loaded.third.isNotEmpty()) {
         activePreviewSources.value = loaded.first
         activePreviewSourceId.value = loaded.second
-        // Update cards only if we had none yet or the set changed cleanly
-        if (activePreviews.value.isEmpty() || activePreviews.value.map { it.id } != loaded.third.map { it.id }) {
+        // Update cards when empty, IDs change, or watch progress updates
+        val currentSig =
+          activePreviews.value.map { Triple(it.id, it.durationMillis, it.playbackPositionMillis) }
+        val newSig =
+          loaded.third.map { Triple(it.id, it.durationMillis, it.playbackPositionMillis) }
+        if (activePreviews.value.isEmpty() || currentSig != newSig) {
           activePreviews.value = loaded.third
           scheduleCarouselPreload(loaded.third)
         }
@@ -1263,8 +1267,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       probeCameraStream(force = false)
     } else {
       val currentApp = allApps.value.find { it.id == settledAppId.value }
-      if (currentApp != null && !currentApp.isCamera && activePreviews.value.isEmpty()) {
-        loadFocusedAppContent(currentApp, immediate = true)
+      if (currentApp != null && !currentApp.isCamera) {
+        if (activePreviews.value.isEmpty()) {
+          loadFocusedAppContent(currentApp, immediate = true)
+        } else if (
+          currentApp.presetKey == "smarttube" ||
+            currentApp.packageName?.contains("smarttube", ignoreCase = true) == true ||
+            currentApp.title.contains("smarttube", ignoreCase = true) ||
+            activePreviewSourceId.value == PreviewSourceOption.ID_WATCH_NEXT
+        ) {
+          refreshSettledPreviewsQuietly(currentApp)
+        }
       }
     }
     resumeFocusTick.value = resumeFocusTick.value + 1

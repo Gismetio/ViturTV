@@ -40,6 +40,11 @@ class CarouselDiskCache(private val context: Context) {
       val parsed =
         runCatching {
             val root = JSONObject(file.readText(Charsets.UTF_8))
+            val schemaVersion = root.optInt("schemaVersion", 1)
+            if (schemaVersion < SCHEMA_VERSION) {
+              file.delete()
+              return@runCatching null
+            }
             val lastAccess = root.optLong("lastAccessedAtMs", file.lastModified())
             if (nowMs - lastAccess > MAX_UNUSED_AGE_MS) {
               file.delete()
@@ -182,6 +187,7 @@ class CarouselDiskCache(private val context: Context) {
 
         val root =
           JSONObject().apply {
+            put("schemaVersion", SCHEMA_VERSION)
             put("lastAccessedAtMs", lastAccessedAtMs)
             put("updatedAtMs", nowMs)
             put("effectiveSourceId", effectiveSourceId)
@@ -251,6 +257,7 @@ class CarouselDiskCache(private val context: Context) {
   }
 
   companion object {
+    private const val SCHEMA_VERSION: Int = 2
     const val MAX_UNUSED_AGE_MS: Long = 2L * 24L * 60L * 60L * 1000L
     private const val TOUCH_UPDATE_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L
   }
