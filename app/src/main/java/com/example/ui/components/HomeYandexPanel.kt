@@ -2,11 +2,14 @@ package com.example.ui.components
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -84,6 +87,56 @@ import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.delay
 
 @Composable
+internal fun HeroPageIndicatorDots(
+  activePage: Int,
+  pageCount: Int = 2,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(999.dp))
+        .background(Color.White.copy(alpha = 0.08f))
+        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+        .padding(horizontal = 10.dp, vertical = 6.dp)
+        .testTag("hero_page_indicator"),
+    horizontalArrangement = Arrangement.spacedBy(7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    repeat(pageCount) { index ->
+      val isActive = index == activePage
+      val dotColor by
+        animateColorAsState(
+          targetValue =
+            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          label = "hero_dot_color_$index",
+        )
+      val dotSize by
+        animateDpAsState(
+          targetValue = if (isActive) 10.dp else 8.dp,
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          label = "hero_dot_size_$index",
+        )
+      Box(
+        modifier =
+          Modifier.size(dotSize)
+            .clip(CircleShape)
+            .background(dotColor)
+            .then(
+              if (isActive) {
+                Modifier.border(1.dp, Color(0xFF86EFAC).copy(alpha = 0.78f), CircleShape)
+              } else {
+                Modifier
+              }
+            )
+            .testTag("hero_page_dot_$index"),
+      )
+    }
+  }
+}
+
+@Composable
 fun HomeYandexSmartHomePanel(
   state: YandexSmartHomeState,
   isSplitMode: Boolean,
@@ -101,6 +154,10 @@ fun HomeYandexSmartHomePanel(
   onNavigateLeft: (() -> Unit)? = null,
   onHomeBack: () -> Unit = onNavigateDown,
   onPanelFocusChanged: (Boolean) -> Unit = {},
+  showPageIndicator: Boolean = false,
+  activePageIndex: Int = 0,
+  suppressOuterBorder: Boolean = false,
+  lockNavigationInside: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -231,12 +288,14 @@ fun HomeYandexSmartHomePanel(
         }
         .testTag("home_yandex_panel"),
     shape = RoundedCornerShape(16.dp),
-    color = surfaceColor,
+    color = if (suppressOuterBorder) Color.Transparent else surfaceColor,
     border =
-      BorderStroke(
-        width = if (panelHasFocus) 2.dp else 1.dp,
-        color = if (panelHasFocus) colors.borderFocus else borderColor,
-      ),
+      if (suppressOuterBorder) null
+      else
+        BorderStroke(
+          width = if (panelHasFocus) 2.dp else 1.dp,
+          color = if (panelHasFocus) colors.borderFocus else borderColor,
+        ),
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
       Column(
@@ -318,17 +377,64 @@ fun HomeYandexSmartHomePanel(
           horizontalArrangement = Arrangement.spacedBy(2.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          if (state.hasToken) {
+          if (showPageIndicator) {
+            HeroPageIndicatorDots(
+              activePage = activePageIndex,
+              pageCount = 2,
+            )
+          } else {
+            if (state.hasToken) {
+              HomeYandexHeaderIconButton(
+                icon = Icons.Rounded.Refresh,
+                label = if (isSplitMode) null else "Обновить",
+                contentDescription = "Обновить устройства",
+                enabled = !state.isLoading,
+                accentColor = accentColor,
+                isLoading = state.isLoading,
+                onClick = onRefresh,
+                modifier =
+                  Modifier.focusRequester(refreshBtnFocusRequester)
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                      when (keyEvent.key) {
+                        Key.DirectionUp -> {
+                          onNavigateUp()
+                          true
+                        }
+                        Key.DirectionLeft -> {
+                          onNavigateLeft?.invoke()
+                          true
+                        }
+                        Key.DirectionRight -> {
+                          runCatching { openBtnFocusRequester.requestFocus() }
+                          true
+                        }
+                        Key.DirectionDown -> {
+                          val firstRow = rows.firstOrNull()
+                          val targetId = firstRow?.firstOrNull()?.id
+                          if (targetId != null) {
+                            deviceFocusRequesters[targetId]?.let { runCatching { it.requestFocus() } }
+                          } else {
+                            onNavigateDown()
+                          }
+                          true
+                        }
+                        else -> false
+                      }
+                    }
+                    .testTag("home_yandex_refresh_button"),
+              )
+            }
             HomeYandexHeaderIconButton(
-              icon = Icons.Rounded.Refresh,
-              label = if (isSplitMode) null else "Обновить",
-              contentDescription = "Обновить устройства",
-              enabled = !state.isLoading,
+              icon = if (state.hasToken) Icons.Rounded.OpenInFull else Icons.Rounded.Key,
+              label = if (!state.hasToken) "Подключить" else if (isSplitMode) null else "Открыть",
+              contentDescription = if (state.hasToken) "Открыть панель Яндекса" else "Подключить Яндекс",
+              enabled = true,
               accentColor = accentColor,
-              isLoading = state.isLoading,
-              onClick = onRefresh,
+              isPrimary = !state.hasToken,
+              onClick = onOpenDialog,
               modifier =
-                Modifier.focusRequester(refreshBtnFocusRequester)
+                Modifier.focusRequester(openBtnFocusRequester)
                   .onPreviewKeyEvent { keyEvent ->
                     if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (keyEvent.key) {
@@ -337,18 +443,19 @@ fun HomeYandexSmartHomePanel(
                         true
                       }
                       Key.DirectionLeft -> {
-                        onNavigateLeft?.invoke()
+                        if (state.hasToken) {
+                          runCatching { refreshBtnFocusRequester.requestFocus() }
+                        } else {
+                          onNavigateLeft?.invoke()
+                        }
                         true
                       }
-                      Key.DirectionRight -> {
-                        runCatching { openBtnFocusRequester.requestFocus() }
-                        true
-                      }
+                      Key.DirectionRight -> true
                       Key.DirectionDown -> {
                         val firstRow = rows.firstOrNull()
-                        val targetId = firstRow?.firstOrNull()?.id
-                        if (targetId != null) {
-                          deviceFocusRequesters[targetId]?.let { runCatching { it.requestFocus() } }
+                        if (state.hasToken && !firstRow.isNullOrEmpty()) {
+                          val targetDev = firstRow.getOrElse(1) { firstRow.first() }
+                          deviceFocusRequesters[targetDev.id]?.let { runCatching { it.requestFocus() } }
                         } else {
                           onNavigateDown()
                         }
@@ -357,50 +464,9 @@ fun HomeYandexSmartHomePanel(
                       else -> false
                     }
                   }
-                  .testTag("home_yandex_refresh_button"),
+                  .testTag("home_yandex_open_dialog_button"),
             )
           }
-          HomeYandexHeaderIconButton(
-            icon = if (state.hasToken) Icons.Rounded.OpenInFull else Icons.Rounded.Key,
-            label = if (!state.hasToken) "Подключить" else if (isSplitMode) null else "Открыть",
-            contentDescription = if (state.hasToken) "Открыть панель Яндекса" else "Подключить Яндекс",
-            enabled = true,
-            accentColor = accentColor,
-            isPrimary = !state.hasToken,
-            onClick = onOpenDialog,
-            modifier =
-              Modifier.focusRequester(openBtnFocusRequester)
-                .onPreviewKeyEvent { keyEvent ->
-                  if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                  when (keyEvent.key) {
-                    Key.DirectionUp -> {
-                      onNavigateUp()
-                      true
-                    }
-                    Key.DirectionLeft -> {
-                      if (state.hasToken) {
-                        runCatching { refreshBtnFocusRequester.requestFocus() }
-                      } else {
-                        onNavigateLeft?.invoke()
-                      }
-                      true
-                    }
-                    Key.DirectionRight -> true
-                    Key.DirectionDown -> {
-                      val firstRow = rows.firstOrNull()
-                      if (state.hasToken && !firstRow.isNullOrEmpty()) {
-                        val targetDev = firstRow.getOrElse(1) { firstRow.first() }
-                        deviceFocusRequesters[targetDev.id]?.let { runCatching { it.requestFocus() } }
-                      } else {
-                        onNavigateDown()
-                      }
-                      true
-                    }
-                    else -> false
-                  }
-                }
-                .testTag("home_yandex_open_dialog_button"),
-          )
         }
       }
 
@@ -412,7 +478,7 @@ fun HomeYandexSmartHomePanel(
           ) {
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
               modifier = Modifier.padding(10.dp),
             ) {
               Icon(
@@ -428,12 +494,36 @@ fun HomeYandexSmartHomePanel(
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
               )
-              Text(
-                text = "Нажмите «Подключить», чтобы управлять устройствами здесь",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = TextAlign.Center,
-              )
+              if (showPageIndicator) {
+                HomeYandexHeaderIconButton(
+                  icon = Icons.Rounded.Key,
+                  label = "Подключить",
+                  contentDescription = "Подключить Яндекс",
+                  enabled = true,
+                  accentColor = accentColor,
+                  isPrimary = true,
+                  onClick = onOpenDialog,
+                  modifier =
+                    Modifier.focusRequester(openBtnFocusRequester)
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                          Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                            lockNavigationInside
+                          }
+                          else -> false
+                        }
+                      }
+                      .testTag("home_yandex_open_dialog_button"),
+                )
+              } else {
+                Text(
+                  text = "Нажмите «Подключить», чтобы управлять устройствами здесь",
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.labelSmall,
+                  textAlign = TextAlign.Center,
+                )
+              }
             }
           }
         }
@@ -456,7 +546,7 @@ fun HomeYandexSmartHomePanel(
           ) {
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
               modifier = Modifier.padding(10.dp),
             ) {
               Icon(
@@ -473,6 +563,29 @@ fun HomeYandexSmartHomePanel(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
+              if (showPageIndicator) {
+                HomeYandexHeaderIconButton(
+                  icon = Icons.Rounded.Refresh,
+                  label = "Обновить",
+                  contentDescription = "Обновить устройства",
+                  enabled = !state.isLoading,
+                  accentColor = accentColor,
+                  isLoading = state.isLoading,
+                  onClick = onRefresh,
+                  modifier =
+                    Modifier.focusRequester(refreshBtnFocusRequester)
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                          Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                            lockNavigationInside
+                          }
+                          else -> false
+                        }
+                      }
+                      .testTag("home_yandex_refresh_button"),
+                )
+              }
             }
           }
         }
@@ -481,11 +594,39 @@ fun HomeYandexSmartHomePanel(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
           ) {
-            Text(
-              text = "Нет подключённых устройств",
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.labelMedium,
-            )
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = "Нет подключённых устройств",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+              )
+              if (showPageIndicator) {
+                HomeYandexHeaderIconButton(
+                  icon = Icons.Rounded.Refresh,
+                  label = "Обновить",
+                  contentDescription = "Обновить устройства",
+                  enabled = !state.isLoading,
+                  accentColor = accentColor,
+                  isLoading = state.isLoading,
+                  onClick = onRefresh,
+                  modifier =
+                    Modifier.focusRequester(refreshBtnFocusRequester)
+                      .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                          Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                            lockNavigationInside
+                          }
+                          else -> false
+                        }
+                      }
+                      .testTag("home_yandex_refresh_button"),
+                )
+              }
+            }
           }
         }
         else -> {
@@ -539,7 +680,7 @@ fun HomeYandexSmartHomePanel(
                                 val prevRow = rows[rowIdx - 1]
                                 val target = prevRow[colIdx.coerceAtMost(prevRow.lastIndex)]
                                 deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
-                              } else {
+                              } else if (!showPageIndicator && !lockNavigationInside) {
                                 val targetHeader =
                                   if (state.hasToken && colIdx == 0 && rowItems.size > 1) {
                                     refreshBtnFocusRequester
@@ -555,7 +696,7 @@ fun HomeYandexSmartHomePanel(
                                 val nextRow = rows[rowIdx + 1]
                                 val target = nextRow[colIdx.coerceAtMost(nextRow.lastIndex)]
                                 deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
-                              } else {
+                              } else if (!lockNavigationInside) {
                                 onNavigateDown()
                               }
                               true
@@ -564,7 +705,7 @@ fun HomeYandexSmartHomePanel(
                               if (colIdx > 0) {
                                 val target = rowItems[colIdx - 1]
                                 deviceFocusRequesters[target.id]?.let { runCatching { it.requestFocus() } }
-                              } else {
+                              } else if (!lockNavigationInside) {
                                 onNavigateLeft?.invoke()
                               }
                               true

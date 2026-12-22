@@ -838,7 +838,7 @@ fun CameraPreviewHero(
   val cameraCardFocusRequester = remember { FocusRequester() }
   var cameraFocusGainedTimestamp by remember { mutableLongStateOf(0L) }
   var innerEnteredTimestamp by remember { mutableLongStateOf(0L) }
-  val active = isCameraFocused || isFocused || innerActive
+  val active = isFocused || innerActive
   val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
   val displayCameraTitle = activeCameraTitle.ifBlank { "Камера наблюдения" }
   val canSwitchCameras = selectedCameraCount > 1
@@ -893,7 +893,7 @@ fun CameraPreviewHero(
     }
   }
 
-  BackHandler(enabled = heroHasFocus || innerActive || isCameraFocused) {
+  BackHandler(enabled = heroHasFocus || innerActive || isFocused) {
     handleBackAction()
   }
 
@@ -973,11 +973,11 @@ fun CameraPreviewHero(
           }
           .clip(RoundedCornerShape(16.dp))
           .border(
-            width = if (innerActive || isCameraFocused || isFocused) 3.dp else 1.5.dp,
+            width = if (innerActive || isFocused) 3.dp else 1.5.dp,
             color =
               when {
                 innerActive -> colors.cameraAccent
-                isCameraFocused || isFocused -> colors.borderFocus
+                isFocused -> colors.borderFocus
                 else -> colors.cameraAccent.copy(alpha = 0.65f)
               },
             shape = RoundedCornerShape(16.dp),

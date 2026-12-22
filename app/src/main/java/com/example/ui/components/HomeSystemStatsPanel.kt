@@ -95,6 +95,10 @@ fun HomeSystemStatsBoostPanel(
   onNavigateLeft: (() -> Unit)? = null,
   onHomeBack: () -> Unit = onNavigateDown,
   onPanelFocusChanged: (Boolean) -> Unit = {},
+  showPageIndicator: Boolean = false,
+  activePageIndex: Int = 1,
+  suppressOuterBorder: Boolean = false,
+  lockNavigationInside: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -240,12 +244,16 @@ fun HomeSystemStatsBoostPanel(
           panelHasFocus = it.hasFocus
           onPanelFocusChanged(it.hasFocus)
         }
-        .clip(shape)
-        .background(surfaceColor, shape)
-        .border(
-          width = if (panelHasFocus) 2.5.dp else 1.5.dp,
-          color = borderColor,
-          shape = shape,
+        .then(
+          if (suppressOuterBorder) Modifier
+          else
+            Modifier.clip(shape)
+              .background(surfaceColor, shape)
+              .border(
+                width = if (panelHasFocus) 2.5.dp else 1.5.dp,
+                color = borderColor,
+                shape = shape,
+              )
         )
         .testTag("home_system_stats_panel"),
   ) {
@@ -291,16 +299,27 @@ fun HomeSystemStatsBoostPanel(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        if (uptimeShort.isNotEmpty()) {
-          Text(
-            text = uptimeShort,
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelSmall.copy(
-              fontSize = 10.5.sp,
-              platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-            maxLines = 1,
-          )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (uptimeShort.isNotEmpty()) {
+            Text(
+              text = uptimeShort,
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+              ),
+              maxLines = 1,
+            )
+          }
+          if (showPageIndicator) {
+            HeroPageIndicatorDots(
+              activePage = activePageIndex,
+              pageCount = 2,
+            )
+          }
         }
       }
 
@@ -393,20 +412,25 @@ fun HomeSystemStatsBoostPanel(
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (k) {
                   Key.DirectionLeft -> {
-                    val left = latestOnNavigateLeft
-                    if (left != null) {
-                      left()
+                    if (lockNavigationInside) {
                       true
                     } else {
-                      false
+                      val left = latestOnNavigateLeft
+                      if (left != null) {
+                        left()
+                        true
+                      } else {
+                        false
+                      }
                     }
                   }
+                  Key.DirectionRight -> lockNavigationInside
                   Key.DirectionUp -> {
-                    latestOnNavigateUp()
+                    if (!lockNavigationInside) latestOnNavigateUp()
                     true
                   }
                   Key.DirectionDown -> {
-                    latestOnNavigateDown()
+                    if (!lockNavigationInside) latestOnNavigateDown()
                     true
                   }
                   else -> false
