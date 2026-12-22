@@ -1540,13 +1540,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun resetHomeToFirstFavorite() {
     val state = uiState.value
+    val s = settingsFlow.value
+    val hasPinnedHero = (!s.disableCamera && s.cameraInsteadOfCarousel) || s.yandexInsteadOfCarousel
     val firstFav = state.favoriteApps.firstOrNull() ?: state.allApps.firstOrNull()
     focusedPreviewId.value = null
     if (firstFav != null) {
       val changedApp = settledAppId.value != firstFav.id || focusedAppId.value != firstFav.id
       focusedAppId.value = firstFav.id
       if (changedApp) {
-        loadFocusedAppContent(firstFav, immediate = true)
+        loadFocusedAppContent(firstFav, immediate = !hasPinnedHero)
       }
     }
     homeResetTick.value = homeResetTick.value + 1

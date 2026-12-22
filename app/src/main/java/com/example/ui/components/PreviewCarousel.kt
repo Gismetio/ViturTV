@@ -207,6 +207,7 @@ fun AppVideoPreviewRow(
   canOpenSourceMenu: Boolean = false,
   onOpenSourceMenu: () -> Unit = {},
   alignBottom: Boolean = false,
+  deferInitialNetworkLoad: Boolean = false,
   isCompact: Boolean,
 ) {
   if (previews.isEmpty()) return
@@ -578,7 +579,8 @@ fun AppVideoPreviewRow(
               mediaHeight = mediaHeight,
               isVideoActive = isCardVideoActive,
               canAutoplay = canAutoplay,
-              deferNetworkLoad = isFastScrolling,
+              deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad,
+              forcePlaceholder = isFastScrolling,
               instantFocus = isFastScrolling || isBlockRedraw,
               focusRequester = slotFocusRequesters[slot],
               onFocused = cardOnFocused,
@@ -637,6 +639,7 @@ private fun PreviewVideoCard(
   isVideoActive: Boolean,
   canAutoplay: Boolean,
   deferNetworkLoad: Boolean,
+  forcePlaceholder: Boolean = deferNetworkLoad,
   instantFocus: Boolean,
   focusRequester: FocusRequester,
   onFocused: () -> Unit,
@@ -738,12 +741,12 @@ private fun PreviewVideoCard(
           PreviewCardBackdrop(
             preview = item,
             deferNetworkLoad = deferNetworkLoad,
-            forcePlaceholder = deferNetworkLoad,
+            forcePlaceholder = forcePlaceholder,
             modifier = Modifier.fillMaxSize(),
           )
         }
 
-        if (!deferNetworkLoad) {
+        if (!forcePlaceholder) {
           NewYearSnowCap(
             cornerRadius = cardCorner,
             modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
@@ -790,21 +793,23 @@ private fun PreviewVideoCard(
         }
       }
 
-      FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
-        cornerRadius = cardCorner,
-        smallCornerRadius = cardSmallCorner,
-        accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
-        borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
-        borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
-        outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
-      )
+      if (active || focusProgressState.value > 0.001f) {
+        FocusHighlightOverlay(
+          focusProgressState = focusProgressState,
+          cornerRadius = cardCorner,
+          smallCornerRadius = cardSmallCorner,
+          accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
+          borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
+          borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
+          outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
+        )
+      }
     }
 
     Spacer(modifier = Modifier.height(5.dp))
 
     Text(
-      text = if (deferNetworkLoad) "Загрузка описания" else item.title,
+      text = if (forcePlaceholder) "Загрузка описания" else item.title,
       color = colors.textPrimary,
       style = MaterialTheme.typography.bodyMedium,
       fontWeight = FontWeight.SemiBold,
@@ -812,7 +817,7 @@ private fun PreviewVideoCard(
       overflow = TextOverflow.Ellipsis,
     )
     Text(
-      text = if (deferNetworkLoad) "" else item.subtitle,
+      text = if (forcePlaceholder) "" else item.subtitle,
       color = colors.textSecondary,
       style = MaterialTheme.typography.labelSmall,
       maxLines = 1,
@@ -829,6 +834,7 @@ fun CameraPreviewHero(
   selectedCameraCount: Int = 0,
   hasCustomCameraSelection: Boolean = false,
   suppressStream: Boolean = false,
+  pauseStream: Boolean = false,
   enterCarouselTick: Int,
   restoreCarouselTick: Int,
   onOpenFullscreen: () -> Unit,
@@ -858,11 +864,9 @@ fun CameraPreviewHero(
   var heroHasFocus by remember { mutableStateOf(false) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
   var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
-  var telemetry by remember(cameraResolution.url) { mutableStateOf(VideoStreamTelemetry()) }
   val cameraCardFocusRequester = remember { FocusRequester() }
   var cameraFocusGainedTimestamp by remember { mutableLongStateOf(0L) }
   var innerEnteredTimestamp by remember { mutableLongStateOf(0L) }
-  val active = isFocused || innerActive
   val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
   val displayCameraTitle = activeCameraTitle.ifBlank { "Камера наблюдения" }
   val canSwitchCameras = selectedCameraCount > 1
@@ -917,7 +921,7 @@ fun CameraPreviewHero(
     }
   }
 
-  BackHandler(enabled = heroHasFocus || innerActive || isFocused) {
+  BackHandler(enabled = !pauseStream && (heroHasFocus || innerActive || isFocused)) {
     handleBackAction()
   }
 
@@ -970,13 +974,6 @@ fun CameraPreviewHero(
     }
   }
 
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.014f else 1f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
-      label = "camera_preview_scale",
-    )
-
   Box(
     modifier =
       modifier
@@ -990,11 +987,6 @@ fun CameraPreviewHero(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .graphicsLayer {
-            val s = scaleState.value
-            scaleX = s
-            scaleY = s
-          }
           .clip(RoundedCornerShape(16.dp))
           .border(
             width = if (innerActive || isFocused) 3.dp else 1.5.dp,
@@ -1097,7 +1089,7 @@ fun CameraPreviewHero(
               false
             }
           }
-          .focusable()
+          .focusable(enabled = !pauseStream)
           .pointerInput(usesExternalControlState) {
             detectTapGestures(
               onTap = {
@@ -1158,17 +1150,20 @@ fun CameraPreviewHero(
           isMuted = true,
           reloadNonce = 0,
           useTextureView = true,
+          isPaused = pauseStream,
+          enableTelemetry = false,
           onTokenRefreshNeeded = onRetry,
-          onTelemetryUpdated = { telemetry = it },
           modifier = Modifier.fillMaxSize(),
         )
       }
 
-      NewYearSnowCap(
-        cornerRadius = 16.dp,
-        seed = 701,
-        modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
-      )
+      if (!pauseStream) {
+        NewYearSnowCap(
+          cornerRadius = 16.dp,
+          seed = 701,
+          modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
+        )
+      }
 
       // Live badge top-left
       Row(

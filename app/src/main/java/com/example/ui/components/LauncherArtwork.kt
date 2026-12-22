@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,9 +117,9 @@ internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
 
 object ViturImageLoader {
   @Volatile private var instance: ImageLoader? = null
-  // Holds up to 20 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~2.2 MB max)
-  // so flipping back and forth across 10-15 cards draws synchronously on Frame 0 with zero eviction flicker.
-  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(20)
+  // Holds up to 32 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~3.6 MB max)
+  // so flipping between Camera hero and Favorites draws synchronously on Frame 0 with zero eviction flicker.
+  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(32)
 
   fun get(context: Context): ImageLoader {
     instance?.let { return it }
@@ -500,14 +501,41 @@ suspend fun refreshStaleAppIconsInBackground(context: Context, apps: List<AppIte
 
 suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
   withContext(Dispatchers.IO) {
-    if (previews.size <= 3) return@withContext
-    // Let visible cards 0..2 settle cleanly before gently warming only the next 4 covers
-    delay(1_100L)
-    previews.drop(3).take(4).forEach { preview ->
+    if (previews.isEmpty()) return@withContext
+    // Warm the first 6 covers (including 0..2 when pinned Camera/Smart Home hero covers the carousel)
+    // so pressing Down to Favorites draws thumbnails synchronously on Frame 0 at locked 65 FPS.
+    delay(650L)
+    previews.take(6).forEach { preview ->
+      val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: return@forEach
+      if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) return@forEach
       ViturImageLoader.preloadSinglePreviewImage(context, preview)
-      delay(320L)
+      delay(180L)
     }
   }
+
+/**
+ * Fills rectangular TV app tiles cleanly from top to bottom without dark letterbox bars AND
+ * without horizontally cropping banner text/logos (e.g. LAMPA, HDRezka).
+ */
+private object SafeBannerContentScale : ContentScale {
+  override fun computeScaleFactor(srcSize: Size, dstSize: Size): ScaleFactor {
+    if (srcSize.width <= 0f || srcSize.height <= 0f || dstSize.width <= 0f || dstSize.height <= 0f) {
+      return ScaleFactor(1f, 1f)
+    }
+    val scaleX = dstSize.width / srcSize.width
+    val scaleY = dstSize.height / srcSize.height
+    val ratioDelta = maxOf(scaleX / scaleY, scaleY / scaleX)
+    return if (ratioDelta <= 1.38f) {
+      ScaleFactor(scaleX, scaleY)
+    } else {
+      val fitScale = minOf(scaleX, scaleY)
+      ScaleFactor(
+        scaleX = scaleX.coerceAtMost(fitScale * 1.26f),
+        scaleY = scaleY.coerceAtMost(fitScale * 1.26f),
+      )
+    }
+  }
+}
 
 @Composable
 fun AppTileArtwork(
@@ -809,49 +837,32 @@ fun InstalledAppTileArt(
   ) {
     when {
       art != null && art.isBanner && !showLabelInside -> {
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Color(0x660B101B)),
-          contentAlignment = Alignment.Center,
-        ) {
-          Image(
-            bitmap = art.bitmap,
-            contentDescription = app.title,
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Medium,
-            modifier = Modifier.fillMaxSize(),
-          )
-        }
+        Image(
+          bitmap = art.bitmap,
+          contentDescription = app.title,
+          contentScale = SafeBannerContentScale,
+          filterQuality = FilterQuality.Low,
+          modifier = Modifier.fillMaxSize(),
+        )
       }
       art != null && art.isBanner -> {
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Color(0xFF101520))
-              .padding(horizontal = 6.dp, vertical = 5.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Image(
-            bitmap = art.bitmap,
-            contentDescription = app.title,
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Medium,
-            modifier =
-              Modifier.fillMaxSize()
-                .clip(RoundedCornerShape(8.dp)),
-          )
-        }
+        Image(
+          bitmap = art.bitmap,
+          contentDescription = app.title,
+          contentScale = SafeBannerContentScale,
+          filterQuality = FilterQuality.Low,
+          modifier = Modifier.fillMaxSize(),
+        )
       }
       art != null && !showLabelInside -> {
         Image(
           bitmap = art.bitmap,
           contentDescription = app.title,
           contentScale = ContentScale.Fit,
-          filterQuality = FilterQuality.Medium,
+          filterQuality = FilterQuality.Low,
           modifier =
             Modifier.fillMaxSize()
-              .padding(6.dp)
+              .padding(4.dp)
               .clip(RoundedCornerShape(10.dp)),
         )
       }

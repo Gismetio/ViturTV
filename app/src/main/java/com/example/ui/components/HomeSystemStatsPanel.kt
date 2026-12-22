@@ -99,6 +99,7 @@ fun HomeSystemStatsBoostPanel(
   activePageIndex: Int = 1,
   suppressOuterBorder: Boolean = false,
   lockNavigationInside: Boolean = false,
+  isVisible: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -149,8 +150,9 @@ fun HomeSystemStatsBoostPanel(
   val latestOnHomeBack by rememberUpdatedState(onHomeBack)
   val latestIsBoosting by rememberUpdatedState(isBoosting)
 
-  // Periodically refresh real device stats while this panel is displayed
-  LaunchedEffect(Unit) {
+  // Periodically refresh real device stats ONLY while this panel is actually visible
+  LaunchedEffect(isVisible) {
+    if (!isVisible) return@LaunchedEffect
     delay(if (snapshot.totalRamMb > 0L) 1_400L else 450L)
     if (!latestIsBoosting) {
       latestOnRefresh()
@@ -202,7 +204,7 @@ fun HomeSystemStatsBoostPanel(
     }
   }
 
-  BackHandler(enabled = panelHasFocus) {
+  BackHandler(enabled = isVisible && panelHasFocus) {
     latestOnHomeBack()
   }
 

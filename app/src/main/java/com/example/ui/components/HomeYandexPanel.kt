@@ -169,6 +169,7 @@ fun HomeYandexSmartHomePanel(
   activePageIndex: Int = 0,
   suppressOuterBorder: Boolean = false,
   lockNavigationInside: Boolean = false,
+  isVisible: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -214,7 +215,7 @@ fun HomeYandexSmartHomePanel(
   var lastRestoreTick by remember { mutableIntStateOf(restoreTick) }
   val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
 
-  BackHandler(enabled = panelHasFocus, onBack = onHomeBack)
+  BackHandler(enabled = isVisible && panelHasFocus, onBack = onHomeBack)
 
   val requestRememberedFocus: () -> Unit = {
     val targetId = focusedDeviceId?.takeIf { id -> visibleDevices.any { it.id == id } }

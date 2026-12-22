@@ -85,12 +85,17 @@ fun Media3VideoBox(
   modifier: Modifier = Modifier,
   useTextureView: Boolean = false,
   resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+  isPaused: Boolean = false,
+  enableTelemetry: Boolean = true,
   onPlaybackReady: () -> Unit = {},
   onPlaybackError: (String) -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val latestAutoPlay by rememberUpdatedState(autoPlay)
+  val latestIsPaused by rememberUpdatedState(isPaused)
+  val latestEnableTelemetry by rememberUpdatedState(enableTelemetry)
 
   val exoPlayer =
     remember(context, videoUrl) {
@@ -115,6 +120,7 @@ fun Media3VideoBox(
     }
 
   fun pushTelemetry(sizeOverride: VideoSize? = null) {
+    if (!latestEnableTelemetry) return
     val vf = exoPlayer.videoFormat
     val af = exoPlayer.audioFormat
     val vSize = sizeOverride ?: exoPlayer.videoSize
@@ -160,16 +166,19 @@ fun Media3VideoBox(
     }
     exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     exoPlayer.volume = if (muted) 0f else 1f
-    exoPlayer.playWhenReady = autoPlay
+    exoPlayer.playWhenReady = autoPlay && !isPaused
     exoPlayer.setMediaItem(itemBuilder.build())
     exoPlayer.prepare()
   }
 
   LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
 
-  LaunchedEffect(exoPlayer, autoPlay) { exoPlayer.playWhenReady = autoPlay }
+  LaunchedEffect(exoPlayer, autoPlay, isPaused) {
+    exoPlayer.playWhenReady = autoPlay && !isPaused
+  }
 
-  LaunchedEffect(exoPlayer, videoUrl) {
+  LaunchedEffect(exoPlayer, videoUrl, enableTelemetry, isPaused) {
+    if (!enableTelemetry || isPaused) return@LaunchedEffect
     while (true) {
       delay(1_500L)
       if (exoPlayer.playbackState == Player.STATE_READY) {
@@ -221,7 +230,7 @@ fun Media3VideoBox(
     val lifecycleObserver = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
-        Lifecycle.Event.ON_RESUME -> if (autoPlay) exoPlayer.play()
+        Lifecycle.Event.ON_RESUME -> if (latestAutoPlay && !latestIsPaused) exoPlayer.play()
         else -> Unit
       }
     }
@@ -259,6 +268,7 @@ fun Media3VideoBox(
         isFocusableInTouchMode = false
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         clipToOutline = true
+        visibility = if (isPaused) View.INVISIBLE else View.VISIBLE
         player = exoPlayer
       }
     },
@@ -266,6 +276,10 @@ fun Media3VideoBox(
       if (view.player !== exoPlayer) view.player = exoPlayer
       if (view.resizeMode != resizeMode) {
         view.resizeMode = resizeMode
+      }
+      val targetVisibility = if (isPaused) View.INVISIBLE else View.VISIBLE
+      if (view.visibility != targetVisibility) {
+        view.visibility = targetVisibility
       }
     },
     modifier = modifier,
@@ -380,6 +394,8 @@ fun CameraStreamSurface(
   reloadNonce: Int,
   modifier: Modifier = Modifier,
   useTextureView: Boolean = false,
+  isPaused: Boolean = false,
+  enableTelemetry: Boolean = true,
   onTokenRefreshNeeded: () -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
   onError: (String) -> Unit = {},
@@ -419,6 +435,8 @@ fun CameraStreamSurface(
           autoPlay = true,
           loop = false,
           useTextureView = useTextureView,
+          isPaused = isPaused,
+          enableTelemetry = enableTelemetry,
           modifier = Modifier.fillMaxSize(),
           onPlaybackReady = {
             ready = true
@@ -507,6 +525,15 @@ fun CameraStreamSurface(
               webView.tag = targetTag
               webLoading = true
               webView.loadUrl(resolution.url)
+            }
+            val targetVisibility = if (isPaused) View.INVISIBLE else View.VISIBLE
+            if (webView.visibility != targetVisibility) {
+              webView.visibility = targetVisibility
+              if (isPaused) {
+                runCatching { webView.onPause() }
+              } else {
+                runCatching { webView.onResume() }
+              }
             }
           },
           onRelease = { webView ->

@@ -921,15 +921,17 @@ private fun AppLibraryCard(
         modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
       )
 
-      FocusHighlightOverlay(
-        focusProgressState = focusProgressState!!,
-        cornerRadius = themeCardCorner,
-        smallCornerRadius = themeCardSmallCorner,
-        accentColor = glowAccent,
-        borderColor = focusBorder,
-        borderWidth = layoutTheme.focusBorderWidth,
-        focusFillColor = glassStrongBg.copy(alpha = 0.28f),
-      )
+      if (active || focusProgressState!!.value > 0.001f) {
+        FocusHighlightOverlay(
+          focusProgressState = focusProgressState!!,
+          cornerRadius = themeCardCorner,
+          smallCornerRadius = themeCardSmallCorner,
+          accentColor = glowAccent,
+          borderColor = focusBorder,
+          borderWidth = layoutTheme.focusBorderWidth,
+          focusFillColor = glassStrongBg.copy(alpha = 0.28f),
+        )
+      }
     }
   }
 }
