@@ -10,10 +10,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -506,38 +508,45 @@ private fun SmartTubeTileArt(modifier: Modifier) {
 @Composable
 private fun LampaTileArt(modifier: Modifier) {
   val bgBrush = remember { Brush.linearGradient(listOf(Color(0xFF171A24), Color(0xFF232734))) }
-  Box(
-    modifier = modifier.background(bgBrush),
+  BoxWithConstraints(
+    modifier = modifier.background(bgBrush).padding(horizontal = 10.dp, vertical = 6.dp),
     contentAlignment = Alignment.Center,
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Canvas(modifier = Modifier.size(32.dp)) {
+    val isNarrow = maxWidth < 130.dp
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Canvas(modifier = Modifier.size(if (isNarrow) 22.dp else 28.dp)) {
         val center = Offset(size.width / 2f, size.height / 2f)
         drawCircle(
           color = Color.White.copy(alpha = 0.25f),
-          radius = size.minDimension * 0.46f,
+          radius = size.minDimension * 0.45f,
           center = center,
-          style = Stroke(width = 2.5.dp.toPx()),
+          style = Stroke(width = 2.dp.toPx()),
         )
         drawCircle(
           color = Color.White.copy(alpha = 0.55f),
-          radius = size.minDimension * 0.30f,
+          radius = size.minDimension * 0.29f,
           center = center,
-          style = Stroke(width = 2.5.dp.toPx()),
+          style = Stroke(width = 2.dp.toPx()),
         )
         drawCircle(
           color = Color.White,
-          radius = size.minDimension * 0.14f,
+          radius = size.minDimension * 0.13f,
           center = center,
         )
       }
-      Spacer(modifier = Modifier.width(8.dp))
+      Spacer(modifier = Modifier.width(if (isNarrow) 5.dp else 7.dp))
       Text(
         text = "LAMPA",
         color = Color.White,
-        fontSize = 16.sp,
+        fontSize = if (isNarrow) 12.sp else 14.sp,
         fontWeight = FontWeight.Light,
-        letterSpacing = 1.5.sp,
+        letterSpacing = if (isNarrow) 0.8.sp else 1.2.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -757,13 +766,23 @@ fun InstalledAppTileArt(
         }
       }
       art != null && art.isBanner -> {
-        Image(
-          bitmap = art.bitmap,
-          contentDescription = app.title,
-          contentScale = ContentScale.Crop,
-          filterQuality = FilterQuality.Low,
-          modifier = Modifier.fillMaxSize(),
-        )
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color(0xFF101520))
+              .padding(horizontal = 6.dp, vertical = 5.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            bitmap = art.bitmap,
+            contentDescription = app.title,
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.Medium,
+            modifier =
+              Modifier.fillMaxSize()
+                .clip(RoundedCornerShape(8.dp)),
+          )
+        }
       }
       art != null && !showLabelInside -> {
         Image(
@@ -779,7 +798,7 @@ fun InstalledAppTileArt(
       }
       art != null -> {
         Row(
-          modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+          modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.Center,
         ) {
@@ -787,10 +806,12 @@ fun InstalledAppTileArt(
             bitmap = art.bitmap,
             contentDescription = app.title,
             contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Low,
-            modifier = Modifier.size(38.dp),
+            filterQuality = FilterQuality.Medium,
+            modifier =
+              Modifier.size(34.dp)
+                .clip(RoundedCornerShape(8.dp)),
           )
-          Spacer(modifier = Modifier.width(8.dp))
+          Spacer(modifier = Modifier.width(7.dp))
           Text(
             text = app.title,
             color = colors.textPrimary,

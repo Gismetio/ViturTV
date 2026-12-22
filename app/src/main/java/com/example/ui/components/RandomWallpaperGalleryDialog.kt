@@ -2,7 +2,9 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -30,20 +32,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
-import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.RemoveDone
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,6 +69,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -99,11 +102,6 @@ private data class GalleryWallpaperEntry(
   val indexInCategory: Int,
 )
 
-private data class AutoPageSection(
-  val category: MacOsRandomWallpaperCategory,
-  val entries: List<GalleryWallpaperEntry>,
-)
-
 @Composable
 fun RandomWallpaperGalleryDialog(
   category: MacOsRandomWallpaperCategory,
@@ -117,111 +115,121 @@ fun RandomWallpaperGalleryDialog(
   BackHandler(onBack = onDismiss)
   val colors = ViturTheme.colors
   val isAutoMode = category == MacOsRandomWallpaperCategory.AUTO
+  val contentCategories = remember { MacOsRandomWallpaperCategory.contentCategories }
 
-  val displayedEntries: List<GalleryWallpaperEntry> =
-    remember(category, selectedUrlsByCategory, customPoolsByCategory) {
-      if (!isAutoMode) {
-        RandomWallpaperCatalog.urlsForCategory(category, customPoolsByCategory)
-          .distinct()
-          .mapIndexed { idx, url ->
-            GalleryWallpaperEntry(
-              category = category,
-              url = url,
-              indexInCategory = idx,
-            )
-          }
-      } else {
-        val globallySeen = LinkedHashSet<String>()
-        MacOsRandomWallpaperCategory.contentCategories.flatMap { cat ->
-          val pool = RandomWallpaperCatalog.urlsForCategory(cat, customPoolsByCategory)
-          val savedSet = selectedUrlsByCategory[cat.id]?.filter { pool.contains(it) }?.toSet()
-          val activeUrls = if (!savedSet.isNullOrEmpty()) pool.filter { savedSet.contains(it) } else pool
-          activeUrls.mapNotNull { url ->
-            if (!globallySeen.add(url)) return@mapNotNull null
-            GalleryWallpaperEntry(
-              category = cat,
-              url = url,
-              indexInCategory = pool.indexOf(url).coerceAtLeast(0),
-            )
-          }
-        }
+  var activeAutoCategory by
+    remember(category.id) {
+      mutableStateOf(
+        if (isAutoMode) contentCategories.first() else category
+      )
+    }
+  val activeCategory = if (isAutoMode) activeAutoCategory else category
+
+  val poolsByCategory: Map<String, List<String>> =
+    remember(customPoolsByCategory) {
+      val map = LinkedHashMap<String, List<String>>()
+      contentCategories.forEach { cat ->
+        map[cat.id] = RandomWallpaperCatalog.urlsForCategory(cat, customPoolsByCategory).distinct()
       }
+      map
     }
 
   var selectedByCategory by
     remember(category, initialSelectedUrls, selectedUrlsByCategory, customPoolsByCategory) {
       val initialMap = LinkedHashMap<String, Set<String>>()
       if (!isAutoMode) {
-        val allSet = displayedEntries.map { it.url }.toSet()
+        val poolSet = poolsByCategory[category.id].orEmpty().toSet()
         val validInitial =
           initialSelectedUrls
-            ?.filter { allSet.contains(it) }
+            ?.filter { poolSet.contains(it) }
             ?.toSet()
             ?.takeIf { it.isNotEmpty() }
-            ?: allSet
+            ?: poolSet
         initialMap[category.id] = validInitial
       } else {
-        for (cat in MacOsRandomWallpaperCategory.contentCategories) {
-          val catEntries = displayedEntries.filter { it.category == cat }.map { it.url }.toSet()
-          if (catEntries.isNotEmpty()) {
-            initialMap[cat.id] = catEntries
-          }
+        for (cat in contentCategories) {
+          val poolSet = poolsByCategory[cat.id].orEmpty().toSet()
+          val saved =
+            selectedUrlsByCategory[cat.id]
+              ?.filter { poolSet.contains(it) }
+              ?.toSet()
+              ?.takeIf { it.isNotEmpty() }
+          initialMap[cat.id] = saved ?: poolSet
         }
       }
       mutableStateOf<Map<String, Set<String>>>(initialMap)
     }
 
-  val totalCount = displayedEntries.size
-  val totalSelectedCount =
+  val displayedEntries: List<GalleryWallpaperEntry> =
+    remember(activeCategory, poolsByCategory) {
+      poolsByCategory[activeCategory.id].orEmpty().mapIndexed { idx, url ->
+        GalleryWallpaperEntry(
+          category = activeCategory,
+          url = url,
+          indexInCategory = idx,
+        )
+      }
+    }
+
+  val activeTotalCount = displayedEntries.size
+  val activeSelectedCount =
     displayedEntries.count { entry ->
       selectedByCategory[entry.category.id]?.contains(entry.url) == true
     }
 
-  val totalPages = ((totalCount + WALLPAPERS_PER_PAGE - 1) / WALLPAPERS_PER_PAGE).coerceAtLeast(1)
-  var currentPage by remember(category.id, totalPages) { mutableIntStateOf(0) }
+  val totalPages = ((activeTotalCount + WALLPAPERS_PER_PAGE - 1) / WALLPAPERS_PER_PAGE).coerceAtLeast(1)
+  var currentPage by remember(activeCategory.id, totalPages) { mutableIntStateOf(0) }
   val safePage = currentPage.coerceIn(0, totalPages - 1)
   val pageStart = safePage * WALLPAPERS_PER_PAGE
-  val pageEnd = (pageStart + WALLPAPERS_PER_PAGE).coerceAtMost(totalCount)
+  val pageEnd = (pageStart + WALLPAPERS_PER_PAGE).coerceAtMost(activeTotalCount)
   val pageEntries =
     remember(displayedEntries, pageStart, pageEnd) {
       if (pageStart < pageEnd) displayedEntries.subList(pageStart, pageEnd) else emptyList()
     }
 
-  val autoPageSections =
-    remember(isAutoMode, pageEntries) {
-      if (!isAutoMode || pageEntries.isEmpty()) {
-        emptyList()
-      } else {
-        val sections = ArrayList<AutoPageSection>()
-        var currentCat: MacOsRandomWallpaperCategory? = null
-        var currentList = ArrayList<GalleryWallpaperEntry>()
-        for (entry in pageEntries) {
-          if (entry.category != currentCat) {
-            if (currentCat != null && currentList.isNotEmpty()) {
-              sections.add(AutoPageSection(currentCat, currentList))
-            }
-            currentCat = entry.category
-            currentList = ArrayList()
-          }
-          currentList.add(entry)
-        }
-        if (currentCat != null && currentList.isNotEmpty()) {
-          sections.add(AutoPageSection(currentCat, currentList))
-        }
-        sections
-      }
-    }
-
   val gridState = rememberLazyGridState()
-  val firstItemFocus = remember { FocusRequester() }
+  val tileRequesters = remember { List(WALLPAPERS_PER_PAGE) { FocusRequester() } }
+  val categoryRequesters = remember(contentCategories.size) { List(contentCategories.size) { FocusRequester() } }
+  var pendingFocusSlot by remember { mutableIntStateOf(-1) }
+  var focusRequestTick by remember { mutableIntStateOf(0) }
+  var didInitialFocus by remember { mutableStateOf(false) }
 
   LaunchedEffect(category.id) {
-    delay(100L)
-    runCatching { firstItemFocus.requestFocus() }
+    if (!didInitialFocus) {
+      didInitialFocus = true
+      delay(100L)
+      runCatching { tileRequesters[0].requestFocus() }
+    }
   }
 
-  LaunchedEffect(safePage) {
+  LaunchedEffect(safePage, activeCategory.id) {
     gridState.scrollToItem(0)
+  }
+
+  LaunchedEffect(focusRequestTick) {
+    if (focusRequestTick > 0 && pendingFocusSlot >= 0) {
+      val slot = pendingFocusSlot
+      pendingFocusSlot = -1
+      withFrameNanos {}
+      withFrameNanos {}
+      val maxIdx = pageEntries.lastIndex
+      if (maxIdx >= 0) {
+        val target = slot.coerceIn(0, maxIdx)
+        val ok = runCatching { tileRequesters[target].requestFocus() }.isSuccess
+        if (!ok) {
+          delay(45L)
+          runCatching { tileRequesters[target].requestFocus() }
+        }
+      }
+    }
+  }
+
+  fun requestPageWithFocus(targetPage: Int, slotInPage: Int) {
+    val clamped = targetPage.coerceIn(0, totalPages - 1)
+    if (clamped == safePage) return
+    pendingFocusSlot = slotInPage
+    currentPage = clamped
+    focusRequestTick++
   }
 
   fun toggleEntry(entry: GalleryWallpaperEntry) {
@@ -272,7 +280,7 @@ fun RandomWallpaperGalleryDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Text(
-              text = category.label,
+              text = if (isAutoMode) "${category.label} • ${activeCategory.label}" else category.label,
               color = colors.textPrimary,
               style = MaterialTheme.typography.headlineSmall,
               fontWeight = FontWeight.Bold,
@@ -285,27 +293,12 @@ fun RandomWallpaperGalleryDialog(
               border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.55f)),
             ) {
               Text(
-                text = "Выбрано $totalSelectedCount из $totalCount",
+                text = "Выбрано $activeSelectedCount из $activeTotalCount",
                 color = Color.White,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp),
               )
-            }
-            if (totalPages > 1) {
-              Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-              ) {
-                Text(
-                  text = "Стр. ${safePage + 1}/$totalPages",
-                  color = colors.textSecondary,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                )
-              }
             }
           }
 
@@ -320,16 +313,13 @@ fun RandomWallpaperGalleryDialog(
               icon = Icons.Rounded.DoneAll,
               label = "Все",
               onClick = {
-                val restored = LinkedHashMap<String, Set<String>>()
-                displayedEntries.groupBy { it.category.id }.forEach { (catId, list) ->
-                  restored[catId] = list.map { it.url }.toSet()
-                }
-                selectedByCategory = restored
+                val allInCat = displayedEntries.map { it.url }.toSet()
+                val nextMap = selectedByCategory + (activeCategory.id to allInCat)
+                selectedByCategory = nextMap
                 if (!isAutoMode) {
-                  val fallback = displayedEntries.map { it.url }.toSet()
-                  onSave(restored[category.id].orEmpty().ifEmpty { fallback })
+                  onSave(allInCat)
                 } else {
-                  onSaveAutoSelections(restored)
+                  onSaveAutoSelections(nextMap)
                 }
               },
               modifier = Modifier.testTag("wallpaper_gallery_select_all"),
@@ -338,17 +328,15 @@ fun RandomWallpaperGalleryDialog(
               icon = Icons.Rounded.RemoveDone,
               label = "Снять",
               onClick = {
-                val minimal = LinkedHashMap<String, Set<String>>()
-                displayedEntries.groupBy { it.category.id }.forEach { (catId, list) ->
-                  val first = list.firstOrNull()?.url
-                  if (first != null) minimal[catId] = setOf(first)
-                }
-                selectedByCategory = minimal
+                val first = displayedEntries.firstOrNull()?.url
+                val minimal = if (first != null) setOf(first) else emptySet()
+                val nextMap = selectedByCategory + (activeCategory.id to minimal)
+                selectedByCategory = nextMap
                 if (!isAutoMode) {
                   val fallback = displayedEntries.map { it.url }.toSet()
-                  onSave(minimal[category.id].orEmpty().ifEmpty { fallback })
+                  onSave(minimal.ifEmpty { fallback })
                 } else {
-                  onSaveAutoSelections(minimal)
+                  onSaveAutoSelections(nextMap)
                 }
               },
               modifier = Modifier.testTag("wallpaper_gallery_clear_all"),
@@ -358,145 +346,287 @@ fun RandomWallpaperGalleryDialog(
 
         HorizontalDivider(color = colors.borderSubtle)
 
-        // Paginated Grid (Strictly max 15 wallpapers per page)
+        // Paginated Grid (Strictly max 15 wallpapers per page) + Right-Center Vertical Dot Indicator
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
           val columns = if (maxWidth < 680.dp) 3 else 5
+          val rightPad = if (totalPages > 1) 44.dp else 24.dp
           LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = rightPad, top = 14.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize().testTag("wallpaper_gallery_grid"),
           ) {
-            if (!isAutoMode) {
-              itemsIndexed(items = pageEntries, key = { _, entry -> entry.url }) { localIdx, entry ->
-                val isSelected = selectedByCategory[entry.category.id]?.contains(entry.url) == true
-                val fallbackBrush =
-                  remember(entry.category) { categoryFallbackBrush(entry.category) }
-                WallpaperGalleryTile(
-                  index = entry.indexInCategory,
-                  url = entry.url,
-                  selected = isSelected,
-                  fallbackBrush = fallbackBrush,
-                  onToggle = { toggleEntry(entry) },
-                  modifier =
-                    Modifier.testTag("wallpaper_gallery_item_${entry.indexInCategory}")
-                      .then(if (localIdx == 0) Modifier.focusRequester(firstItemFocus) else Modifier),
-                )
-              }
-            } else {
-              var emittedFirstOnPage = false
-              autoPageSections.forEach { section ->
-                val sectionCat = section.category
-                val allInCat = displayedEntries.filter { it.category == sectionCat }
-                val activeInCat =
-                  allInCat.count { selectedByCategory[sectionCat.id]?.contains(it.url) == true }
-                item(
-                  key = "cat_header_${safePage}_${sectionCat.id}",
-                  span = { GridItemSpan(maxLineSpan) },
-                ) {
-                  GalleryCategorySectionHeader(
-                    category = sectionCat,
-                    activeCount = activeInCat,
-                    totalCount = allInCat.size,
-                  )
-                }
+            itemsIndexed(
+              items = pageEntries,
+              key = { _, entry -> "${entry.category.id}:${entry.url}" },
+            ) { localIdx, entry ->
+              val isSelected = selectedByCategory[entry.category.id]?.contains(entry.url) == true
+              val fallbackBrush =
+                remember(entry.category) { categoryFallbackBrush(entry.category) }
+              val row = localIdx / columns
+              val col = localIdx % columns
+              val totalRowsOnPage = ((pageEntries.size + columns - 1) / columns).coerceAtLeast(1)
+              val isBottomRowInCol = localIdx + columns >= pageEntries.size
 
-                itemsIndexed(
-                  items = section.entries,
-                  key = { _, entry -> "${entry.category.id}:${entry.url}" },
-                ) { _, entry ->
-                  val isFirstTile = !emittedFirstOnPage
-                  if (isFirstTile) emittedFirstOnPage = true
-                  val isSelected =
-                    selectedByCategory[entry.category.id]?.contains(entry.url) == true
-                  val fallbackBrush =
-                    remember(entry.category) { categoryFallbackBrush(entry.category) }
-                  WallpaperGalleryTile(
-                    index = entry.indexInCategory,
-                    url = entry.url,
-                    selected = isSelected,
-                    fallbackBrush = fallbackBrush,
-                    onToggle = { toggleEntry(entry) },
-                    modifier =
-                      Modifier.testTag(
-                        "wallpaper_gallery_item_${entry.category.id}_${entry.indexInCategory}"
-                      )
-                        .then(if (isFirstTile) Modifier.focusRequester(firstItemFocus) else Modifier),
+              WallpaperGalleryTile(
+                index = entry.indexInCategory,
+                url = entry.url,
+                selected = isSelected,
+                fallbackBrush = fallbackBrush,
+                onToggle = { toggleEntry(entry) },
+                modifier =
+                  Modifier.testTag(
+                    "wallpaper_gallery_item_${entry.category.id}_${entry.indexInCategory}"
                   )
-                }
-              }
+                    .focusRequester(tileRequesters[localIdx])
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                      when (keyEvent.key) {
+                        Key.DirectionDown -> {
+                          if (isBottomRowInCol) {
+                            if (safePage < totalPages - 1) {
+                              val nextStart = (safePage + 1) * WALLPAPERS_PER_PAGE
+                              val nextCount = (activeTotalCount - nextStart).coerceAtLeast(1)
+                              val targetSlot = col.coerceAtMost(nextCount - 1)
+                              requestPageWithFocus(safePage + 1, targetSlot)
+                              true
+                            } else if (isAutoMode) {
+                              val activeCatIdx =
+                                contentCategories.indexOf(activeCategory).coerceAtLeast(0)
+                              runCatching { categoryRequesters[activeCatIdx].requestFocus() }
+                              true
+                            } else {
+                              row == totalRowsOnPage - 1
+                            }
+                          } else {
+                            false
+                          }
+                        }
+                        Key.DirectionUp -> {
+                          if (row == 0 && safePage > 0) {
+                            val prevCount = WALLPAPERS_PER_PAGE.coerceAtMost(activeTotalCount)
+                            val prevLastRow = (prevCount - 1) / columns
+                            val candidate = prevLastRow * columns + col
+                            val targetSlot = candidate.coerceAtMost(prevCount - 1)
+                            requestPageWithFocus(safePage - 1, targetSlot)
+                            true
+                          } else {
+                            false
+                          }
+                        }
+                        else -> false
+                      }
+                    },
+              )
             }
+          }
+
+          if (totalPages > 1) {
+            VerticalGalleryPageIndicator(
+              activePage = safePage,
+              pageCount = totalPages,
+              onSelectPage = { p -> requestPageWithFocus(p, 0) },
+              modifier =
+                Modifier.align(Alignment.CenterEnd)
+                  .padding(end = 10.dp)
+                  .testTag("wallpaper_gallery_page_indicator"),
+            )
           }
         }
 
-        // Bottom Pagination Bar
-        if (totalPages > 1) {
+        // Minimal Bottom Category Selector in Auto mode (replaces pagination buttons)
+        if (isAutoMode) {
           HorizontalDivider(color = colors.borderSubtle)
           Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.Center,
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 10.dp)
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            GalleryCompactActionButton(
-              icon = Icons.AutoMirrored.Rounded.NavigateBefore,
-              label = "Предыдущая",
-              enabled = safePage > 0,
-              onClick = { if (safePage > 0) currentPage = safePage - 1 },
-              modifier = Modifier.testTag("wallpaper_gallery_prev_page"),
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              for (p in 0 until totalPages) {
-                val activePage = p == safePage
-                Box(
-                  modifier =
-                    Modifier.minimumInteractiveComponentSize()
-                      .clickable { currentPage = p },
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Box(
-                    modifier =
-                      Modifier.height(28.dp)
-                        .widthIn(min = 32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                          if (activePage) colors.glowAccent else Color.White.copy(alpha = 0.08f)
-                        )
-                        .border(
-                          width = 1.dp,
-                          color =
-                            if (activePage) Color.White else Color.White.copy(alpha = 0.16f),
-                          shape = RoundedCornerShape(8.dp),
-                        )
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    Text(
-                      text = "${p + 1}",
-                      color = Color.White,
-                      style = MaterialTheme.typography.labelMedium,
-                      fontWeight = if (activePage) FontWeight.Bold else FontWeight.Medium,
-                    )
+            contentCategories.forEachIndexed { idx, cat ->
+              val pool = poolsByCategory[cat.id].orEmpty()
+              val selSet = selectedByCategory[cat.id].orEmpty()
+              val selCount = pool.count { selSet.contains(it) }
+              val isActiveCat = cat == activeCategory
+              GalleryCategoryPill(
+                label = "${cat.label} ($selCount/${pool.size})",
+                accentHex = cat.previewMidHex,
+                selected = isActiveCat,
+                onClick = {
+                  if (activeAutoCategory != cat) {
+                    activeAutoCategory = cat
                   }
-                }
-              }
+                },
+                modifier =
+                  Modifier.focusRequester(categoryRequesters[idx])
+                    .onPreviewKeyEvent { keyEvent ->
+                      if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionUp) {
+                        val lastIdx = pageEntries.lastIndex
+                        if (lastIdx >= 0) {
+                          runCatching { tileRequesters[lastIdx].requestFocus() }
+                        }
+                        true
+                      } else {
+                        false
+                      }
+                    }
+                    .testTag("wallpaper_gallery_cat_${cat.id}"),
+              )
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            GalleryCompactActionButton(
-              icon = Icons.AutoMirrored.Rounded.NavigateNext,
-              label = "Следующая",
-              enabled = safePage < totalPages - 1,
-              onClick = { if (safePage < totalPages - 1) currentPage = safePage + 1 },
-              modifier = Modifier.testTag("wallpaper_gallery_next_page"),
-            )
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun VerticalGalleryPageIndicator(
+  activePage: Int,
+  pageCount: Int,
+  onSelectPage: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val containerShape = RoundedCornerShape(999.dp)
+  Column(
+    modifier =
+      modifier
+        .clip(containerShape)
+        .background(Color.White.copy(alpha = 0.08f))
+        .border(1.dp, Color.White.copy(alpha = 0.14f), containerShape)
+        .padding(horizontal = 6.dp, vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    repeat(pageCount) { index ->
+      val isActive = index == activePage
+      val dotColor by
+        animateColorAsState(
+          targetValue =
+            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          label = "wp_page_dot_color_$index",
+        )
+      val dotSize by
+        animateDpAsState(
+          targetValue = if (isActive) 10.dp else 8.dp,
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          label = "wp_page_dot_size_$index",
+        )
+      Box(
+        modifier =
+          Modifier.size(dotSize)
+            .clip(CircleShape)
+            .background(dotColor)
+            .then(
+              if (isActive) {
+                Modifier.border(1.dp, Color(0xFF86EFAC).copy(alpha = 0.78f), CircleShape)
+              } else {
+                Modifier
+              }
+            )
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+            ) { onSelectPage(index) }
+            .testTag("wallpaper_gallery_page_dot_$index"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun GalleryCategoryPill(
+  label: String,
+  accentHex: Long,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val shape = remember { RoundedCornerShape(999.dp) }
+  val bgColor =
+    when {
+      active -> Color(0xFFF1F5F9)
+      selected -> colors.glowAccent.copy(alpha = 0.22f)
+      else -> Color.White.copy(alpha = 0.06f)
+    }
+  val borderColor =
+    when {
+      active -> Color.White
+      selected -> colors.glowAccent.copy(alpha = 0.78f)
+      else -> Color.White.copy(alpha = 0.14f)
+    }
+  val textColor =
+    when {
+      active -> Color(0xFF0F172A)
+      selected -> Color.White
+      else -> colors.textSecondary
+    }
+  val scale by
+    animateFloatAsState(
+      targetValue = if (active) 1.04f else 1f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "wp_cat_pill_scale",
+    )
+
+  Box(
+    modifier =
+      modifier
+        .minimumInteractiveComponentSize()
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(label) {
+          awaitPointerEventScope {
+            while (true) {
+              when (awaitPointerEvent().type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        ),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(
+      modifier =
+        Modifier.height(36.dp)
+          .clip(shape)
+          .background(bgColor, shape)
+          .border(width = if (active || selected) 1.5.dp else 1.dp, color = borderColor, shape = shape)
+          .padding(horizontal = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier.size(8.dp)
+            .clip(CircleShape)
+            .background(Color(accentHex))
+      )
+      Text(
+        text = label,
+        color = textColor,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+      )
     }
   }
 }
@@ -509,50 +639,6 @@ private fun categoryFallbackBrush(category: MacOsRandomWallpaperCategory): Brush
       Color(category.previewBottomHex),
     )
   )
-
-@Composable
-private fun GalleryCategorySectionHeader(
-  category: MacOsRandomWallpaperCategory,
-  activeCount: Int,
-  totalCount: Int,
-) {
-  val colors = ViturTheme.colors
-  Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
-        .background(Color.White.copy(alpha = 0.06f))
-        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-        .padding(horizontal = 12.dp, vertical = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.SpaceBetween,
-  ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Box(
-        modifier =
-          Modifier.size(10.dp)
-            .clip(CircleShape)
-            .background(Color(category.previewMidHex))
-            .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape)
-      )
-      Text(
-        text = category.label,
-        color = colors.textPrimary,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-      )
-    }
-    Text(
-      text = "$activeCount / $totalCount",
-      color = colors.textSecondary,
-      style = MaterialTheme.typography.labelMedium,
-      fontWeight = FontWeight.SemiBold,
-    )
-  }
-}
 
 @Composable
 private fun GalleryCompactActionButton(

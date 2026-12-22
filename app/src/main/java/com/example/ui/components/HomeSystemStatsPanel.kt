@@ -151,14 +151,12 @@ fun HomeSystemStatsBoostPanel(
 
   // Periodically refresh real device stats while this panel is displayed
   LaunchedEffect(Unit) {
-    if (snapshot.totalRamMb > 0L) {
-      delay(900L)
-    }
+    delay(if (snapshot.totalRamMb > 0L) 1_400L else 450L)
     if (!latestIsBoosting) {
       latestOnRefresh()
     }
     while (isActive) {
-      delay(4_500L)
+      delay(8_000L)
       if (!latestIsBoosting) {
         latestOnRefresh()
       }

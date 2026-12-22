@@ -123,6 +123,8 @@ import com.example.ui.components.LocalNewYearMode
 import com.example.ui.components.LocalOnHomeKey
 import com.example.ui.components.LocalOnNavSound
 import com.example.ui.components.NetworkDiagnosticsDialog
+import com.example.ui.components.ScreensaverOverlay
+import com.example.ui.components.ScreensaverSettingsDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SettingsMenuOverlay
 import com.example.ui.components.SystemMonitorDialog
@@ -193,6 +195,10 @@ internal fun Window.lockRefreshRateTo60Fps(context: Context) {
 class MainActivity : ComponentActivity() {
   private var launcherViewModel: LauncherViewModel? = null
   private var displayManager: DisplayManager? = null
+  internal var isScreensaverCurrentlyVisible: Boolean = false
+  internal var onDismissScreensaverRequest: (() -> Unit)? = null
+  internal var lastUserActivityMs: Long = android.os.SystemClock.uptimeMillis()
+  private var consumeWakeKeyUpCode: Int? = null
   private val displayListener =
     object : DisplayManager.DisplayListener {
       override fun onDisplayAdded(displayId: Int) = Unit
@@ -240,7 +246,29 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onUserInteraction() {
+    super.onUserInteraction()
+    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+  }
+
   override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+    if (isScreensaverCurrentlyVisible) {
+      if (event.action == AndroidKeyEvent.ACTION_DOWN) {
+        consumeWakeKeyUpCode = event.keyCode
+        onDismissScreensaverRequest?.invoke()
+        return true
+      }
+      if (event.action == AndroidKeyEvent.ACTION_UP && consumeWakeKeyUpCode == event.keyCode) {
+        consumeWakeKeyUpCode = null
+        return true
+      }
+      return true
+    }
+    if (event.action == AndroidKeyEvent.ACTION_UP && consumeWakeKeyUpCode == event.keyCode) {
+      consumeWakeKeyUpCode = null
+      return true
+    }
     val vm = launcherViewModel
     if (event.action == AndroidKeyEvent.ACTION_DOWN) {
       val soundEvent =
@@ -323,8 +351,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   val appsTabFocusRequester = remember { FocusRequester() }
   val settingsButtonFocusRequester = remember { FocusRequester() }
   var isSettingsMenuOpen by remember { mutableStateOf(false) }
+  var isScreensaverSettingsOpen by remember { mutableStateOf(false) }
+  var isScreensaverActive by remember { mutableStateOf(false) }
   var isCarouselSourceMenuOpen by remember { mutableStateOf(false) }
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
+  val hostActivity = context as? MainActivity
 
   val anyDialogOpen =
     state.isSettingsOpen ||
@@ -340,7 +371,53 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.diagnostics.isOpen ||
       state.systemMonitor.isOpen ||
       state.yandexSmartHome.isOpen ||
+      isScreensaverSettingsOpen ||
+      isScreensaverActive ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
+
+  DisposableEffect(hostActivity, isScreensaverActive) {
+    hostActivity?.isScreensaverCurrentlyVisible = isScreensaverActive
+    hostActivity?.onDismissScreensaverRequest = {
+      isScreensaverActive = false
+      hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+    }
+    onDispose {
+      if (hostActivity != null && !isScreensaverActive) {
+        hostActivity.isScreensaverCurrentlyVisible = false
+      }
+    }
+  }
+
+  LaunchedEffect(
+    state.settings.screensaverEnabled,
+    state.settings.screensaverTimeoutMinutes,
+    anyDialogOpen,
+    isSettingsMenuOpen,
+    isCarouselSourceMenuOpen,
+    state.isCameraFullscreen,
+    state.fullscreenPreview,
+  ) {
+    if (!state.settings.screensaverEnabled ||
+      anyDialogOpen ||
+      isSettingsMenuOpen ||
+      isCarouselSourceMenuOpen ||
+      state.isCameraFullscreen ||
+      state.fullscreenPreview != null
+    ) {
+      return@LaunchedEffect
+    }
+    val timeoutMs = state.settings.screensaverTimeoutMinutes.coerceIn(1, 30) * 60_000L
+    while (true) {
+      val now = android.os.SystemClock.uptimeMillis()
+      val lastAct = hostActivity?.lastUserActivityMs ?: now
+      val elapsed = now - lastAct
+      if (elapsed >= timeoutMs) {
+        isScreensaverActive = true
+        return@LaunchedEffect
+      }
+      delay((timeoutMs - elapsed).coerceIn(1_000L, 15_000L))
+    }
+  }
 
   var wasSettingsDialogOpen by remember { mutableStateOf(false) }
 
@@ -980,6 +1057,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             wasSettingsDialogOpen = true
             viewModel.openWeatherSettings()
           },
+          onOpenScreensaverSettings = {
+            wasSettingsDialogOpen = true
+            isSettingsMenuOpen = false
+            isScreensaverSettingsOpen = true
+          },
           onOpenCarouselSettings = {
             wasSettingsDialogOpen = true
             viewModel.openCarouselSettings()
@@ -1079,7 +1161,40 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
       }
 
-      if (state.settings.showFpsCounter) {
+      if (isScreensaverSettingsOpen) {
+        ScreensaverSettingsDialog(
+          enabled = state.settings.screensaverEnabled,
+          timeoutMinutes = state.settings.screensaverTimeoutMinutes,
+          slideIntervalSeconds = state.settings.screensaverSlideIntervalSeconds,
+          showClockWeather = state.settings.screensaverShowClockWeather,
+          onToggleEnabled = viewModel::setScreensaverEnabled,
+          onSelectTimeoutMinutes = viewModel::setScreensaverTimeoutMinutes,
+          onSelectSlideIntervalSeconds = viewModel::setScreensaverSlideIntervalSeconds,
+          onToggleShowClockWeather = viewModel::setScreensaverShowClockWeather,
+          onStartNow = {
+            isScreensaverSettingsOpen = false
+            isScreensaverActive = true
+          },
+          onDismiss = { isScreensaverSettingsOpen = false },
+        )
+      }
+
+      if (isScreensaverActive) {
+        ScreensaverOverlay(
+          weather = state.weather,
+          randomCategoryId = state.settings.macOsRandomWallpaperCategory,
+          selectedUrlsByCategory = state.settings.macOsRandomWallpaperSelectedUrls,
+          customPoolsByCategory = state.settings.macOsRandomWallpaperPools,
+          slideIntervalSeconds = state.settings.screensaverSlideIntervalSeconds,
+          showClockWeather = state.settings.screensaverShowClockWeather,
+          onDismiss = {
+            isScreensaverActive = false
+            hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+          },
+        )
+      }
+
+      if (state.settings.showFpsCounter && !isScreensaverActive) {
         FpsCounterOverlay(
           modifier =
             Modifier.align(Alignment.TopStart)

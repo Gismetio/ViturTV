@@ -2282,6 +2282,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun setScreensaverEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      prefsRepo.updateScreensaverEnabled(enabled)
+      showBanner(if (enabled) "Скринсейвер включён" else "Скринсейвер выключен")
+    }
+  }
+
+  fun setScreensaverTimeoutMinutes(minutes: Int) {
+    viewModelScope.launch {
+      prefsRepo.updateScreensaverTimeoutMinutes(minutes)
+      showBanner("Скринсейвер: через $minutes мин")
+    }
+  }
+
+  fun setScreensaverSlideIntervalSeconds(seconds: Int) {
+    viewModelScope.launch {
+      prefsRepo.updateScreensaverSlideIntervalSeconds(seconds)
+      showBanner("Смена фото: каждые $seconds сек")
+    }
+  }
+
+  fun setScreensaverShowClockWeather(show: Boolean) {
+    viewModelScope.launch {
+      prefsRepo.updateScreensaverShowClockWeather(show)
+    }
+  }
+
   fun setMacOsRandomWallpaperSelection(categoryId: String, selectedUrls: Set<String>) {
     viewModelScope.launch {
       val cat = com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId)

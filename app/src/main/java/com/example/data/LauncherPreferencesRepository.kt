@@ -87,6 +87,10 @@ data class LauncherSettings(
   val appPreviewSources: Map<String, String> = emptyMap(),
   val hdmiOverrides: Map<String, HdmiInputOverride> = emptyMap(),
   val cachedGithubBuild: Int? = null,
+  val screensaverEnabled: Boolean = true,
+  val screensaverTimeoutMinutes: Int = 5,
+  val screensaverSlideIntervalSeconds: Int = 30,
+  val screensaverShowClockWeather: Boolean = true,
 )
 
 class LauncherPreferencesRepository(private val context: Context) {
@@ -124,6 +128,10 @@ class LauncherPreferencesRepository(private val context: Context) {
     val APP_PREVIEW_SOURCES_JSON = stringPreferencesKey("app_preview_sources_json")
     val HDMI_OVERRIDES_JSON = stringPreferencesKey("hdmi_overrides_json")
     val CACHED_GITHUB_BUILD = intPreferencesKey("cached_github_build")
+    val SCREENSAVER_ENABLED = booleanPreferencesKey("screensaver_enabled")
+    val SCREENSAVER_TIMEOUT_MINUTES = intPreferencesKey("screensaver_timeout_minutes")
+    val SCREENSAVER_SLIDE_INTERVAL_SECONDS = intPreferencesKey("screensaver_slide_interval_seconds")
+    val SCREENSAVER_SHOW_CLOCK_WEATHER = booleanPreferencesKey("screensaver_show_clock_weather")
   }
 
   val settingsFlow: Flow<LauncherSettings> =
@@ -179,6 +187,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         appPreviewSources = sources,
         hdmiOverrides = hdmiMap,
         cachedGithubBuild = prefs[Keys.CACHED_GITHUB_BUILD]?.takeIf { it > 0 },
+        screensaverEnabled = prefs[Keys.SCREENSAVER_ENABLED] ?: true,
+        screensaverTimeoutMinutes = (prefs[Keys.SCREENSAVER_TIMEOUT_MINUTES] ?: 5).coerceIn(1, 30),
+        screensaverSlideIntervalSeconds = (prefs[Keys.SCREENSAVER_SLIDE_INTERVAL_SECONDS] ?: 30).coerceIn(10, 120),
+        screensaverShowClockWeather = prefs[Keys.SCREENSAVER_SHOW_CLOCK_WEATHER] ?: true,
       )
     }
 
@@ -321,6 +333,24 @@ class LauncherPreferencesRepository(private val context: Context) {
 
   suspend fun updateNewYearMode(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.NEW_YEAR_MODE] = enabled }
+  }
+
+  suspend fun updateScreensaverEnabled(enabled: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SCREENSAVER_ENABLED] = enabled }
+  }
+
+  suspend fun updateScreensaverTimeoutMinutes(minutes: Int) {
+    val clamped = minutes.coerceIn(1, 30)
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SCREENSAVER_TIMEOUT_MINUTES] = clamped }
+  }
+
+  suspend fun updateScreensaverSlideIntervalSeconds(seconds: Int) {
+    val clamped = seconds.coerceIn(10, 120)
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SCREENSAVER_SLIDE_INTERVAL_SECONDS] = clamped }
+  }
+
+  suspend fun updateScreensaverShowClockWeather(show: Boolean) {
+    context.launcherDataStore.edit { prefs -> prefs[Keys.SCREENSAVER_SHOW_CLOCK_WEATHER] = show }
   }
 
   suspend fun updateMaxPreviews(count: Int) {

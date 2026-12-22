@@ -100,6 +100,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -296,6 +297,7 @@ fun SettingsMenuOverlay(
   onOpenSettings: () -> Unit,
   onOpenCameraSettings: () -> Unit,
   onOpenWeatherSettings: () -> Unit,
+  onOpenScreensaverSettings: () -> Unit = {},
   onOpenCarouselSettings: () -> Unit,
   onOpenThemes: () -> Unit,
   onOpenWallpaper: () -> Unit,
@@ -337,6 +339,7 @@ fun SettingsMenuOverlay(
       onOpenSettings,
       onOpenCameraSettings,
       onOpenWeatherSettings,
+      onOpenScreensaverSettings,
       onOpenCarouselSettings,
       onOpenThemes,
       onOpenWallpaper,
@@ -359,6 +362,7 @@ fun SettingsMenuOverlay(
           listOf(
             SettingsMenuEntry("menu_camera_settings", Icons.Rounded.Videocam, "Камера", onClick = onOpenCameraSettings),
             SettingsMenuEntry("menu_weather_settings", Icons.Rounded.WbSunny, "Погода", onClick = onOpenWeatherSettings),
+            SettingsMenuEntry("menu_screensaver_settings", Icons.Rounded.Wallpaper, "Скринсейвер", onClick = onOpenScreensaverSettings),
             SettingsMenuEntry("menu_carousel_settings", Icons.Rounded.ViewCarousel, "Карусель", onClick = onOpenCarouselSettings),
             SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Чистка ТВ", onClick = onOpenSystemMonitor),
             SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
@@ -2419,9 +2423,16 @@ internal fun RightHeroPagerCard(
         .border(width = borderWidth, color = borderColor, shape = cardShape)
         .testTag("home_right_hero_pager_card"),
   ) {
+    val pageProgressState =
+      animateFloatAsState(
+        targetValue = pageToShow.toFloat(),
+        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+        label = "right_hero_page_slide",
+      )
     Box(
       modifier =
         Modifier.fillMaxSize()
+          .clipToBounds()
           .focusGroup()
           .focusProperties {
             canFocus = false
@@ -2430,26 +2441,43 @@ internal fun RightHeroPagerCard(
             }
           },
     ) {
-      AnimatedContent(
-        targetState = pageToShow,
-        transitionSpec = {
-          val forward = targetState > initialState
-          (slideInHorizontally(
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            initialOffsetX = { if (forward) it / 3 else -it / 3 },
-          ) + fadeIn(animationSpec = tween(durationMillis = 190)))
-            .togetherWith(
-              slideOutHorizontally(
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                targetOffsetX = { if (forward) -it / 3 else it / 3 },
-              ) + fadeOut(animationSpec = tween(durationMillis = 150))
-            )
-        },
-        label = "right_hero_page_transition",
-      ) { targetPage ->
-        if (targetPage == 0 && hasYandexPage) {
+      if (!hasYandexPage) {
+        statsContent()
+      } else {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .graphicsLayer {
+                val p = pageProgressState.value
+                translationX = -p * size.width
+              }
+              .focusGroup()
+              .focusProperties {
+                canFocus = false
+                enter = {
+                  if (pageToShow == 0 && latestCanEnterInner) FocusRequester.Default
+                  else FocusRequester.Cancel
+                }
+              },
+        ) {
           yandexContent()
-        } else {
+        }
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .graphicsLayer {
+                val p = pageProgressState.value
+                translationX = (1f - p) * size.width
+              }
+              .focusGroup()
+              .focusProperties {
+                canFocus = false
+                enter = {
+                  if (pageToShow == 1 && latestCanEnterInner) FocusRequester.Default
+                  else FocusRequester.Cancel
+                }
+              },
+        ) {
           statsContent()
         }
       }
@@ -3363,6 +3391,9 @@ private fun FavoriteAppTile(
     }
   val focusScaleDelta = if (isPsStyle) 0.06f else 0.048f
 
+  val innerArtworkCorner = (tileCorner - 2.dp).coerceAtLeast(6.dp)
+  val innerArtworkShape = remember(innerArtworkCorner) { RoundedCornerShape(innerArtworkCorner) }
+
   Box(
     modifier =
       modifier
@@ -3374,6 +3405,8 @@ private fun FavoriteAppTile(
           scaleY = s
           translationY = -3.dp.toPx() * p
         }
+        .clip(tileShape)
+        .background(colors.backgroundDeep.copy(alpha = 0.85f), tileShape)
         .border(width = baseBorderDp, color = baseBorderColor, shape = tileShape)
         .onFocusChanged {
           isFocused = it.isFocused
@@ -3443,7 +3476,7 @@ private fun FavoriteAppTile(
   ) {
     AppTileArtwork(
       app = app,
-      modifier = Modifier.fillMaxSize().clip(tileShape),
+      modifier = Modifier.fillMaxSize().clip(innerArtworkShape),
     )
     FocusHighlightOverlay(
       focusProgressState = focusProgressState,

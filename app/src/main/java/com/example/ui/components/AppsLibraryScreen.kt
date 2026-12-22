@@ -189,15 +189,22 @@ fun AppsLibraryScreen(
       }
     }
 
+    val coroutineScope = rememberCoroutineScope()
+    var isPageRedraw by remember { mutableStateOf(false) }
+
     fun switchPage(targetPage: Int, targetSlotInPage: Int) {
       val clampedPage = targetPage.coerceIn(0, totalPages - 1)
       if (clampedPage == currentPage) return
-      // Hold focus on the transient bridge while the exiting page unmounts
+      // Hold focus on the transient bridge BEFORE swapping the page so FocusOwner never flashes row 0
+      isPageRedraw = true
       allowGridBridgeFocus = true
-      runCatching { gridBridgeFocusRequester.requestFocus() }
       pendingFocusIndex = targetSlotInPage
-      currentPage = clampedPage
-      pageTransitionTick++
+      coroutineScope.launch {
+        withFrameNanos {}
+        runCatching { gridBridgeFocusRequester.requestFocus() }
+        currentPage = clampedPage
+        pageTransitionTick++
+      }
     }
 
     val headerHeight = 0.dp
@@ -208,8 +215,6 @@ fun AppsLibraryScreen(
     val availableGridHeight = (maxHeight - headerHeight - footerHeight - verticalPad).coerceAtLeast(220.dp)
     val cardHeight = ((availableGridHeight - rowSpacing * (rows - 1)) / rows).coerceAtLeast(72.dp)
 
-    val coroutineScope = rememberCoroutineScope()
-    var isPageRedraw by remember { mutableStateOf(false) }
     var isFastScrolling by remember { mutableStateOf(false) }
     var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
     var lastStepTimeMs by remember { mutableStateOf(0L) }
@@ -287,16 +292,32 @@ fun AppsLibraryScreen(
           val cellStepYPx = with(density) { (cardHeight + rowSpacing).toPx() }
           val selRow = (macSelectedSlot / columns).coerceIn(0, rows - 1)
           val selCol = (macSelectedSlot % columns).coerceIn(0, columns - 1)
+          var snapMacPillNextFrame by remember { mutableStateOf(false) }
+          var lastMacPage by remember { mutableIntStateOf(currentPage) }
+          val isMacPageFlipFrame = lastMacPage != currentPage
+          if (isMacPageFlipFrame) {
+            snapMacPillNextFrame = true
+            lastMacPage = currentPage
+          }
+          LaunchedEffect(currentPage, snapMacPillNextFrame) {
+            if (snapMacPillNextFrame) {
+              withFrameNanos {}
+              snapMacPillNextFrame = false
+            }
+          }
+          val macAnimSpec =
+            if (isMacPageFlipFrame || snapMacPillNextFrame) snap<Float>()
+            else tween(durationMillis = 60, easing = FastOutSlowInEasing)
           val macPillXState =
             animateFloatAsState(
               targetValue = selCol.toFloat(),
-              animationSpec = tween(durationMillis = 60, easing = FastOutSlowInEasing),
+              animationSpec = macAnimSpec,
               label = "mac_lp_pill_x",
             )
           val macPillYState =
             animateFloatAsState(
               targetValue = selRow.toFloat(),
-              animationSpec = tween(durationMillis = 60, easing = FastOutSlowInEasing),
+              animationSpec = macAnimSpec,
               label = "mac_lp_pill_y",
             )
 
@@ -390,6 +411,7 @@ fun AppsLibraryScreen(
                             macSelectedSlot = cur - columns
                           } else if (activePage > 0) {
                             val prevList = activePages.getOrElse(activePage - 1) { emptyList() }
+                            snapMacPillNextFrame = true
                             macSelectedSlot =
                               computeTargetSlotWhenMovingUpToPreviousPage(
                                 colIndex = curCol,
@@ -408,6 +430,7 @@ fun AppsLibraryScreen(
                             macSelectedSlot = below
                           } else if (activePage < activeTotal - 1) {
                             val nextList = activePages.getOrElse(activePage + 1) { emptyList() }
+                            snapMacPillNextFrame = true
                             macSelectedSlot =
                               computeTargetSlotWhenMovingDownToNextPage(
                                 colIndex = curCol,
@@ -518,6 +541,7 @@ fun AppsLibraryScreen(
                       app = item,
                       slotIndex = slotIndex,
                       instantFocus = snapFocus,
+                      suppressFocusVisual = allowGridBridgeFocus || isPageRedraw,
                       onOpen = cardOnOpen,
                       onLongPressMenu = cardOnLongPress,
                       modifier =
@@ -719,6 +743,7 @@ private fun AppLibraryCard(
   app: AppItem,
   slotIndex: Int,
   instantFocus: Boolean,
+  suppressFocusVisual: Boolean = false,
   onOpen: () -> Unit,
   onLongPressMenu: () -> Unit,
   modifier: Modifier = Modifier,
@@ -732,7 +757,7 @@ private fun AppLibraryCard(
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val latestOnOpen by rememberUpdatedState(onOpen)
   val latestOnLongPressMenu by rememberUpdatedState(onLongPressMenu)
-  val active = isFocused || isHovered
+  val active = (isFocused || isHovered) && !suppressFocusVisual
   val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
   val isMacOs = layoutTheme.isMacOsStyle
   val glassBg = colors.surfaceGlass

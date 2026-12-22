@@ -55,6 +55,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -623,8 +624,15 @@ fun WeatherScreen(
                 )
           ) {
             if (heroCardWeatherEffect != null) {
+              val isHeroOverlayActive by
+                remember(listState) {
+                  derivedStateOf {
+                    listState.firstVisibleItemIndex == 0 && !listState.isScrollInProgress
+                  }
+                }
               WeatherAnimatedOverlay(
                 effect = heroCardWeatherEffect,
+                animationsEnabled = isHeroOverlayActive,
                 modifier = Modifier.matchParentSize(),
               )
             }
@@ -2013,6 +2021,7 @@ private fun WeatherDemoBadge(
 @Composable
 fun WeatherAnimatedOverlay(
   effect: WeatherEffectType,
+  animationsEnabled: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   var timeSec by remember { mutableFloatStateOf(0f) }
@@ -2024,7 +2033,25 @@ fun WeatherAnimatedOverlay(
       dm.widthPixels >= 2560 || dm.heightPixels >= 1440
     }
 
-  LaunchedEffect(effect, isHighRes4K) {
+  val rainSheenBrush =
+    remember {
+      Brush.verticalGradient(
+        0.0f to Color(0x180F172A),
+        0.55f to Color(0x0E38BDF8),
+        1.0f to Color(0x1E0C4A6E),
+      )
+    }
+  val stormCanopyBrush =
+    remember {
+      Brush.verticalGradient(
+        0.0f to Color(0x70020617),
+        0.42f to Color(0x400F172A),
+        1.0f to Color(0x28020617),
+      )
+    }
+
+  LaunchedEffect(effect, isHighRes4K, animationsEnabled) {
+    if (!animationsEnabled) return@LaunchedEffect
     var lastNanos = 0L
     var lastEmitNanos = 0L
     // Lower frame rate for slow ambient weather saves massive 4K GPU fill-rate on 65" TVs
@@ -2056,8 +2083,8 @@ fun WeatherAnimatedOverlay(
   var lightningX by remember { mutableFloatStateOf(0.5f) }
   var lightningVariant by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(effect) {
-    if (effect == WeatherEffectType.THUNDERSTORM) {
+  LaunchedEffect(effect, animationsEnabled) {
+    if (effect == WeatherEffectType.THUNDERSTORM && animationsEnabled) {
       val rand = Random(1234)
       while (isActive) {
         delay(rand.nextLong(3200, 5600))
@@ -2138,12 +2165,7 @@ fun WeatherAnimatedOverlay(
       WeatherEffectType.RAIN -> {
         // Cool humid sheen across wet glass
         drawRect(
-          brush =
-            Brush.verticalGradient(
-              0.0f to Color(0x180F172A),
-              0.55f to Color(0x0E38BDF8),
-              1.0f to Color(0x1E0C4A6E),
-            ),
+          brush = rainSheenBrush,
           size = size,
         )
 
@@ -2239,12 +2261,7 @@ fun WeatherAnimatedOverlay(
       WeatherEffectType.THUNDERSTORM -> {
         // Dramatic storm atmosphere with dark cloud canopy overhead
         drawRect(
-          brush =
-            Brush.verticalGradient(
-              0.0f to Color(0x70020617),
-              0.42f to Color(0x400F172A),
-              1.0f to Color(0x28020617),
-            ),
+          brush = stormCanopyBrush,
           size = size,
         )
 
