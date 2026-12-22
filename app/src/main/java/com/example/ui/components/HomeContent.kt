@@ -766,6 +766,8 @@ fun HomeDashboardContent(
   onToggleYandexDevice: (YandexSmartDevice) -> Unit = {},
   onChangeYandexBrightness: (YandexSmartDevice, Int) -> Unit = { _, _ -> },
   onRunYandexScenario: (YandexScenario) -> Unit = {},
+  onRefreshSystemStats: () -> Unit = {},
+  onBoostTv: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val pageSize = 6
@@ -777,6 +779,8 @@ fun HomeDashboardContent(
   var restoreCarouselTick by remember { mutableIntStateOf(0) }
   var enterYandexTick by remember { mutableIntStateOf(0) }
   var restoreYandexTick by remember { mutableIntStateOf(0) }
+  var enterStatsTick by remember { mutableIntStateOf(0) }
+  var restoreStatsTick by remember { mutableIntStateOf(0) }
   var lastHandledTopBarReturnTick by remember { mutableIntStateOf(returnFromTopBarTick) }
   var lastHandledResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
   var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
@@ -1273,7 +1277,15 @@ fun HomeDashboardContent(
       lastHandledTopBarReturnTick = returnFromTopBarTick
       when (currentLayoutId) {
         LayoutThemeId.STANDARD -> {
-          if (latestHasPinnedSpecialHero) {
+          if (latestHasPinnedSpecialHero && latestHeroGroupState == HeroGroupState.APP_PREVIEW) {
+            if (latestCanEnterPreviewCarousel) {
+              dockFocusRef.zone = HomeFocusZone.CAROUSEL
+              restoreCarouselTick++
+            } else {
+              dockFocusRef.zone = HomeFocusZone.DOCK
+              returnToSelectedDockTile()
+            }
+          } else if (latestHasPinnedSpecialHero) {
             heroGroupState = HeroGroupState.GROUP_SELECTED
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
             heroGroupFocusTick++
@@ -1686,53 +1698,146 @@ fun HomeDashboardContent(
               )
             }
             showSpecialHeroNow && isCameraMode -> {
-              CameraPreviewHero(
-                cameraResolution = state.cameraResolution,
-                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-                activeCameraIndex = state.activeCameraIndex,
-                selectedCameraCount = state.selectedCameras.size,
-                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-                suppressStream =
-                  state.isCameraSelectionOpen ||
-                    state.isCameraReorderOpen ||
-                    state.isCameraFullscreen ||
-                    heroGroupState == HeroGroupState.APP_PREVIEW,
-                enterCarouselTick = enterCarouselTick,
-                restoreCarouselTick = restoreCarouselTick,
-                onOpenFullscreen = onOpenCameraFullscreen,
-                onRetry = onRetryCamera,
-                onPrevCamera = onPrevCamera,
-                onNextCamera = onNextCamera,
-                onNavigateUpToTopBar = onCarouselUpAction,
-                onReturnToDock = onCarouselDownAction,
-                onHomeBack = triggerHomeBackReset,
-                onCarouselFocusChanged = onCarouselFocusChanged,
-                isCompact = isCompact,
-              )
+              Row(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("home_camera_stats_split_container"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
+                  modifier = Modifier.weight(0.56f).fillMaxHeight(),
+                ) {
+                  CameraPreviewHero(
+                    cameraResolution = state.cameraResolution,
+                    activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                    activeCameraIndex = state.activeCameraIndex,
+                    selectedCameraCount = state.selectedCameras.size,
+                    hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                    suppressStream =
+                      state.isCameraSelectionOpen ||
+                        state.isCameraReorderOpen ||
+                        state.isCameraFullscreen ||
+                        heroGroupState == HeroGroupState.APP_PREVIEW,
+                    enterCarouselTick = enterCarouselTick,
+                    restoreCarouselTick = restoreCarouselTick,
+                    onOpenFullscreen = onOpenCameraFullscreen,
+                    onRetry = onRetryCamera,
+                    onPrevCamera = onPrevCamera,
+                    onNextCamera = onNextCamera,
+                    onNavigateUpToTopBar = onCarouselUpAction,
+                    onReturnToDock = onCarouselDownAction,
+                    onHomeBack = {
+                      if (heroGroupState == HeroGroupState.INNER_CONTROL) {
+                        heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                        enterCarouselTick++
+                      } else {
+                        exitInnerHeroToGroupOutline()
+                      }
+                    },
+                    onCarouselFocusChanged = onCarouselFocusChanged,
+                    isCompact = isCompact,
+                    isSplitCompact = true,
+                    isCameraFocused = heroGroupState == HeroGroupState.CAMERA_FOCUSED,
+                    isInnerControlActive = heroGroupState == HeroGroupState.INNER_CONTROL,
+                    onEnterInnerControl = {
+                      heroGroupState = HeroGroupState.INNER_CONTROL
+                    },
+                    onExitInnerControl = {
+                      heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                      enterCarouselTick++
+                    },
+                    onExitCameraFocus = {
+                      exitInnerHeroToGroupOutline()
+                    },
+                    onNavigateRight = {
+                      heroGroupState = HeroGroupState.YANDEX_FOCUSED
+                      enterStatsTick++
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                }
+                HomeSystemStatsBoostPanel(
+                  snapshot = state.systemMonitor.snapshot,
+                  isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
+                  boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
+                  lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                  isCompact = isCompact,
+                  enterTick = enterStatsTick,
+                  restoreTick = restoreStatsTick,
+                  onRefresh = onRefreshSystemStats,
+                  onBoost = onBoostTv,
+                  onNavigateUp = onCarouselUpAction,
+                  onNavigateDown = onCarouselDownAction,
+                  onNavigateLeft = {
+                    heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                    enterCarouselTick++
+                  },
+                  onHomeBack = {
+                    exitInnerHeroToGroupOutline()
+                  },
+                  onPanelFocusChanged = onCarouselFocusChanged,
+                  modifier = Modifier.weight(0.44f),
+                )
+              }
             }
             !showSpecialHeroNow && !state.settings.disableCamera && previewApp?.isCamera == true -> {
-              CameraPreviewHero(
-                cameraResolution = state.cameraResolution,
-                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-                activeCameraIndex = state.activeCameraIndex,
-                selectedCameraCount = state.selectedCameras.size,
-                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-                suppressStream =
-                  state.isCameraSelectionOpen ||
-                    state.isCameraReorderOpen ||
-                    state.isCameraFullscreen,
-                enterCarouselTick = enterCarouselTick,
-                restoreCarouselTick = restoreCarouselTick,
-                onOpenFullscreen = onOpenCameraFullscreen,
-                onRetry = onRetryCamera,
-                onPrevCamera = onPrevCamera,
-                onNextCamera = onNextCamera,
-                onNavigateUpToTopBar = onCarouselUpAction,
-                onReturnToDock = onCarouselDownAction,
-                onHomeBack = triggerHomeBackReset,
-                onCarouselFocusChanged = onCarouselFocusChanged,
-                isCompact = isCompact,
-              )
+              Row(
+                modifier =
+                  Modifier.fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("home_camera_stats_dock_split_container"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
+                  modifier = Modifier.weight(0.56f).fillMaxHeight(),
+                ) {
+                  CameraPreviewHero(
+                    cameraResolution = state.cameraResolution,
+                    activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                    activeCameraIndex = state.activeCameraIndex,
+                    selectedCameraCount = state.selectedCameras.size,
+                    hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                    suppressStream =
+                      state.isCameraSelectionOpen ||
+                        state.isCameraReorderOpen ||
+                        state.isCameraFullscreen,
+                    enterCarouselTick = enterCarouselTick,
+                    restoreCarouselTick = restoreCarouselTick,
+                    onOpenFullscreen = onOpenCameraFullscreen,
+                    onRetry = onRetryCamera,
+                    onPrevCamera = onPrevCamera,
+                    onNextCamera = onNextCamera,
+                    onNavigateUpToTopBar = onCarouselUpAction,
+                    onReturnToDock = onCarouselDownAction,
+                    onHomeBack = triggerHomeBackReset,
+                    onCarouselFocusChanged = onCarouselFocusChanged,
+                    isCompact = isCompact,
+                    isSplitCompact = true,
+                    onNavigateRight = { enterStatsTick++ },
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                }
+                HomeSystemStatsBoostPanel(
+                  snapshot = state.systemMonitor.snapshot,
+                  isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
+                  boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
+                  lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                  isCompact = isCompact,
+                  enterTick = enterStatsTick,
+                  restoreTick = restoreStatsTick,
+                  onRefresh = onRefreshSystemStats,
+                  onBoost = onBoostTv,
+                  onNavigateUp = onCarouselUpAction,
+                  onNavigateDown = onCarouselDownAction,
+                  onNavigateLeft = { enterCarouselTick++ },
+                  onHomeBack = triggerHomeBackReset,
+                  onPanelFocusChanged = onCarouselFocusChanged,
+                  modifier = Modifier.weight(0.44f),
+                )
+              }
             }
             state.isCarouselLoading -> {
               PreviewSkeletonRow(isCompact = isCompact)
@@ -1761,9 +1866,14 @@ fun HomeDashboardContent(
           val outlineActive = showGroupOutline && heroGroupFocused
           val enterCameraFocus = {
             holdingGroupBridgeFocus = true
-            heroGroupState = HeroGroupState.CAMERA_FOCUSED
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
-            enterCarouselTick++
+            if (forceYandexHero && !isCameraMode) {
+              heroGroupState = HeroGroupState.YANDEX_FOCUSED
+              enterYandexTick++
+            } else {
+              heroGroupState = HeroGroupState.CAMERA_FOCUSED
+              enterCarouselTick++
+            }
           }
           val latestShowGroupOutline by rememberUpdatedState(showGroupOutline)
           val latestEnterCameraFocus by rememberUpdatedState(enterCameraFocus)

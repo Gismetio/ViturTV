@@ -116,6 +116,7 @@ fun Media3VideoBox(
 
   fun pushTelemetry(sizeOverride: VideoSize? = null) {
     val vf = exoPlayer.videoFormat
+    val af = exoPlayer.audioFormat
     val vSize = sizeOverride ?: exoPlayer.videoSize
     val w = if (vSize.width > 0) vSize.width else (vf?.width?.coerceAtLeast(0) ?: 0)
     val h = if (vSize.height > 0) vSize.height else (vf?.height?.coerceAtLeast(0) ?: 0)
@@ -123,6 +124,14 @@ fun Media3VideoBox(
     val bitrate = vf?.bitrate?.takeIf { it > 0 } ?: 0
     val codec = mapMimeToCodecLabel(vf?.sampleMimeType)
     val protocol = if (forceHlsMimeType) "HLS • M3U8" else "Прямой поток"
+    val dropped = exoPlayer.videoDecoderCounters?.droppedBufferCount ?: 0
+    val playbackLabel =
+      when (exoPlayer.playbackState) {
+        Player.STATE_READY -> if (exoPlayer.isPlaying) "Воспроизведение" else "Пауза"
+        Player.STATE_BUFFERING -> "Буферизация…"
+        Player.STATE_ENDED -> "Завершён"
+        else -> "Подключение…"
+      }
     onTelemetryUpdated(
       VideoStreamTelemetry(
         width = w,
@@ -130,8 +139,15 @@ fun Media3VideoBox(
         frameRate = fps,
         bitrateBps = bitrate,
         codecLabel = codec,
+        mimeType = vf?.sampleMimeType.orEmpty(),
         protocolLabel = protocol,
         bufferPercent = exoPlayer.bufferedPercentage.coerceIn(0, 100),
+        bufferedDurationMs = exoPlayer.totalBufferedDuration.coerceAtLeast(0L),
+        droppedFrames = dropped.coerceAtLeast(0),
+        audioCodecLabel = mapAudioMimeToLabel(af?.sampleMimeType),
+        audioSampleRateHz = af?.sampleRate?.takeIf { it > 0 } ?: 0,
+        audioChannels = af?.channelCount?.takeIf { it > 0 } ?: 0,
+        playbackStateLabel = playbackLabel,
         isPlaying = exoPlayer.isPlaying || exoPlayer.playbackState == Player.STATE_READY,
       )
     )
@@ -556,6 +572,19 @@ private fun mapMimeToCodecLabel(mimeType: String?): String =
     MimeTypes.VIDEO_AV1 -> "AV1"
     MimeTypes.VIDEO_MP4V -> "MPEG-4"
     null, "" -> "Авто"
+    else -> mimeType.substringAfter('/').uppercase()
+  }
+
+private fun mapAudioMimeToLabel(mimeType: String?): String =
+  when (mimeType?.lowercase()) {
+    MimeTypes.AUDIO_AAC -> "AAC"
+    MimeTypes.AUDIO_MPEG -> "MP3"
+    MimeTypes.AUDIO_OPUS -> "Opus"
+    MimeTypes.AUDIO_VORBIS -> "Vorbis"
+    MimeTypes.AUDIO_AC3 -> "AC-3"
+    MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+    MimeTypes.AUDIO_FLAC -> "FLAC"
+    null, "" -> ""
     else -> mimeType.substringAfter('/').uppercase()
   }
 

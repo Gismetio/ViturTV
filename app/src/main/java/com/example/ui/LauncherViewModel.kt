@@ -2297,6 +2297,49 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
   }
 
+  fun refreshHomeSystemStats() {
+    val current = systemMonitorState.value
+    if (current.isCleaningRam || current.isClearingCovers) return
+    if (systemMonitorJob?.isActive == true) return
+    systemMonitorJob =
+      viewModelScope.launch {
+        val snap = withContext(Dispatchers.IO) { systemMonitorService.readSnapshot() }
+        systemMonitorState.value =
+          systemMonitorState.value.copy(
+            snapshot = snap,
+            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
+          )
+      }
+  }
+
+  fun boostTvFromHome() {
+    val current = systemMonitorState.value
+    if (current.isCleaningRam || current.isClearingCovers) return
+    systemMonitorJob?.cancel()
+    systemMonitorState.value =
+      current.copy(isCleaningRam = true, lastResultMessage = null, lastResultIsWarning = false)
+    systemMonitorJob =
+      viewModelScope.launch {
+        val cacheResult =
+          runCatching {
+            systemMonitorService.clearCoverCacheKeepIcons {
+              appRepo.clearPreviewCache()
+            }
+          }.getOrNull()
+        val ramResult = systemMonitorService.freeBackgroundRam()
+        val totalFreed = ramResult.freedBytes + (cacheResult?.freedBytes ?: 0L)
+        systemMonitorState.value =
+          systemMonitorState.value.copy(
+            snapshot = ramResult.snapshot,
+            isCleaningRam = false,
+            isClearingCovers = false,
+            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
+            homeBoostCompleteTick = systemMonitorState.value.homeBoostCompleteTick + 1,
+            lastHomeBoostFreedBytes = totalFreed,
+          )
+      }
+  }
+
   fun openYandexSmartHome() {
     closeNetworkDiagnostics()
     closeSystemMonitor()

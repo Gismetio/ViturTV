@@ -53,6 +53,8 @@ data class SystemMonitorState(
   val lastResultMessage: String? = null,
   val lastResultIsWarning: Boolean = false,
   val lastUpdatedLabel: String = "",
+  val homeBoostCompleteTick: Int = 0,
+  val lastHomeBoostFreedBytes: Long = 0L,
 )
 
 data class RamCleanupResult(

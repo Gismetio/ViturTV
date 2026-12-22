@@ -4204,30 +4204,37 @@ fun FullscreenCameraOverlay(
 ) {
   val colors = ViturTheme.colors
   var showControls by remember { mutableStateOf(true) }
-  var isMuted by remember { mutableStateOf(false) }
+  var showInfoDialog by remember { mutableStateOf(false) }
   var reloadNonce by remember { mutableIntStateOf(0) }
   var telemetry by remember(resolution.url) { mutableStateOf(VideoStreamTelemetry()) }
   var controlsInteractionTick by remember { mutableIntStateOf(0) }
 
   val idleFocusRequester = remember { FocusRequester() }
-  val muteFocusRequester = remember { FocusRequester() }
+  val infoFocusRequester = remember { FocusRequester() }
   val closeFocusRequester = remember { FocusRequester() }
+  val infoCloseFocusRequester = remember { FocusRequester() }
 
-  LaunchedEffect(showControls, controlsInteractionTick) {
-    if (showControls) {
+  LaunchedEffect(showControls, controlsInteractionTick, showInfoDialog) {
+    if (showControls && !showInfoDialog) {
       delay(6500L)
       showControls = false
     }
   }
 
-  LaunchedEffect(showControls) {
+  LaunchedEffect(showControls, showInfoDialog) {
     delay(80L)
-    val target = if (showControls) closeFocusRequester else idleFocusRequester
-    runCatching { target.requestFocus() }
+    if (showInfoDialog) {
+      runCatching { infoCloseFocusRequester.requestFocus() }
+    } else {
+      val target = if (showControls) closeFocusRequester else idleFocusRequester
+      runCatching { target.requestFocus() }
+    }
   }
 
   ViturDialog(
-    onDismissRequest = onClose,
+    onDismissRequest = {
+      if (showInfoDialog) showInfoDialog = false else onClose()
+    },
     properties =
       DialogProperties(
         usePlatformDefaultWidth = false,
@@ -4245,7 +4252,14 @@ fun FullscreenCameraOverlay(
       onDispose {}
     }
 
-    BackHandler(onBack = onClose)
+    BackHandler {
+      if (showInfoDialog) {
+        showInfoDialog = false
+        controlsInteractionTick++
+      } else {
+        onClose()
+      }
+    }
 
     Box(
       modifier =
@@ -4255,7 +4269,12 @@ fun FullscreenCameraOverlay(
             if (keyEvent.type == KeyEventType.KeyDown) {
               when (keyEvent.key) {
                 Key.Back, Key.Escape -> {
-                  onClose()
+                  if (showInfoDialog) {
+                    showInfoDialog = false
+                    controlsInteractionTick++
+                  } else {
+                    onClose()
+                  }
                   true
                 }
                 Key.DirectionUp,
@@ -4265,12 +4284,16 @@ fun FullscreenCameraOverlay(
                 Key.DirectionCenter,
                 Key.Enter,
                 Key.NumPadEnter -> {
-                  controlsInteractionTick++
-                  if (!showControls) {
-                    showControls = true
-                    true
-                  } else {
+                  if (showInfoDialog) {
                     false
+                  } else {
+                    controlsInteractionTick++
+                    if (!showControls) {
+                      showControls = true
+                      true
+                    } else {
+                      false
+                    }
                   }
                 }
                 else -> false
@@ -4284,7 +4307,7 @@ fun FullscreenCameraOverlay(
       Box(
         modifier =
           Modifier.size(1.dp)
-            .focusProperties { canFocus = !showControls }
+            .focusProperties { canFocus = !showControls && !showInfoDialog }
             .focusRequester(idleFocusRequester)
             .focusable()
       )
@@ -4295,14 +4318,16 @@ fun FullscreenCameraOverlay(
             .focusProperties { canFocus = false }
             .pointerInput(Unit) {
               detectTapGestures {
-                showControls = !showControls
-                if (showControls) controlsInteractionTick++
+                if (!showInfoDialog) {
+                  showControls = !showControls
+                  if (showControls) controlsInteractionTick++
+                }
               }
             }
       ) {
         CameraStreamSurface(
           resolution = resolution,
-          isMuted = isMuted,
+          isMuted = false,
           reloadNonce = reloadNonce,
           onTokenRefreshNeeded = onRetry,
           onTelemetryUpdated = { telemetry = it },
@@ -4311,7 +4336,7 @@ fun FullscreenCameraOverlay(
       }
 
       AnimatedVisibility(
-        visible = showControls,
+        visible = showControls && !showInfoDialog,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier.align(Alignment.TopCenter),
@@ -4423,16 +4448,14 @@ fun FullscreenCameraOverlay(
                 )
               }
               IconPillButton(
-                icon =
-                  if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff
-                  else Icons.AutoMirrored.Rounded.VolumeUp,
-                label = if (isMuted) "Звук выкл" else "Звук вкл",
+                icon = Icons.Rounded.Info,
+                label = "Инфо",
                 onClick = {
                   controlsInteractionTick++
-                  isMuted = !isMuted
+                  showInfoDialog = true
                 },
                 modifier =
-                  Modifier.focusRequester(muteFocusRequester).testTag("camera_fullscreen_mute"),
+                  Modifier.focusRequester(infoFocusRequester).testTag("camera_fullscreen_info"),
               )
               IconPillButton(
                 icon = Icons.Rounded.Refresh,
@@ -4455,7 +4478,217 @@ fun FullscreenCameraOverlay(
           }
         }
       }
+
+      AnimatedVisibility(
+        visible = showInfoDialog,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color.Black.copy(alpha = 0.62f))
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { showInfoDialog = false },
+              )
+              .padding(24.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          val headerTitle = cameraTitle.ifBlank { "Камера наблюдения" }
+          val counterSuffix =
+            if (selectedCameraCount > 1) " (${activeCameraIndex + 1}/$selectedCameraCount)" else ""
+          Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = colors.backgroundDeep.copy(alpha = 0.96f),
+            border = BorderStroke(1.5.dp, colors.cameraAccent.copy(alpha = 0.45f)),
+            modifier =
+              Modifier.widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  onClick = {},
+                )
+                .testTag("camera_info_dialog"),
+          ) {
+            Column(
+              modifier = Modifier.padding(22.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Box(
+                  modifier =
+                    Modifier.size(38.dp)
+                      .clip(CircleShape)
+                      .background(colors.cameraAccent.copy(alpha = 0.2f)),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = colors.cameraAccent,
+                  )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Характеристики камеры",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = "$headerTitle$counterSuffix",
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+
+              HorizontalDivider(color = colors.borderSubtle)
+
+              val fpsLabel =
+                if (telemetry.frameRate > 0f) String.format(java.util.Locale.US, "%.1f к/с", telemetry.frameRate)
+                else "Автоопределение"
+              val bufferSecLabel =
+                if (telemetry.bufferedDurationMs > 0L) {
+                  String.format(java.util.Locale.US, "%d%% (%.1f с)", telemetry.bufferPercent, telemetry.bufferedDurationMs / 1000f)
+                } else {
+                  "${telemetry.bufferPercent}%"
+                }
+              val protocolDisplay =
+                when (resolution.kind) {
+                  StreamKind.PROBING -> "Определение…"
+                  StreamKind.EXOPLAYER_HLS -> "HLS (M3U8)"
+                  StreamKind.EXOPLAYER_MEDIA -> "Прямой видеопоток"
+                  StreamKind.WEB_PLAYER -> "WebView поток"
+                  StreamKind.ERROR -> "Ошибка потока"
+                }
+
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  CameraInfoSpecCell(
+                    label = "Разрешение",
+                    value = telemetry.resolutionLabel,
+                    modifier = Modifier.weight(1f),
+                  )
+                  CameraInfoSpecCell(
+                    label = "Битрейт",
+                    value = telemetry.bitrateLabel,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  CameraInfoSpecCell(
+                    label = "Частота кадров",
+                    value = fpsLabel,
+                    modifier = Modifier.weight(1f),
+                  )
+                  CameraInfoSpecCell(
+                    label = "Видеокодек",
+                    value = telemetry.codecLabel.ifBlank { "Авто" },
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  CameraInfoSpecCell(
+                    label = "Протокол",
+                    value = protocolDisplay,
+                    modifier = Modifier.weight(1f),
+                  )
+                  CameraInfoSpecCell(
+                    label = "Буферизация",
+                    value = bufferSecLabel,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  CameraInfoSpecCell(
+                    label = "Аудиопоток",
+                    value = telemetry.audioSummaryLabel,
+                    modifier = Modifier.weight(1f),
+                  )
+                  CameraInfoSpecCell(
+                    label = "Состояние / потери",
+                    value = "${telemetry.playbackStateLabel} • ${telemetry.droppedFrames} кадр.",
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                if (resolution.url.isNotBlank()) {
+                  CameraInfoSpecCell(
+                    label = "Источник потока",
+                    value = resolution.url,
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                }
+              }
+
+              Spacer(modifier = Modifier.height(2.dp))
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+              ) {
+                IconPillButton(
+                  icon = Icons.Rounded.Close,
+                  label = "Закрыть",
+                  onClick = {
+                    showInfoDialog = false
+                    controlsInteractionTick++
+                  },
+                  modifier =
+                    Modifier.focusRequester(infoCloseFocusRequester)
+                      .testTag("camera_info_close_button"),
+                )
+              }
+            }
+          }
+        }
+      }
     }
+  }
+}
+
+@Composable
+private fun CameraInfoSpecCell(
+  label: String,
+  value: String,
+  maxLines: Int = 1,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  Column(
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(10.dp))
+        .background(colors.surfaceGlass)
+        .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    Text(
+      text = label,
+      color = colors.textSecondary,
+      style = MaterialTheme.typography.labelSmall,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = value,
+      color = colors.textPrimary,
+      style = MaterialTheme.typography.bodySmall,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = maxLines,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 

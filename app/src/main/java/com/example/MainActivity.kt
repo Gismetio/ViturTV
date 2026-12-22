@@ -622,6 +622,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                 onToggleYandexDevice = viewModel::toggleYandexDevice,
                 onChangeYandexBrightness = viewModel::setYandexDeviceBrightness,
                 onRunYandexScenario = viewModel::runYandexScenario,
+                onRefreshSystemStats = viewModel::refreshHomeSystemStats,
+                onBoostTv = viewModel::boostTvFromHome,
               )
             }
             LauncherTab.APPS -> {

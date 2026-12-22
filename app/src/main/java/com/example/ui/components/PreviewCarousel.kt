@@ -811,49 +811,102 @@ fun CameraPreviewHero(
   onNavigateRight: (() -> Unit)? = null,
   isCameraFocused: Boolean = false,
   isInnerControlActive: Boolean = false,
-  onEnterInnerControl: () -> Unit = {},
-  onExitInnerControl: () -> Unit = {},
-  onExitCameraFocus: () -> Unit = {},
+  onEnterInnerControl: (() -> Unit)? = null,
+  onExitInnerControl: (() -> Unit)? = null,
+  onExitCameraFocus: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
+  val usesExternalControlState = onEnterInnerControl != null && onExitInnerControl != null
+  var localInnerControlActive by remember { mutableStateOf(false) }
+  val innerActive = if (usesExternalControlState) isInnerControlActive else localInnerControlActive
+
   var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
   var heroHasFocus by remember { mutableStateOf(false) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
   var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
   var telemetry by remember(cameraResolution.url) { mutableStateOf(VideoStreamTelemetry()) }
   val cameraCardFocusRequester = remember { FocusRequester() }
-  val prevFocusRequester = remember { FocusRequester() }
-  val nextFocusRequester = remember { FocusRequester() }
-  val fullscreenFocusRequester = remember { FocusRequester() }
-  var isPrevFocused by remember { mutableStateOf(false) }
-  var isNextFocused by remember { mutableStateOf(false) }
-  var isFullscreenFocused by remember { mutableStateOf(false) }
   var cameraFocusGainedTimestamp by remember { mutableLongStateOf(0L) }
-  val active = isCameraFocused || isFocused || isHovered
+  var innerEnteredTimestamp by remember { mutableLongStateOf(0L) }
+  val active = isCameraFocused || isFocused || innerActive
   val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
   val displayCameraTitle = activeCameraTitle.ifBlank { "Камера наблюдения" }
   val canSwitchCameras = selectedCameraCount > 1
 
-  BackHandler(enabled = heroHasFocus || isInnerControlActive || isCameraFocused, onBack = {
-    if (isInnerControlActive) {
-      onExitInnerControl()
-    } else if (isCameraFocused) {
-      onExitCameraFocus()
-    } else {
-      onHomeBack()
-    }
-  })
+  val latestInnerActive by rememberUpdatedState(innerActive)
+  val latestIsCameraFocused by rememberUpdatedState(isCameraFocused)
+  val latestOnEnterInner by rememberUpdatedState(onEnterInnerControl)
+  val latestOnExitInner by rememberUpdatedState(onExitInnerControl)
+  val latestOnExitCameraFocus by rememberUpdatedState(onExitCameraFocus)
+  val latestOnHomeBack by rememberUpdatedState(onHomeBack)
+  val latestOnOpenFullscreen by rememberUpdatedState(onOpenFullscreen)
+  val latestOnPrevCamera by rememberUpdatedState(onPrevCamera)
+  val latestOnNextCamera by rememberUpdatedState(onNextCamera)
+  val latestOnNavigateRight by rememberUpdatedState(onNavigateRight)
+  val latestOnNavigateUp by rememberUpdatedState(onNavigateUpToTopBar)
+  val latestOnReturnToDock by rememberUpdatedState(onReturnToDock)
+  val latestCanSwitchCameras by rememberUpdatedState(canSwitchCameras)
 
-  LaunchedEffect(isCameraFocused) {
-    if (isCameraFocused) {
+  val enterInnerMode = remember(usesExternalControlState) {
+    {
+      innerEnteredTimestamp = SystemClock.uptimeMillis()
+      if (usesExternalControlState) {
+        latestOnEnterInner?.invoke()
+      } else {
+        localInnerControlActive = true
+      }
+      Unit
+    }
+  }
+
+  val exitInnerMode = remember(usesExternalControlState) {
+    {
+      cameraFocusGainedTimestamp = SystemClock.uptimeMillis()
+      if (usesExternalControlState) {
+        latestOnExitInner?.invoke()
+      } else {
+        localInnerControlActive = false
+      }
+      runCatching { cameraCardFocusRequester.requestFocus() }
+      Unit
+    }
+  }
+
+  val handleBackAction = remember(usesExternalControlState) {
+    {
+      when {
+        latestInnerActive -> exitInnerMode()
+        latestOnExitCameraFocus != null -> latestOnExitCameraFocus?.invoke()
+        else -> latestOnHomeBack()
+      }
+      Unit
+    }
+  }
+
+  BackHandler(enabled = heroHasFocus || innerActive || isCameraFocused) {
+    handleBackAction()
+  }
+
+  LaunchedEffect(isCameraFocused, isFocused) {
+    if (isCameraFocused || isFocused) {
       cameraFocusGainedTimestamp = SystemClock.uptimeMillis()
     }
   }
 
-  LaunchedEffect(enterCarouselTick, isCameraFocused, isInnerControlActive) {
-    if (!isInnerControlActive && (enterCarouselTick > lastHandledEnterTick || isCameraFocused)) {
+  LaunchedEffect(innerActive) {
+    if (innerActive) {
+      innerEnteredTimestamp = SystemClock.uptimeMillis()
+      // Ensure focus remains locked right on the camera card during remote control mode
+      if (!isFocused) {
+        withFrameNanos {}
+        runCatching { cameraCardFocusRequester.requestFocus() }
+      }
+    }
+  }
+
+  LaunchedEffect(enterCarouselTick, isCameraFocused) {
+    if (enterCarouselTick > lastHandledEnterTick || (isCameraFocused && !innerActive)) {
       if (enterCarouselTick > lastHandledEnterTick) lastHandledEnterTick = enterCarouselTick
       repeat(5) { attempt ->
         withFrameNanos {}
@@ -865,10 +918,10 @@ fun CameraPreviewHero(
     }
   }
 
-  LaunchedEffect(restoreCarouselTick, isInnerControlActive) {
-    if (!isInnerControlActive && restoreCarouselTick > lastHandledRestoreTick) {
+  LaunchedEffect(restoreCarouselTick) {
+    if (restoreCarouselTick > lastHandledRestoreTick) {
       lastHandledRestoreTick = restoreCarouselTick
-      repeat(5) { attempt ->
+      repeat(5) {
         withFrameNanos {}
         val ok = runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess
         if (ok) return@LaunchedEffect
@@ -877,21 +930,16 @@ fun CameraPreviewHero(
     }
   }
 
-  LaunchedEffect(isInnerControlActive) {
-    if (isInnerControlActive) {
-      repeat(5) { attempt ->
-        withFrameNanos {}
-        if (attempt == 0) withFrameNanos {}
-        val ok = runCatching { fullscreenFocusRequester.requestFocus() }.isSuccess
-        if (ok) return@LaunchedEffect
-        delay(40L)
-      }
+  // If camera focus drops completely while using local inner mode, exit inner mode cleanly
+  LaunchedEffect(heroHasFocus) {
+    if (!heroHasFocus && !usesExternalControlState && localInnerControlActive) {
+      localInnerControlActive = false
     }
   }
 
   val scaleState =
     animateFloatAsState(
-      targetValue = if (active) 1.016f else 1f,
+      targetValue = if (active) 1.014f else 1f,
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
       label = "camera_preview_scale",
     )
@@ -904,31 +952,8 @@ fun CameraPreviewHero(
         .onFocusChanged {
           heroHasFocus = it.hasFocus
           onCarouselFocusChanged(it.hasFocus)
-        }
-        .onPreviewKeyEvent { keyEvent ->
-          val k = keyEvent.key
-          val nativeCode = keyEvent.nativeKeyEvent.keyCode
-          val isBackKey =
-            k == Key.Back ||
-              k == Key.Escape ||
-              nativeCode == AndroidKeyEvent.KEYCODE_BACK
-          if (isBackKey) {
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-              if (isInnerControlActive) {
-                onExitInnerControl()
-              } else if (isCameraFocused) {
-                onExitCameraFocus()
-              } else {
-                onHomeBack()
-              }
-            }
-            true
-          } else {
-            false
-          }
         },
   ) {
-    // 2. Full-height stretched camera video surface
     Box(
       modifier =
         Modifier.fillMaxSize()
@@ -939,19 +964,37 @@ fun CameraPreviewHero(
           }
           .clip(RoundedCornerShape(16.dp))
           .border(
-            width = if (isCameraFocused || active) 3.dp else 1.5.dp,
-            color = if (isCameraFocused || active) colors.borderFocus else colors.cameraAccent.copy(alpha = 0.65f),
+            width = if (innerActive || isCameraFocused || isFocused) 3.dp else 1.5.dp,
+            color =
+              when {
+                innerActive -> colors.cameraAccent
+                isCameraFocused || isFocused -> colors.borderFocus
+                else -> colors.cameraAccent.copy(alpha = 0.65f)
+              },
             shape = RoundedCornerShape(16.dp),
           )
           .focusRequester(cameraCardFocusRequester)
-          .focusProperties {
-            canFocus = !isInnerControlActive
+          .onFocusChanged {
+            val gained = !isFocused && it.isFocused
+            isFocused = it.isFocused
+            if (gained) {
+              cameraFocusGainedTimestamp = SystemClock.uptimeMillis()
+            }
           }
-          .onFocusChanged { isFocused = it.isFocused }
           .onPreviewKeyEvent { keyEvent ->
-            if (isInnerControlActive) return@onPreviewKeyEvent false
             val k = keyEvent.key
             val nativeCode = keyEvent.nativeKeyEvent.keyCode
+            val isBackKey =
+              k == Key.Back ||
+                k == Key.Escape ||
+                nativeCode == AndroidKeyEvent.KEYCODE_BACK
+            if (isBackKey) {
+              if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                handleBackAction()
+              }
+              return@onPreviewKeyEvent true
+            }
+
             val isSelect =
               k == Key.DirectionCenter ||
                 k == Key.Enter ||
@@ -959,45 +1002,76 @@ fun CameraPreviewHero(
                 nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
             if (isSelect) {
               if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                val elapsed = SystemClock.uptimeMillis() - cameraFocusGainedTimestamp
-                if (elapsed >= 350L && isCameraFocused) {
-                  onEnterInnerControl()
+                val now = SystemClock.uptimeMillis()
+                if (latestInnerActive) {
+                  if (now - innerEnteredTimestamp >= 220L) {
+                    latestOnOpenFullscreen()
+                  }
+                } else {
+                  if (now - cameraFocusGainedTimestamp >= 240L) {
+                    enterInnerMode()
+                  }
                 }
               }
               return@onPreviewKeyEvent true
             }
+
             if (keyEvent.type == KeyEventType.KeyDown) {
-              when {
-                k == Key.DirectionUp -> {
-                  onNavigateUpToTopBar()
-                  true
-                }
-                k == Key.DirectionDown -> {
-                  onReturnToDock()
-                  true
-                }
-                k == Key.DirectionLeft -> {
-                  false
-                }
-                k == Key.DirectionRight -> {
-                  if (onNavigateRight != null) {
-                    onNavigateRight()
+              if (latestInnerActive) {
+                when (k) {
+                  Key.DirectionLeft -> {
+                    if (latestCanSwitchCameras || selectedCameraCount != 1) {
+                      latestOnPrevCamera()
+                    }
                     true
-                  } else {
-                    false
                   }
+                  Key.DirectionRight -> {
+                    if (latestCanSwitchCameras || selectedCameraCount != 1) {
+                      latestOnNextCamera()
+                    }
+                    true
+                  }
+                  Key.DirectionUp, Key.DirectionDown -> {
+                    // Stay locked inside camera remote control until Back is pressed
+                    true
+                  }
+                  else -> false
                 }
-                else -> false
+              } else {
+                when (k) {
+                  Key.DirectionUp -> {
+                    latestOnNavigateUp()
+                    true
+                  }
+                  Key.DirectionDown -> {
+                    latestOnReturnToDock()
+                    true
+                  }
+                  Key.DirectionLeft -> false
+                  Key.DirectionRight -> {
+                    val right = latestOnNavigateRight
+                    if (right != null) {
+                      right()
+                      true
+                    } else {
+                      false
+                    }
+                  }
+                  else -> false
+                }
               }
             } else {
               false
             }
           }
-          .pointerInput(isInnerControlActive, isCameraFocused) {
+          .focusable()
+          .pointerInput(usesExternalControlState) {
             detectTapGestures(
               onTap = {
-                if (!isInnerControlActive && isCameraFocused) {
-                  onEnterInnerControl()
+                if (!latestInnerActive) {
+                  enterInnerMode()
+                } else {
+                  latestOnOpenFullscreen()
                 }
               }
             )
@@ -1091,251 +1165,36 @@ fun CameraPreviewHero(
         )
       }
 
-      // Center-edge arrows and center fullscreen square when inner controls active
-      if (!noCamerasSelected && isInnerControlActive) {
-        val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
-
-        // Left arrow at center-left edge
-        Box(
+      // Bottom remote-control hint shown only in active camera control mode (replaces arrow/fullscreen overlay icons)
+      if (!noCamerasSelected && innerActive) {
+        val hintText =
+          when {
+            isSplitCompact && isCompact -> "← → камеры  •  OK экран  •  Назад"
+            canSwitchCameras -> "Управление с пульта: ← → камеры  •  OK — весь экран  •  Назад — выход"
+            else -> "Управление с пульта: OK — весь экран  •  Назад — выход"
+          }
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = Color.Black.copy(alpha = 0.68f),
+          border = BorderStroke(1.dp, colors.cameraAccent.copy(alpha = 0.55f)),
           modifier =
-            Modifier.align(Alignment.CenterStart)
-              .padding(start = 20.dp)
-              .zIndex(3f)
-              .size(48.dp)
-              .focusRequester(prevFocusRequester)
-              .onFocusChanged { isPrevFocused = it.isFocused }
-              .onPreviewKeyEvent { keyEvent ->
-                val k = keyEvent.key
-                val nativeCode = keyEvent.nativeKeyEvent.keyCode
-                val isSelect =
-                  k == Key.DirectionCenter ||
-                    k == Key.Enter ||
-                    k == Key.NumPadEnter ||
-                    nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-                if (isSelect) {
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                    onPrevCamera()
-                  }
-                  return@onPreviewKeyEvent true
-                }
-                val isBackKey =
-                  k == Key.Back ||
-                    k == Key.Escape ||
-                    nativeCode == AndroidKeyEvent.KEYCODE_BACK
-                if (isBackKey) {
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                    onExitInnerControl()
-                  }
-                  return@onPreviewKeyEvent true
-                }
-                if (keyEvent.type == KeyEventType.KeyDown) {
-                  when (k) {
-                    Key.DirectionRight -> {
-                      fullscreenFocusRequester.requestFocus()
-                      true
-                    }
-                    Key.DirectionLeft -> {
-                      onPrevCamera()
-                      true
-                    }
-                    Key.DirectionUp, Key.DirectionDown -> {
-                      onExitInnerControl()
-                      true
-                    }
-                    else -> false
-                  }
-                } else {
-                  false
-                }
-              }
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onPrevCamera,
-              )
-              .focusable()
-              .graphicsLayer {
-                val scale = if (isPrevFocused) 1.15f else 1.0f
-                scaleX = scale
-                scaleY = scale
-              }
-              .border(
-                width = if (isPrevFocused) 2.5.dp else 1.dp,
-                color = if (isPrevFocused) colors.borderFocus else Color.White.copy(alpha = 0.35f),
-                shape = CircleShape,
-              )
-              .testTag("camera_prev_arrow"),
-          contentAlignment = Alignment.Center,
+            Modifier.align(Alignment.BottomCenter)
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .zIndex(2f)
+              .testTag("camera_remote_hint"),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.ChevronLeft,
-            contentDescription = "Предыдущая камера",
-            tint = if (isPrevFocused) Color.White else Color.White.copy(alpha = 0.75f),
-            modifier = Modifier.size(30.dp),
-          )
-        }
-
-        // Center minimalist dashed square fullscreen button (no text, transparent background)
-        Box(
-          modifier =
-            Modifier.align(Alignment.Center)
-              .zIndex(3f)
-              .size(48.dp)
-              .focusRequester(fullscreenFocusRequester)
-              .onFocusChanged { isFullscreenFocused = it.isFocused }
-              .onPreviewKeyEvent { keyEvent ->
-                val k = keyEvent.key
-                val nativeCode = keyEvent.nativeKeyEvent.keyCode
-                val isSelect =
-                  k == Key.DirectionCenter ||
-                    k == Key.Enter ||
-                    k == Key.NumPadEnter ||
-                    nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-                if (isSelect) {
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                    onOpenFullscreen()
-                  }
-                  return@onPreviewKeyEvent true
-                }
-                val isBackKey =
-                  k == Key.Back ||
-                    k == Key.Escape ||
-                    nativeCode == AndroidKeyEvent.KEYCODE_BACK
-                if (isBackKey) {
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                    onExitInnerControl()
-                  }
-                  return@onPreviewKeyEvent true
-                }
-                if (keyEvent.type == KeyEventType.KeyDown) {
-                  when (k) {
-                    Key.DirectionLeft -> {
-                      prevFocusRequester.requestFocus()
-                      true
-                    }
-                    Key.DirectionRight -> {
-                      nextFocusRequester.requestFocus()
-                      true
-                    }
-                    Key.DirectionUp, Key.DirectionDown -> {
-                      onExitInnerControl()
-                      true
-                    }
-                    else -> false
-                  }
-                } else {
-                  false
-                }
-              }
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onOpenFullscreen,
-              )
-              .focusable()
-              .graphicsLayer {
-                val scale = if (isFullscreenFocused) 1.15f else 1.0f
-                scaleX = scale
-                scaleY = scale
-              }
-              .drawBehind {
-                drawRoundRect(
-                  color = if (isFullscreenFocused) colors.borderFocus else Color.White.copy(alpha = 0.50f),
-                  style = Stroke(
-                    width = if (isFullscreenFocused) 2.5.dp.toPx() else 1.5.dp.toPx(),
-                    pathEffect = dashEffect,
-                  ),
-                  cornerRadius = CornerRadius(10.dp.toPx()),
-                )
-              }
-              .testTag("camera_fullscreen_button"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Fullscreen,
-            contentDescription = "Во весь экран",
-            tint = if (isFullscreenFocused) Color.White else Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.size(26.dp),
-          )
-        }
-
-        // Right arrow at center-right edge
-        Box(
-          modifier =
-            Modifier.align(Alignment.CenterEnd)
-              .padding(end = 20.dp)
-              .zIndex(3f)
-              .size(48.dp)
-              .focusRequester(nextFocusRequester)
-              .onFocusChanged { isNextFocused = it.isFocused }
-              .onPreviewKeyEvent { keyEvent ->
-                val k = keyEvent.key
-                val nativeCode = keyEvent.nativeKeyEvent.keyCode
-                val isSelect =
-                  k == Key.DirectionCenter ||
-                    k == Key.Enter ||
-                    k == Key.NumPadEnter ||
-                    nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-                if (isSelect) {
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                    onNextCamera()
-                  }
-                  return@onPreviewKeyEvent true
-                }
-                val isBackKey =
-                  k == Key.Back ||
-                    k == Key.Escape ||
-                    nativeCode == AndroidKeyEvent.KEYCODE_BACK
-                if (isBackKey) {
-                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                    onExitInnerControl()
-                  }
-                  return@onPreviewKeyEvent true
-                }
-                if (keyEvent.type == KeyEventType.KeyDown) {
-                  when (k) {
-                    Key.DirectionLeft -> {
-                      fullscreenFocusRequester.requestFocus()
-                      true
-                    }
-                    Key.DirectionRight -> {
-                      onNextCamera()
-                      true
-                    }
-                    Key.DirectionUp, Key.DirectionDown -> {
-                      onExitInnerControl()
-                      true
-                    }
-                    else -> false
-                  }
-                } else {
-                  false
-                }
-              }
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onNextCamera,
-              )
-              .focusable()
-              .graphicsLayer {
-                val scale = if (isNextFocused) 1.15f else 1.0f
-                scaleX = scale
-                scaleY = scale
-              }
-              .border(
-                width = if (isNextFocused) 2.5.dp else 1.dp,
-                color = if (isNextFocused) colors.borderFocus else Color.White.copy(alpha = 0.35f),
-                shape = CircleShape,
-              )
-              .testTag("camera_next_arrow"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = "Следующая камера",
-            tint = if (isNextFocused) Color.White else Color.White.copy(alpha = 0.75f),
-            modifier = Modifier.size(30.dp),
+          Text(
+            text = hintText,
+            color = Color.White.copy(alpha = 0.94f),
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontSize = if (isSplitCompact) 10.5.sp else 11.5.sp,
+              platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
           )
         }
       }

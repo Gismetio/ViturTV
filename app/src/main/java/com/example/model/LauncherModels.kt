@@ -159,8 +159,15 @@ data class VideoStreamTelemetry(
   val frameRate: Float = 0f,
   val bitrateBps: Int = 0,
   val codecLabel: String = "",
+  val mimeType: String = "",
   val protocolLabel: String = "HLS Live",
   val bufferPercent: Int = 0,
+  val bufferedDurationMs: Long = 0L,
+  val droppedFrames: Int = 0,
+  val audioCodecLabel: String = "",
+  val audioSampleRateHz: Int = 0,
+  val audioChannels: Int = 0,
+  val playbackStateLabel: String = "Подключение…",
   val isPlaying: Boolean = false,
 ) {
   val resolutionLabel: String
@@ -176,9 +183,35 @@ data class VideoStreamTelemetry(
   val bitrateLabel: String
     get() =
       when {
-        bitrateBps >= 1_000_000 -> String.format("%.1f Мбит/с", bitrateBps / 1_000_000f)
+        bitrateBps >= 1_000_000 -> String.format("%.2f Мбит/с", bitrateBps / 1_000_000f)
         bitrateBps >= 1_000 -> "${bitrateBps / 1_000} Кбит/с"
         else -> "Адаптивный"
+      }
+
+  val audioSummaryLabel: String
+    get() =
+      when {
+        audioCodecLabel.isBlank() && audioSampleRateHz <= 0 -> "Нет аудиопотока"
+        else ->
+          buildString {
+            append(audioCodecLabel.ifBlank { "Аудио" })
+            if (audioSampleRateHz > 0) {
+              val khz = audioSampleRateHz / 1000f
+              val formatted =
+                if (khz % 1f == 0f) "${khz.toInt()} кГц"
+                else String.format("%.1f кГц", khz)
+              append(" • $formatted")
+            }
+            if (audioChannels > 0) {
+              append(
+                when (audioChannels) {
+                  1 -> " • Моно"
+                  2 -> " • Стерео"
+                  else -> " • ${audioChannels} кан."
+                }
+              )
+            }
+          }
       }
 }
 

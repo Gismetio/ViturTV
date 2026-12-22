@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -84,6 +86,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -109,6 +112,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -518,8 +522,8 @@ fun MacOsStreakBackdrop(
 
 private object StaticWallpaperBitmapCache {
   val cache = LruCache<String, ImageBitmap>(8)
-  val liveBaseCache = LruCache<String, Bitmap>(6)
-  val liveRibbonCache = LruCache<String, Bitmap>(6)
+  val liveBaseCache = LruCache<String, ImageBitmap>(6)
+  val liveRibbonCache = LruCache<String, ImageBitmap>(6)
 }
 
 private val BAYER_4X4 =
@@ -532,10 +536,15 @@ private val BAYER_4X4 =
 
 private fun blendChannel(c0: Int, c1: Int, t: Float): Float = c0 + (c1 - c0) * t
 
-private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): Bitmap {
-  val w = 240
-  val h = 135
-  val pixels = IntArray(w * h)
+/**
+ * Bakes a 2x-wide seamless horizontal aurora base strip as opaque RGB_565 (50% GPU bandwidth,
+ * zero alpha blending, Bayer-dithered to eliminate banding on 4K TVs).
+ */
+private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): ImageBitmap {
+  val tileW = 160
+  val h = 90
+  val fullW = tileW * 2
+  val pixels = IntArray(fullW * h)
   val baseR = (preset.baseHex.toInt() ushr 16) and 0xFF
   val baseG = (preset.baseHex.toInt() ushr 8) and 0xFF
   val baseB = preset.baseHex.toInt() and 0xFF
@@ -559,10 +568,10 @@ private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): Bitmap {
     val v = y / hDenom
     val envY = sin(Math.PI * v).toFloat().coerceIn(0f, 1f)
     val smoothY = envY * envY * (3f - 2f * envY)
-    val rowOffset = y * w
+    val rowOffset = y * fullW
     val bayerRow = (y and 3) * 4
-    for (x in 0 until w) {
-      val angle = twoPi * x / w
+    for (x in 0 until tileW) {
+      val angle = twoPi * x / tileW
       val wave1 = (0.5 + 0.5 * sin(angle + 2.1 * v + 0.55 * cos(angle * 2.0 - 1.8 * v))).toFloat()
       val wave2 = (0.5 + 0.5 * cos(angle * 2.0 - 2.4 * v + 0.65 * sin(angle + 1.5 * v))).toFloat()
 
@@ -574,28 +583,42 @@ private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): Bitmap {
       var g = blendChannel(baseG, w1G, t1)
       var b = blendChannel(baseB, w1B, t1)
 
-      r = r + (w2R - r) * t2
-      g = g + (w2G - g) * t2
-      b = b + (w2B - b) * t2
+      r += (w2R - r) * t2
+      g += (w2G - g) * t2
+      b += (w2B - b) * t2
 
-      r = r + (ribR - r) * tRib
-      g = g + (ribG - g) * tRib
-      b = b + (ribB - b) * tRib
+      r += (ribR - r) * tRib
+      g += (ribG - g) * tRib
+      b += (ribB - b) * tRib
 
-      val dither = (BAYER_4X4[bayerRow + (x and 3)] / 16f - 0.5f) * 2.4f
+      val dither = (BAYER_4X4[bayerRow + (x and 3)] / 16f - 0.5f) * 3.4f
       val ir = (r + dither).roundToInt().coerceIn(0, 255)
       val ig = (g + dither).roundToInt().coerceIn(0, 255)
       val ib = (b + dither).roundToInt().coerceIn(0, 255)
-      pixels[rowOffset + x] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+      val color = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+      pixels[rowOffset + x] = color
+      pixels[rowOffset + tileW + x] = color
     }
   }
-  return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+  val argb = Bitmap.createBitmap(pixels, fullW, h, Bitmap.Config.ARGB_8888)
+  val rgb565 = argb.copy(Bitmap.Config.RGB_565, false)
+  return if (rgb565 != null) {
+    argb.recycle()
+    rgb565.asImageBitmap()
+  } else {
+    argb.asImageBitmap()
+  }
 }
 
-private fun buildLiveRibbonTexture(preset: MacOsLiveWallpaper): Bitmap {
-  val w = 240
-  val h = 135
-  val pixels = IntArray(w * h)
+/**
+ * Bakes a 2x-wide seamless horizontal aurora ribbon overlay at compact resolution for
+ * ultra-fast RenderThread GPU translation without BitmapShader or per-frame redraws.
+ */
+private fun buildLiveRibbonTexture(preset: MacOsLiveWallpaper): ImageBitmap {
+  val tileW = 128
+  val h = 72
+  val fullW = tileW * 2
+  val pixels = IntArray(fullW * h)
   val w1R = (preset.wave1Hex.toInt() ushr 16) and 0xFF
   val w1G = (preset.wave1Hex.toInt() ushr 8) and 0xFF
   val w1B = preset.wave1Hex.toInt() and 0xFF
@@ -610,24 +633,24 @@ private fun buildLiveRibbonTexture(preset: MacOsLiveWallpaper): Bitmap {
   for (y in 0 until h) {
     val v = y / hDenom
     val envY = sin(Math.PI * v).pow(1.6).toFloat().coerceIn(0f, 1f)
-    val rowOffset = y * w
-    for (x in 0 until w) {
-      val angle = twoPi * x / w
+    val rowOffset = y * fullW
+    for (x in 0 until tileW) {
+      val angle = twoPi * x / tileW
       val band1 = sin(angle * 2.0 + 3.2 * v + 0.7 * sin(angle - 2.0 * v)).toFloat()
       val band2 = cos(angle + 2.2 * v - 0.6 * cos(angle * 2.0 + v)).toFloat()
       val ridge = ((band1 * 0.55f + band2 * 0.45f + 1f) * 0.5f).coerceIn(0f, 1f)
       val smoothRidge = ridge * ridge * (3f - 2f * ridge)
       val intensity = (smoothRidge * smoothRidge * envY).coerceIn(0f, 1f)
-      val alpha = (96f * intensity).roundToInt().coerceIn(0, 255)
-      val tintMix = smoothRidge
-      val r = blendChannel(w1R, ribR, tintMix).roundToInt().coerceIn(0, 255)
-      val g = blendChannel(w1G, ribG, tintMix).roundToInt().coerceIn(0, 255)
-      val b = blendChannel(w1B, ribB, tintMix).roundToInt().coerceIn(0, 255)
-      // Pre-multiplied colors aren't needed for non-premultiplied Bitmap pixels with Android Bitmap.createBitmap(IntArray)
-      pixels[rowOffset + x] = (alpha shl 24) or (r shl 16) or (g shl 8) or b
+      val alpha = (92f * intensity).roundToInt().coerceIn(0, 255)
+      val r = blendChannel(w1R, ribR, smoothRidge).roundToInt().coerceIn(0, 255)
+      val g = blendChannel(w1G, ribG, smoothRidge).roundToInt().coerceIn(0, 255)
+      val b = blendChannel(w1B, ribB, smoothRidge).roundToInt().coerceIn(0, 255)
+      val color = (alpha shl 24) or (r shl 16) or (g shl 8) or b
+      pixels[rowOffset + x] = color
+      pixels[rowOffset + tileW + x] = color
     }
   }
-  return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+  return Bitmap.createBitmap(pixels, fullW, h, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 private val MacOsSpotlightCardShape = RoundedCornerShape(16.dp)
@@ -729,52 +752,62 @@ fun MacOsWallpaperBackdrop(
               StaticWallpaperBitmapCache.liveRibbonCache.put(preset.id, it)
             }
         }
-      val baseShader =
-        remember(preset.id, baseBmp) {
-          BitmapShader(baseBmp, Shader.TileMode.REPEAT, Shader.TileMode.CLAMP)
-        }
-      val ribbonShader =
-        remember(preset.id, ribbonBmp) {
-          BitmapShader(ribbonBmp, Shader.TileMode.REPEAT, Shader.TileMode.CLAMP)
-        }
-      val shaderMatrix = remember { AndroidMatrix() }
-      val shaderPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply { isFilterBitmap = true }
-      }
       val phaseState: androidx.compose.runtime.State<Float>? =
         if (animateLiveOrbs) {
           val transition = rememberInfiniteTransition(label = "macos_live_wp")
           transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing), RepeatMode.Restart),
             label = "macos_live_phase",
           )
         } else {
           null
         }
-      // Full-bleed periodic BitmapShader passes (zero edges/cutoffs, zero per-frame allocations, locked 60 FPS).
-      Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        val p = phaseState?.value ?: 0f
-        val sx = w / baseBmp.width.toFloat()
-        val sy = h / baseBmp.height.toFloat()
-        val nativeCanvas = drawContext.canvas.nativeCanvas
+      // Pure RenderThread GPU matrix translation on pre-baked seamless 2x strips:
+      // ZERO Compose recompositions, ZERO Canvas redraws, ZERO BitmapShader matrix uploads per frame.
+      BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
+        val density = LocalDensity.current
+        val widthDp = maxWidth
+        val heightDp = maxHeight
+        val widthPx = with(density) { widthDp.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { heightDp.toPx() }.coerceAtLeast(1f)
 
-        shaderMatrix.setScale(sx, sy)
-        shaderMatrix.postTranslate(p * w, 0f)
-        baseShader.setLocalMatrix(shaderMatrix)
-        shaderPaint.shader = baseShader
-        nativeCanvas.drawRect(0f, 0f, w, h, shaderPaint)
+        Canvas(
+          modifier =
+            Modifier.align(Alignment.CenterStart)
+              .requiredWidth(widthDp * 2f)
+              .requiredHeight(heightDp)
+              .graphicsLayer {
+                translationX = -(phaseState?.value ?: 0f) * widthPx
+              }
+        ) {
+          drawImage(
+            image = baseBmp,
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.Low,
+          )
+        }
 
-        shaderMatrix.setScale(sx, sy)
-        val verticalBreath = sin(p * Math.PI * 2.0).toFloat() * (h * 0.035f)
-        shaderMatrix.postTranslate(-p * w * 2f, verticalBreath)
-        ribbonShader.setLocalMatrix(shaderMatrix)
-        shaderPaint.shader = ribbonShader
-        nativeCanvas.drawRect(0f, 0f, w, h, shaderPaint)
+        Canvas(
+          modifier =
+            Modifier.align(Alignment.CenterStart)
+              .requiredWidth(widthDp * 2f)
+              .requiredHeight(heightDp * 0.84f)
+              .graphicsLayer {
+                val p = phaseState?.value ?: 0f
+                translationX = -(1f - p) * widthPx
+                translationY = sin(p * Math.PI * 2.0).toFloat() * (heightPx * 0.025f)
+              }
+        ) {
+          drawImage(
+            image = ribbonBmp,
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.Low,
+          )
+        }
       }
     }
   }
