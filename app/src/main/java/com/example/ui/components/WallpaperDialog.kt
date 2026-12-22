@@ -124,11 +124,9 @@ fun WallpaperDialog(
       customPoolsByCategory = customPoolsByCategory,
       onSave = { selectedSet ->
         onSaveCategorySelection(activeGallery.id, selectedSet)
-        galleryCategory = null
       },
       onSaveAutoSelections = { updatedByCat ->
         onSaveAutoCategorySelections(updatedByCat)
-        galleryCategory = null
       },
       onDismiss = { galleryCategory = null },
     )
@@ -149,7 +147,6 @@ fun WallpaperDialog(
       color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
-      // verticalScroll BEFORE padding ensures scaled white focus ring on Закрыть never clips.
       Column(
         modifier =
           Modifier.fillMaxWidth()
@@ -188,23 +185,12 @@ fun WallpaperDialog(
               fontWeight = FontWeight.Bold,
             )
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (activeMode == MacOsWallpaperMode.AMBIENT) {
-              WallpaperHoldRefreshButton(
-                isRefreshing = isRefreshingRandomWallpapers,
-                onRefreshConfirmed = onRefreshRandomWallpapers,
-                modifier = Modifier.testTag("wallpaper_refresh_button"),
-              )
-            }
-            IconPillButton(
-              icon = Icons.Rounded.Close,
-              label = "Закрыть",
-              onClick = onDismiss,
-              modifier = Modifier.testTag("wallpaper_close_button"),
+          if (activeMode == MacOsWallpaperMode.AMBIENT) {
+            Spacer(modifier = Modifier.width(12.dp))
+            WallpaperHoldRefreshButton(
+              isRefreshing = isRefreshingRandomWallpapers,
+              onRefreshConfirmed = onRefreshRandomWallpapers,
+              modifier = Modifier.testTag("wallpaper_refresh_button"),
             )
           }
         }

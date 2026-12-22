@@ -124,9 +124,9 @@ fun NetworkDiagnosticsDialog(
           .fillMaxWidth(0.9f)
           .heightIn(max = 580.dp)
           .testTag("network_diagnostics_dialog"),
-      shape = RoundedCornerShape(if (isMacOs) 20.dp else 24.dp),
-      color = surfaceColor,
-      border = BorderStroke(1.dp, borderColor),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -185,13 +185,6 @@ fun NetworkDiagnosticsDialog(
               )
             }
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            onClick = onDismiss,
-            modifier = Modifier.testTag("diagnostics_header_close_button"),
-          )
         }
 
         // Connection info banner
@@ -441,7 +434,7 @@ fun NetworkDiagnosticsDialog(
 
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+          horizontalArrangement = Arrangement.Center,
         ) {
           DiagnosticsActionButton(
             icon = if (diagnostics.isRunning) Icons.Rounded.Speed else Icons.Rounded.Refresh,
@@ -451,16 +444,6 @@ fun NetworkDiagnosticsDialog(
             accentColor = accentColor,
             onClick = onRunCheck,
             modifier = Modifier.focusRequester(runBtnFocus).testTag("diagnostics_run_button"),
-          )
-          DiagnosticsActionButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            enabled = true,
-            isMacOs = isMacOs,
-            accentColor = Color.White.copy(alpha = 0.2f),
-            isSecondary = true,
-            onClick = onDismiss,
-            modifier = Modifier.testTag("diagnostics_close_button"),
           )
         }
       }

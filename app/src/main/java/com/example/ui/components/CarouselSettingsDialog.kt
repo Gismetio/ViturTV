@@ -86,11 +86,10 @@ fun CarouselSettingsDialog(
           .fillMaxWidth(0.88f)
           .heightIn(max = 560.dp)
           .testTag("carousel_settings_dialog"),
-      shape = RoundedCornerShape(if (isMacOs) 20.dp else 24.dp),
-      color = if (isMacOs) Color(0xEE111520) else colors.surfaceElevated,
-      border = BorderStroke(1.dp, Color.White.copy(alpha = if (isMacOs) 0.18f else 0.16f)),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
-      // verticalScroll BEFORE padding ensures scaled white focus borders on Закрыть/Сохранить never clip.
       Column(
         modifier =
           Modifier.fillMaxWidth()
@@ -100,42 +99,29 @@ fun CarouselSettingsDialog(
       ) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          Box(
+            modifier =
+              Modifier.size(38.dp)
+                .clip(CircleShape)
+                .background(colors.glowAccent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
           ) {
-            Box(
-              modifier =
-                Modifier.size(38.dp)
-                  .clip(CircleShape)
-                  .background(colors.glowAccent.copy(alpha = 0.16f)),
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.ViewCarousel,
-                contentDescription = null,
-                tint = colors.glowAccent,
-                modifier = Modifier.size(20.dp),
-              )
-            }
-            Text(
-              text = "Карусель",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.headlineMedium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+            Icon(
+              imageVector = Icons.Rounded.ViewCarousel,
+              contentDescription = null,
+              tint = colors.glowAccent,
+              modifier = Modifier.size(20.dp),
             )
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            onClick = onDismiss,
-            modifier = Modifier.testTag("carousel_settings_close_button"),
+          Text(
+            text = "Карусель",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.headlineMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
 
@@ -143,7 +129,10 @@ fun CarouselSettingsDialog(
           title = "Автовоспроизведение видеопросмотра",
           subtitle = "Проигрывать видео в окне «Для тебя» при наведении",
           checked = autoplay,
-          onCheckedChange = { autoplay = it },
+          onCheckedChange = {
+            autoplay = it
+            onSave(it, trailers, randomVideos, previewCount)
+          },
           icon = Icons.Rounded.PlayCircle,
           modifier =
             Modifier.focusRequester(initialFocus).testTag("carousel_settings_autoplay_switch"),
@@ -153,7 +142,10 @@ fun CarouselSettingsDialog(
           title = "Показ трейлеров",
           subtitle = "Искать трейлеры для Lampa и КиноПоиск в карусели",
           checked = trailers,
-          onCheckedChange = { trailers = it },
+          onCheckedChange = {
+            trailers = it
+            onSave(autoplay, it, randomVideos, previewCount)
+          },
           icon = Icons.Rounded.Movie,
           modifier = Modifier.testTag("carousel_settings_show_trailers_switch"),
         )
@@ -162,19 +154,18 @@ fun CarouselSettingsDialog(
           title = "Случайные видео в карусели",
           subtitle = "Перемешивать и подгружать случайные видео при открытии, беря готовые из кэша",
           checked = randomVideos,
-          onCheckedChange = { randomVideos = it },
+          onCheckedChange = {
+            randomVideos = it
+            onSave(autoplay, trailers, it, previewCount)
+          },
           icon = Icons.Rounded.Shuffle,
           modifier = Modifier.testTag("carousel_settings_random_videos_switch"),
         )
 
         Surface(
           shape = RoundedCornerShape(14.dp),
-          color = if (isMacOs) Color(0x88131722) else colors.surfaceGlass,
-          border =
-            BorderStroke(
-              1.dp,
-              if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle,
-            ),
+          color = Color.White.copy(alpha = 0.05f),
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -200,24 +191,15 @@ fun CarouselSettingsDialog(
                 PreviewCountChip(
                   count = count,
                   selected = previewCount == count,
-                  onClick = { previewCount = count },
+                  onClick = {
+                    previewCount = count
+                    onSave(autoplay, trailers, randomVideos, count)
+                  },
                   modifier = Modifier.weight(1f).testTag("preview_count_$count"),
                 )
               }
             }
           }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          DialogPillButton(
-            label = "Сохранить",
-            primary = true,
-            onClick = { onSave(autoplay, trailers, randomVideos, previewCount) },
-            modifier = Modifier.widthIn(min = 210.dp).testTag("carousel_settings_save_button"),
-          )
         }
       }
     }

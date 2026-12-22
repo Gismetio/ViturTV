@@ -296,9 +296,9 @@ fun TileConfigDialog(
           .fillMaxWidth(0.88f)
           .longPressKeyReleaseShield()
           .testTag("tile_config_dialog"),
-      shape = RoundedCornerShape(26.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, colors.borderSubtle),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -344,12 +344,6 @@ fun TileConfigDialog(
               }
             }
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            onClick = onDismiss,
-          )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -599,8 +593,8 @@ fun AppContextMenuDialog(
           .longPressKeyReleaseShield()
           .testTag("app_context_menu_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, colors.borderSubtle),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier = Modifier.padding(22.dp),
@@ -638,8 +632,6 @@ fun AppContextMenuDialog(
               )
             }
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
         Spacer(modifier = Modifier.height(2.dp))
@@ -853,9 +845,9 @@ fun AddFavoriteDialog(
   ) {
     Surface(
       modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).testTag("add_favorite_dialog"),
-      shape = RoundedCornerShape(22.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, colors.borderSubtle),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(modifier = Modifier.padding(22.dp)) {
         Row(
@@ -871,8 +863,6 @@ fun AddFavoriteDialog(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -1153,9 +1143,9 @@ fun SettingsDialog(
           .fillMaxWidth(0.88f)
           .heightIn(max = 560.dp)
           .testTag("settings_dialog"),
-      shape = RoundedCornerShape(if (isMacOs) 20.dp else 24.dp),
-      color = if (isMacOs) Color(0xEE111520) else colors.surfaceElevated,
-      border = BorderStroke(1.dp, Color.White.copy(alpha = if (isMacOs) 0.18f else 0.16f)),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -1177,20 +1167,16 @@ fun SettingsDialog(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            onClick = onDismiss,
-            modifier = Modifier.testTag("settings_close_button"),
-          )
         }
 
         SettingToggleRow(
           title = "Счётчик кадров",
           subtitle = "Показывать счётчик FPS в верхнем левом углу экрана",
           checked = showFpsCounter,
-          onCheckedChange = { showFpsCounter = it },
+          onCheckedChange = {
+            showFpsCounter = it
+            onSave(it, muteNavSound, navSoundVolume)
+          },
           icon = Icons.Rounded.Speed,
           modifier = Modifier.testTag("settings_fps_counter_switch"),
         )
@@ -1199,7 +1185,10 @@ fun SettingsDialog(
           title = "Отключать звук при нажатии",
           subtitle = "Текущий звуковой профиль темы: «${activeLayoutTheme.displayName}»",
           checked = muteNavSound,
-          onCheckedChange = { muteNavSound = it },
+          onCheckedChange = {
+            muteNavSound = it
+            onSave(showFpsCounter, it, navSoundVolume)
+          },
           icon = Icons.AutoMirrored.Rounded.VolumeOff,
           modifier = Modifier.testTag("settings_mute_nav_sound_switch"),
         )
@@ -1207,8 +1196,8 @@ fun SettingsDialog(
         if (!muteNavSound) {
           Surface(
             shape = RoundedCornerShape(14.dp),
-            color = if (isMacOs) Color(0x88131722) else colors.surfaceGlass,
-            border = BorderStroke(1.dp, if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle),
+            color = Color.White.copy(alpha = 0.05f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Column(
@@ -1255,6 +1244,7 @@ fun SettingsDialog(
                     selected = navSoundVolume == vol,
                     onClick = {
                       navSoundVolume = vol
+                      onSave(showFpsCounter, muteNavSound, vol)
                       onPreviewNavSound(vol)
                     },
                     modifier = Modifier.weight(1f).testTag("nav_sound_vol_$vol"),
@@ -1267,8 +1257,8 @@ fun SettingsDialog(
 
         Surface(
           shape = RoundedCornerShape(14.dp),
-          color = colors.surfaceGlass,
-          border = BorderStroke(1.dp, colors.borderSubtle),
+          color = Color.White.copy(alpha = 0.05f),
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -1319,20 +1309,6 @@ fun SettingsDialog(
             }
           }
         }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          DialogPillButton(
-            label = "Сохранить",
-            primary = true,
-            onClick = {
-              onSave(showFpsCounter, muteNavSound, navSoundVolume)
-            },
-            modifier = Modifier.widthIn(min = 210.dp).testTag("settings_save_button"),
-          )
-        }
       }
     }
   }
@@ -1376,7 +1352,7 @@ fun WeatherSettingsDialog(
           .heightIn(max = 520.dp)
           .testTag("weather_settings_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
+      color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
@@ -1418,15 +1394,16 @@ fun WeatherSettingsDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
         SettingToggleRow(
           title = "Включить прогноз погоды (вкладку)",
           subtitle = "Отображать вкладку «Погода» в верхнем меню (виджет на главном экране остаётся)",
           checked = showWeather,
-          onCheckedChange = { showWeather = it },
+          onCheckedChange = {
+            showWeather = it
+            onSave(city, it, animated, newYear)
+          },
           icon = Icons.Rounded.Cloud,
           modifier = Modifier.focusRequester(initialFocus).testTag("weather_settings_show_tab_switch"),
         )
@@ -1444,7 +1421,10 @@ fun WeatherSettingsDialog(
           title = "Анимированная погода",
           subtitle = "Полноэкранные эффекты дождя, грозы, снега, тумана, облаков и солнца",
           checked = animated,
-          onCheckedChange = { animated = it },
+          onCheckedChange = {
+            animated = it
+            onSave(city, showWeather, it, newYear)
+          },
           icon = Icons.Rounded.AutoAwesome,
           modifier = Modifier.testTag("weather_settings_animated_switch"),
         )
@@ -1453,22 +1433,13 @@ fun WeatherSettingsDialog(
           title = "Новогодний режим",
           subtitle = "Снегопад на всех экранах лаунчера, лёгкий снег на блоках и зимняя погода",
           checked = newYear,
-          onCheckedChange = { newYear = it },
+          onCheckedChange = {
+            newYear = it
+            onSave(city, showWeather, animated, it)
+          },
           icon = Icons.Rounded.AcUnit,
           modifier = Modifier.testTag("weather_settings_new_year_switch"),
         )
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          DialogPillButton(
-            label = "Сохранить",
-            primary = true,
-            onClick = { onSave(city, showWeather, animated, newYear) },
-            modifier = Modifier.widthIn(min = 210.dp).testTag("weather_settings_save_button"),
-          )
-        }
       }
     }
   }
@@ -1480,6 +1451,7 @@ fun WeatherSettingsDialog(
       onConfirm = {
         city = it
         editingCity = false
+        onSave(it, showWeather, animated, newYear)
       },
       onDismiss = { editingCity = false },
     )
@@ -1527,7 +1499,7 @@ fun CameraSettingsDialog(
           .heightIn(max = 520.dp)
           .testTag("camera_settings_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
+      color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
@@ -1569,8 +1541,6 @@ fun CameraSettingsDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
         SettingClickableItem(
@@ -1598,7 +1568,10 @@ fun CameraSettingsDialog(
           title = "Отключить камеру",
           subtitle = "Скрыть виджет и видеопоток камер на главном экране",
           checked = disable,
-          onCheckedChange = { disable = it },
+          onCheckedChange = {
+            disable = it
+            onSave(it, replaceCarousel)
+          },
           icon = Icons.Rounded.Videocam,
           modifier = Modifier.testTag("camera_settings_disable_switch"),
         )
@@ -1607,22 +1580,13 @@ fun CameraSettingsDialog(
           title = "Камера вместо карусели",
           subtitle = "Всегда выводить выбранные камеры на главном экране вместо карусели превью",
           checked = replaceCarousel,
-          onCheckedChange = { replaceCarousel = it },
+          onCheckedChange = {
+            replaceCarousel = it
+            onSave(disable, it)
+          },
           icon = Icons.Rounded.Tv,
           modifier = Modifier.testTag("camera_settings_replace_carousel_switch"),
         )
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          DialogPillButton(
-            label = "Сохранить",
-            primary = true,
-            onClick = { onSave(disable, replaceCarousel) },
-            modifier = Modifier.widthIn(min = 210.dp).testTag("camera_settings_save_button"),
-          )
-        }
       }
     }
   }
@@ -1716,7 +1680,7 @@ fun CameraSelectionDialog(
           .heightIn(max = 660.dp)
           .testTag("camera_selection_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
+      color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
@@ -2255,7 +2219,7 @@ fun CameraReorderDialog(
           .heightIn(max = 640.dp)
           .testTag("camera_reorder_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
+      color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
@@ -2845,8 +2809,8 @@ fun HdmiInputConfigDialog(
           .longPressKeyReleaseShield()
           .testTag("hdmi_config_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -2872,8 +2836,6 @@ fun HdmiInputConfigDialog(
               style = MaterialTheme.typography.bodySmall,
             )
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
         SettingClickableItem(
@@ -2918,6 +2880,7 @@ fun HdmiInputConfigDialog(
                   onClick = {
                     selectedIconType = preset.iconType
                     customTitle = preset.label
+                    onSave(preset.label, preset.iconType)
                   },
                   modifier = Modifier.weight(1f).testTag("hdmi_preset_${preset.iconType.name.lowercase()}"),
                 )
@@ -2928,19 +2891,13 @@ fun HdmiInputConfigDialog(
 
         Row(
           modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          horizontalArrangement = Arrangement.Center,
         ) {
           DialogPillButton(
             label = "Сбросить",
             icon = Icons.Rounded.RestartAlt,
             onClick = onReset,
-            modifier = Modifier.weight(1f).testTag("hdmi_reset_button"),
-          )
-          DialogPillButton(
-            label = "Сохранить",
-            primary = true,
-            onClick = { onSave(customTitle.trim().ifBlank { input.title }, selectedIconType) },
-            modifier = Modifier.weight(1f).testTag("hdmi_save_button"),
+            modifier = Modifier.widthIn(min = 210.dp).testTag("hdmi_reset_button"),
           )
         }
       }
@@ -2952,8 +2909,10 @@ fun HdmiInputConfigDialog(
       title = "Название входа",
       initialValue = customTitle,
       onConfirm = {
-        customTitle = it
+        val nextTitle = it.trim().ifBlank { input.title }
+        customTitle = nextTitle
         editingName = false
+        onSave(nextTitle, selectedIconType)
       },
       onDismiss = { editingName = false },
     )
@@ -3093,9 +3052,9 @@ fun AboutAppDialog(
         Modifier.widthIn(max = 600.dp)
           .fillMaxWidth(0.88f)
           .testTag("about_app_dialog"),
-      shape = RoundedCornerShape(26.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.28f)),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier = Modifier.padding(24.dp),
@@ -3228,12 +3187,6 @@ fun AboutAppDialog(
             onClick = onOpenNetworkDiagnostics,
             modifier = Modifier.weight(1f).testTag("about_network_test_button"),
           )
-          DialogPillButton(
-            label = "Закрыть",
-            primary = true,
-            onClick = onDismiss,
-            modifier = Modifier.weight(1f).testTag("about_close_button"),
-          )
         }
       }
     }
@@ -3279,7 +3232,7 @@ fun AppUpdateDialog(
           .longPressKeyReleaseShield()
           .testTag("app_update_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
+      color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
@@ -3851,9 +3804,9 @@ private fun TextInputDialog(
   ) {
     Surface(
       modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f),
-      shape = RoundedCornerShape(22.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier = Modifier.padding(22.dp),
@@ -5108,9 +5061,9 @@ fun AppearanceDialog(
           .fillMaxWidth(0.9f)
           .heightIn(max = 580.dp)
           .testTag("appearance_dialog"),
-      shape = RoundedCornerShape(26.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -5134,8 +5087,6 @@ fun AppearanceDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
-          Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(icon = Icons.Rounded.Close, label = "Закрыть", onClick = onDismiss)
         }
 
         HorizontalDivider(color = colors.borderSubtle)

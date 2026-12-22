@@ -874,6 +874,16 @@ private fun TopActionTextButton(
   val cornerSmall = if (layoutTheme.asymmetricShapes) 5.dp else cornerLarge
 
   val isMacOsStyle = layoutTheme.isMacOsStyle
+  val isPsStyle = layoutTheme.isPlayStationStyle
+  val containerColor =
+    when {
+      isMacOsStyle -> Color(0x80121622)
+      isPsStyle -> Color(0x660B1733)
+      else -> colors.surfaceGlass
+    }
+  val containerBorder =
+    if (isMacOsStyle || isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+
   Box(
     modifier =
       modifier
@@ -882,14 +892,8 @@ private fun TopActionTextButton(
           scaleX = s
           scaleY = s
         }
-        .then(
-          if (isMacOsStyle) {
-            Modifier.background(Color(0x66121622), btnShape)
-              .border(1.dp, Color.White.copy(alpha = 0.28f), btnShape)
-          } else {
-            Modifier
-          }
-        )
+        .background(containerColor, btnShape)
+        .border(1.dp, containerBorder, btnShape)
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -928,7 +932,7 @@ private fun TopActionTextButton(
       color = if (active) Color.White else colors.textSecondary,
       style = MaterialTheme.typography.titleMedium,
       fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+      modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
     )
   }
 }

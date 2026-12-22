@@ -234,7 +234,14 @@ fun RandomWallpaperGalleryDialog(
       } else {
         currentSet + entry.url
       }
-    selectedByCategory = selectedByCategory + (catId to nextSet)
+    val nextMap = selectedByCategory + (catId to nextSet)
+    selectedByCategory = nextMap
+    if (!isAutoMode) {
+      val fallback = displayedEntries.map { it.url }.toSet()
+      onSave(nextMap[category.id].orEmpty().ifEmpty { fallback })
+    } else {
+      onSaveAutoSelections(nextMap)
+    }
   }
 
   ViturDialog(
@@ -249,7 +256,7 @@ fun RandomWallpaperGalleryDialog(
           .longPressKeyReleaseShield()
           .testTag("wallpaper_gallery_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = Color(0xFF101520),
+      color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(modifier = Modifier.fillMaxSize()) {
@@ -318,6 +325,12 @@ fun RandomWallpaperGalleryDialog(
                   restored[catId] = list.map { it.url }.toSet()
                 }
                 selectedByCategory = restored
+                if (!isAutoMode) {
+                  val fallback = displayedEntries.map { it.url }.toSet()
+                  onSave(restored[category.id].orEmpty().ifEmpty { fallback })
+                } else {
+                  onSaveAutoSelections(restored)
+                }
               },
               modifier = Modifier.testTag("wallpaper_gallery_select_all"),
             )
@@ -331,29 +344,14 @@ fun RandomWallpaperGalleryDialog(
                   if (first != null) minimal[catId] = setOf(first)
                 }
                 selectedByCategory = minimal
-              },
-              modifier = Modifier.testTag("wallpaper_gallery_clear_all"),
-            )
-            GalleryCompactActionButton(
-              icon = Icons.Rounded.Close,
-              label = "Закрыть",
-              onClick = onDismiss,
-              modifier = Modifier.testTag("wallpaper_gallery_close"),
-            )
-            GalleryCompactActionButton(
-              icon = Icons.Rounded.Save,
-              label = "Сохранить",
-              primary = true,
-              onClick = {
                 if (!isAutoMode) {
                   val fallback = displayedEntries.map { it.url }.toSet()
-                  val toSave = selectedByCategory[category.id].orEmpty().ifEmpty { fallback }
-                  onSave(toSave)
+                  onSave(minimal[category.id].orEmpty().ifEmpty { fallback })
                 } else {
-                  onSaveAutoSelections(selectedByCategory)
+                  onSaveAutoSelections(minimal)
                 }
               },
-              modifier = Modifier.testTag("wallpaper_gallery_save"),
+              modifier = Modifier.testTag("wallpaper_gallery_clear_all"),
             )
           }
         }

@@ -1866,8 +1866,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun saveHdmiCustomization(input: HdmiInputItem, customTitle: String, iconType: InputIconType) {
     viewModelScope.launch {
       prefsRepo.saveHdmiOverride(input.id, customTitle, iconType)
-      configuringHdmiInput.value = null
-      showBanner("Вход «${customTitle.ifBlank { input.title }}» сохранён")
     }
   }
 
@@ -2054,7 +2052,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       if (trailersChanged) {
         appRepo.clearPreviewCache()
       }
-      isCarouselSettingsOpen.value = false
       scheduleSnapshotPersist()
       if (trailersChanged || countChanged || randomChanged) {
         val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
@@ -2086,7 +2083,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           }
         }
       }
-      showBanner("Настройки карусели сохранены")
     }
   }
 
@@ -2104,8 +2100,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       if (!showWeatherTab && activeTab.value == LauncherTab.WEATHER) {
         activeTab.value = LauncherTab.HOME
       }
-      isWeatherSettingsOpen.value = false
-      showBanner("Настройки погоды сохранены")
     }
   }
 
@@ -2131,11 +2125,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     viewModelScope.launch {
       prefsRepo.updateDisableCamera(disableCamera)
       prefsRepo.updateCameraInsteadOfCarousel(cameraInsteadOfCarousel)
-      isCameraSettingsOpen.value = false
       if (!disableCamera && cameraInsteadOfCarousel) {
         probeCameraStream(force = false)
       }
-      showBanner("Настройки камеры сохранены")
     }
   }
 
@@ -3039,9 +3031,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       prefsRepo.updateShowFpsCounter(showFpsCounter)
       prefsRepo.updateMuteNavSound(muteNavSound)
       prefsRepo.updateNavSoundVolume(navSoundVolume)
-      isSettingsOpen.value = false
       scheduleSnapshotPersist()
-      showBanner("Настройки сохранены")
     }
   }
 

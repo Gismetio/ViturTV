@@ -195,9 +195,9 @@ fun SystemMonitorDialog(
           .fillMaxHeight(0.96f)
           .heightIn(max = 680.dp)
           .testTag("system_monitor_dialog"),
-      shape = RoundedCornerShape(22.dp),
-      color = surfaceColor,
-      border = BorderStroke(1.dp, borderColor),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -762,15 +762,7 @@ fun SystemMonitorDialog(
             enabled = !busy,
             accentColor = accentColor,
             onClick = onRefresh,
-            modifier = Modifier.weight(0.9f).testTag("monitor_refresh_button"),
-          )
-          CleanerActionButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            enabled = true,
-            accentColor = accentColor,
-            onClick = onDismiss,
-            modifier = Modifier.weight(0.9f).testTag("monitor_close_button"),
+            modifier = Modifier.weight(0.95f).testTag("monitor_refresh_button"),
           )
         }
       }

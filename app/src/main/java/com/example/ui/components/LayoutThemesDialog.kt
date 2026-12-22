@@ -90,139 +90,63 @@ fun LayoutThemesDialog(
   ) {
     Surface(
       modifier =
-        Modifier.fillMaxWidth(0.92f)
-          .widthIn(max = 780.dp)
+        Modifier.fillMaxWidth(0.90f)
+          .widthIn(max = 680.dp)
           .testTag("themes_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = colors.surfaceElevated,
-      border = BorderStroke(1.dp, colors.borderSubtle),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
           Modifier.fillMaxWidth()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          Box(
+            modifier =
+              Modifier.size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.glowAccent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
           ) {
-            Box(
-              modifier =
-                Modifier.size(40.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(colors.glowAccent.copy(alpha = 0.18f)),
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.DashboardCustomize,
-                contentDescription = "Темы",
-                tint = colors.glowAccent,
-                modifier = Modifier.size(22.dp),
-              )
-            }
-            Column {
-              Text(
-                text = "Темы экрана",
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "Расположение блоков, форма кнопок и стиль плиток на главном экране",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.bodySmall,
-              )
-            }
+            Icon(
+              imageVector = Icons.Rounded.DashboardCustomize,
+              contentDescription = "Темы",
+              tint = colors.glowAccent,
+              modifier = Modifier.size(22.dp),
+            )
           }
-        }
-
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-          val twoColumns = maxWidth >= 520.dp
-          if (twoColumns) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                ViturLayoutThemes.take(2).forEachIndexed { idx, theme ->
-                  LayoutThemeCard(
-                    theme = theme,
-                    isSelected = theme.id == currentLayoutThemeId,
-                    onClick = { onSelectLayoutTheme(theme.id) },
-                    modifier =
-                      Modifier.weight(1f)
-                        .then(
-                          if (idx == activeIndex) Modifier.focusRequester(activeFocusRequester)
-                          else Modifier
-                        ),
-                  )
-                }
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                ViturLayoutThemes.drop(2).forEachIndexed { offset, theme ->
-                  val idx = offset + 2
-                  LayoutThemeCard(
-                    theme = theme,
-                    isSelected = theme.id == currentLayoutThemeId,
-                    onClick = { onSelectLayoutTheme(theme.id) },
-                    modifier =
-                      Modifier.weight(1f)
-                        .then(
-                          if (idx == activeIndex) Modifier.focusRequester(activeFocusRequester)
-                          else Modifier
-                        ),
-                  )
-                }
-              }
-            }
-          } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              ViturLayoutThemes.forEachIndexed { idx, theme ->
-                LayoutThemeCard(
-                  theme = theme,
-                  isSelected = theme.id == currentLayoutThemeId,
-                  onClick = { onSelectLayoutTheme(theme.id) },
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .then(
-                        if (idx == activeIndex) Modifier.focusRequester(activeFocusRequester)
-                        else Modifier
-                      ),
-                )
-              }
-            }
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
           Text(
-            text = "Цветовые палитры меняются отдельно в пункте «Оформление»",
-            color = colors.textMuted,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            text = "Темы экрана",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
           )
-          IconPillButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            onClick = onDismiss,
-            modifier = Modifier.testTag("themes_close_button"),
-          )
+        }
+
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          ViturLayoutThemes.forEachIndexed { idx, theme ->
+            LayoutThemeCard(
+              theme = theme,
+              isSelected = theme.id == currentLayoutThemeId,
+              onClick = { onSelectLayoutTheme(theme.id) },
+              modifier =
+                Modifier.fillMaxWidth()
+                  .then(
+                    if (idx == activeIndex) Modifier.focusRequester(activeFocusRequester)
+                    else Modifier
+                  ),
+            )
+          }
         }
       }
     }
@@ -248,9 +172,9 @@ private fun LayoutThemeCard(
     )
   val cardShape = RoundedCornerShape(16.dp)
   val baseBg =
-    if (isSelected) colors.glowAccent.copy(alpha = 0.14f) else colors.surfaceGlass.copy(alpha = 0.7f)
+    if (isSelected) colors.glowAccent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f)
   val baseBorder =
-    if (isSelected) colors.glowAccent.copy(alpha = 0.65f) else colors.borderSubtle
+    if (isSelected) colors.glowAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
 
   Box(
     modifier =
@@ -258,7 +182,7 @@ private fun LayoutThemeCard(
         .zIndex(if (active) 1f else 0f)
         .graphicsLayer {
           val p = focusProgressState.value
-          val s = 1f + 0.025f * p
+          val s = 1f + 0.02f * p
           scaleX = s
           scaleY = s
         }
@@ -284,29 +208,28 @@ private fun LayoutThemeCard(
         )
         .testTag("layout_theme_option_${theme.id}"),
   ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(9.dp),
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       ThemeMiniPreview(
         theme = theme,
-        modifier = Modifier.fillMaxWidth().height(106.dp),
+        modifier = Modifier.width(156.dp).height(88.dp),
       )
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          modifier = Modifier.weight(1f),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Text(
             text = theme.displayName,
             color = colors.textPrimary,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -319,35 +242,36 @@ private fun LayoutThemeCard(
                     else Color.White.copy(alpha = 0.08f),
                   shape = RoundedCornerShape(6.dp),
                 )
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 7.dp, vertical = 2.dp),
           ) {
             Text(
               text = if (isSelected) "Активна" else theme.badgeLabel,
               color = if (isSelected) colors.glowAccent else colors.textSecondary,
-              fontSize = 10.sp,
+              fontSize = 11.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
             )
           }
         }
-        if (isSelected) {
-          Icon(
-            imageVector = Icons.Rounded.CheckCircle,
-            contentDescription = "Активная тема",
-            tint = colors.glowAccent,
-            modifier = Modifier.size(18.dp),
-          )
-        }
+
+        Text(
+          text = theme.description,
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.bodySmall,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          lineHeight = 16.sp,
+        )
       }
 
-      Text(
-        text = theme.description,
-        color = colors.textSecondary,
-        style = MaterialTheme.typography.labelSmall,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        lineHeight = 14.sp,
-      )
+      if (isSelected) {
+        Icon(
+          imageVector = Icons.Rounded.CheckCircle,
+          contentDescription = "Активная тема",
+          tint = colors.glowAccent,
+          modifier = Modifier.size(24.dp).padding(end = 2.dp),
+        )
+      }
     }
 
     FocusHighlightOverlay(

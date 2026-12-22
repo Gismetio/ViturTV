@@ -168,9 +168,9 @@ fun YandexSmartHomeDialog(
           .fillMaxWidth(0.94f)
           .heightIn(max = 620.dp)
           .testTag("yandex_smart_home_dialog"),
-      shape = RoundedCornerShape(if (isMacOs) 20.dp else 24.dp),
-      color = surfaceColor,
-      border = BorderStroke(1.dp, borderColor),
+      shape = RoundedCornerShape(24.dp),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
@@ -232,11 +232,11 @@ fun YandexSmartHomeDialog(
 
           Spacer(modifier = Modifier.width(12.dp))
 
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            if (state.hasToken && !state.showTokenSetup) {
+          if (state.hasToken && !state.showTokenSetup) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               SmartHomePillButton(
                 icon = Icons.Rounded.Refresh,
                 label = "Обновить",
@@ -258,16 +258,6 @@ fun YandexSmartHomeDialog(
                 modifier = Modifier.testTag("yandex_token_button"),
               )
             }
-            SmartHomePillButton(
-              icon = Icons.Rounded.Close,
-              label = "Закрыть",
-              enabled = true,
-              accentColor = accentColor,
-              isMacOs = isMacOs,
-              isSecondary = true,
-              onClick = onDismiss,
-              modifier = Modifier.testTag("yandex_close_button"),
-            )
           }
         }
 

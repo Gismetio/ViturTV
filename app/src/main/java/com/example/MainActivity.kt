@@ -93,6 +93,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import com.example.audio.NavSoundEvent
 import com.example.model.AppUpdatePhase
 import com.example.model.LauncherTab
@@ -341,10 +342,25 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.yandexSmartHome.isOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
 
+  var wasSettingsDialogOpen by remember { mutableStateOf(false) }
+
   LaunchedEffect(state.homeResetTick, anyDialogOpen) {
     if (state.homeResetTick > 0 || anyDialogOpen) {
       isSettingsMenuOpen = false
       isCarouselSourceMenuOpen = false
+    }
+  }
+
+  LaunchedEffect(anyDialogOpen, isSettingsMenuOpen) {
+    if (anyDialogOpen) {
+      wasSettingsDialogOpen = true
+    } else if (wasSettingsDialogOpen && !isSettingsMenuOpen) {
+      wasSettingsDialogOpen = false
+      delay(60L)
+      repeat(3) {
+        withFrameNanos { }
+        runCatching { settingsButtonFocusRequester.requestFocus() }
+      }
     }
   }
 
@@ -950,18 +966,54 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
       if (isSettingsMenuOpen) {
         SettingsMenuOverlay(
-          onOpenSettings = viewModel::openSettings,
-          onOpenCameraSettings = viewModel::openCameraSettings,
-          onOpenWeatherSettings = viewModel::openWeatherSettings,
-          onOpenCarouselSettings = viewModel::openCarouselSettings,
-          onOpenThemes = viewModel::openThemes,
-          onOpenWallpaper = viewModel::openWallpaperSettings,
-          onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
-          onOpenSystemMonitor = viewModel::openSystemMonitor,
-          onOpenYandexSmartHome = viewModel::openYandexSmartHome,
-          onOpenAppearance = viewModel::openAppearance,
-          onOpenSystemSettings = viewModel::openSystemSettings,
-          onOpenAbout = viewModel::openAbout,
+          onOpenSettings = {
+            wasSettingsDialogOpen = true
+            viewModel.openSettings()
+          },
+          onOpenCameraSettings = {
+            wasSettingsDialogOpen = true
+            viewModel.openCameraSettings()
+          },
+          onOpenWeatherSettings = {
+            wasSettingsDialogOpen = true
+            viewModel.openWeatherSettings()
+          },
+          onOpenCarouselSettings = {
+            wasSettingsDialogOpen = true
+            viewModel.openCarouselSettings()
+          },
+          onOpenThemes = {
+            wasSettingsDialogOpen = true
+            viewModel.openThemes()
+          },
+          onOpenWallpaper = {
+            wasSettingsDialogOpen = true
+            viewModel.openWallpaperSettings()
+          },
+          onOpenNetworkDiagnostics = {
+            wasSettingsDialogOpen = true
+            viewModel.openNetworkDiagnostics()
+          },
+          onOpenSystemMonitor = {
+            wasSettingsDialogOpen = true
+            viewModel.openSystemMonitor()
+          },
+          onOpenYandexSmartHome = {
+            wasSettingsDialogOpen = true
+            viewModel.openYandexSmartHome()
+          },
+          onOpenAppearance = {
+            wasSettingsDialogOpen = true
+            viewModel.openAppearance()
+          },
+          onOpenSystemSettings = {
+            wasSettingsDialogOpen = true
+            viewModel.openSystemSettings()
+          },
+          onOpenAbout = {
+            wasSettingsDialogOpen = true
+            viewModel.openAbout()
+          },
           onDismiss = { restoreFocus ->
             isSettingsMenuOpen = false
             if (restoreFocus) {
