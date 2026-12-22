@@ -111,6 +111,7 @@ import java.util.Calendar
 import java.util.Locale
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
@@ -421,10 +422,14 @@ fun WeatherScreen(
   val heroGradient =
     remember(colors.heroGradientStart, colors.heroGradientMid, colors.heroGradientEnd, isMacOs) {
       if (isMacOs) {
-        Brush.verticalGradient(listOf(Color(0x9C151924), Color(0x780F131C)))
+        Brush.verticalGradient(listOf(Color(0x6E151924), Color(0x520F131C)))
       } else {
         Brush.horizontalGradient(
-          listOf(colors.heroGradientStart, colors.heroGradientMid, colors.heroGradientEnd)
+          listOf(
+            colors.heroGradientStart.copy(alpha = 0.44f),
+            colors.heroGradientMid.copy(alpha = 0.30f),
+            colors.heroGradientEnd.copy(alpha = 0.44f),
+          )
         )
       }
     }
@@ -482,6 +487,20 @@ fun WeatherScreen(
         }
 
         Spacer(modifier = Modifier.width(12.dp))
+
+        if (weatherDemoActive && !isCompact) {
+          val safeIdx = weatherDemoEffectIndex.coerceIn(0, demoEffects.lastIndex)
+          val currentEffect = demoEffects[safeIdx]
+          WeatherDemoBadge(
+            displayName = currentEffect.displayName,
+            index = safeIdx,
+            total = demoEffects.size,
+            showHint = true,
+            onNextDemoEffect = onNextDemoEffect,
+            onStopDemo = onStopDemo,
+          )
+          Spacer(modifier = Modifier.width(10.dp))
+        }
 
         Box(
           modifier =
@@ -555,6 +574,19 @@ fun WeatherScreen(
         }
       }
 
+      if (weatherDemoActive && isCompact) {
+        val safeIdx = weatherDemoEffectIndex.coerceIn(0, demoEffects.lastIndex)
+        val currentEffect = demoEffects[safeIdx]
+        WeatherDemoBadge(
+          displayName = currentEffect.displayName,
+          index = safeIdx,
+          total = demoEffects.size,
+          showHint = false,
+          onNextDemoEffect = onNextDemoEffect,
+          onStopDemo = onStopDemo,
+        )
+      }
+
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxWidth().weight(1f).graphicsLayer {},
@@ -582,7 +614,7 @@ fun WeatherScreen(
                 .background(heroGradient, heroShape)
                 .border(
                   width = 1.dp,
-                  color = if (isMacOs) Color.White.copy(alpha = 0.16f) else colors.borderSubtle,
+                  color = Color.White.copy(alpha = 0.22f),
                   shape = heroShape,
                 )
           ) {
@@ -608,7 +640,7 @@ fun WeatherScreen(
                 ) {
                   Box(
                     modifier =
-                      Modifier.background(colors.glowAccent.copy(alpha = 0.22f), CircleShape)
+                      Modifier.background(colors.glowAccent.copy(alpha = 0.24f), CircleShape)
                         .padding(horizontal = 12.dp, vertical = 3.dp),
                   ) {
                     Text(
@@ -619,60 +651,6 @@ fun WeatherScreen(
                       style = MaterialTheme.typography.labelSmall,
                       fontWeight = FontWeight.Bold,
                     )
-                  }
-
-                  if (weatherDemoActive) {
-                    val safeIdx = weatherDemoEffectIndex.coerceIn(0, demoEffects.lastIndex)
-                    val currentEffect = demoEffects[safeIdx]
-                    Surface(
-                      shape = RoundedCornerShape(50),
-                      color = colors.surfaceElevated.copy(alpha = 0.92f),
-                      border = BorderStroke(1.5.dp, colors.glowAccent),
-                      modifier =
-                        Modifier.clickable { onNextDemoEffect() }
-                          .testTag("weather_demo_indicator"),
-                    ) {
-                      Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                      ) {
-                        Icon(
-                          imageVector = Icons.Rounded.AutoAwesome,
-                          contentDescription = null,
-                          tint = colors.glowAccent,
-                          modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                          text = "ДЕМО: ${currentEffect.displayName} (${safeIdx + 1}/${demoEffects.size})",
-                          color = colors.textPrimary,
-                          style = MaterialTheme.typography.labelMedium,
-                          fontWeight = FontWeight.Bold,
-                        )
-                        if (!isCompact) {
-                          Text(
-                            text = "• «На 3 дня» для след.",
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                          )
-                        }
-                        Box(
-                          modifier =
-                            Modifier.minimumInteractiveComponentSize()
-                              .background(Color.White.copy(alpha = 0.16f), CircleShape)
-                              .clickable { onStopDemo() }
-                              .padding(5.dp),
-                          contentAlignment = Alignment.Center,
-                        ) {
-                          Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Выйти из демо",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                          )
-                        }
-                      }
-                    }
                   }
                 }
 
@@ -1512,9 +1490,21 @@ private data class RainParticle(
 private data class CloudParticle(
   val initialX: Float,
   val yRatio: Float,
-  val scaleX: Float,
-  val scaleY: Float,
+  val widthFactor: Float,
+  val heightFactor: Float,
   val speed: Float,
+  val alpha: Float,
+  val seed: Float,
+  val variant: Int,
+)
+
+private data class MistStreakParticle(
+  val initialX: Float,
+  val yRatio: Float,
+  val widthFactor: Float,
+  val heightFactor: Float,
+  val speed: Float,
+  val direction: Float,
   val alpha: Float,
   val seed: Float,
 )
@@ -1535,6 +1525,105 @@ private fun createSoftRadialSprite(colors: IntArray, stops: FloatArray, sizePx: 
     shader = RadialGradient(half, half, half, colors, stops, Shader.TileMode.CLAMP)
   }
   canvas.drawCircle(half, half, half, paint)
+  return bmp.asImageBitmap()
+}
+
+private fun createCumulusCloudSprite(variant: Int = 0): ImageBitmap {
+  val w = 240
+  val h = 116
+  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+  val canvas = AndroidCanvas(bmp)
+
+  val puffs =
+    if (variant == 0) {
+      listOf(
+        Triple(0.24f * w, 0.62f * h, 0.23f * h),
+        Triple(0.41f * w, 0.44f * h, 0.31f * h),
+        Triple(0.58f * w, 0.48f * h, 0.29f * h),
+        Triple(0.75f * w, 0.62f * h, 0.22f * h),
+        Triple(0.50f * w, 0.64f * h, 0.27f * h),
+      )
+    } else {
+      listOf(
+        Triple(0.22f * w, 0.64f * h, 0.21f * h),
+        Triple(0.36f * w, 0.50f * h, 0.27f * h),
+        Triple(0.54f * w, 0.41f * h, 0.33f * h),
+        Triple(0.72f * w, 0.55f * h, 0.26f * h),
+        Triple(0.84f * w, 0.66f * h, 0.17f * h),
+      )
+    }
+
+  val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  // Soft cool under-shadow layer for 3D depth
+  for ((cx, cy, r) in puffs) {
+    basePaint.shader =
+      RadialGradient(
+        cx,
+        cy + r * 0.18f,
+        r * 1.15f,
+        intArrayOf(0xAA94A3B8.toInt(), 0x5564748B.toInt(), 0x0064748B),
+        floatArrayOf(0f, 0.65f, 1f),
+        Shader.TileMode.CLAMP,
+      )
+    canvas.drawCircle(cx, cy + r * 0.14f, r * 1.05f, basePaint)
+  }
+
+  // Luminous upper cumulus domes
+  for ((cx, cy, r) in puffs) {
+    basePaint.shader =
+      RadialGradient(
+        cx - r * 0.12f,
+        cy - r * 0.22f,
+        r * 1.05f,
+        intArrayOf(0xFFF8FAFC.toInt(), 0xE6E2E8F0.toInt(), 0x00CBD5E1),
+        floatArrayOf(0f, 0.68f, 1f),
+        Shader.TileMode.CLAMP,
+      )
+    canvas.drawCircle(cx, cy, r, basePaint)
+  }
+
+  // Horizontal base deck connecting puffs cleanly
+  val deckPaint =
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      shader =
+        LinearGradient(
+          0f,
+          h * 0.48f,
+          0f,
+          h * 0.92f,
+          intArrayOf(0x00E2E8F0, 0xDCE2E8F0.toInt(), 0x8894A3B8.toInt(), 0x0064748B),
+          floatArrayOf(0f, 0.35f, 0.72f, 1f),
+          Shader.TileMode.CLAMP,
+        )
+    }
+  canvas.drawRoundRect(w * 0.12f, h * 0.48f, w * 0.88f, h * 0.90f, h * 0.20f, h * 0.20f, deckPaint)
+
+  return bmp.asImageBitmap()
+}
+
+private fun createHorizontalMistSprite(): ImageBitmap {
+  val w = 256
+  val h = 56
+  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+  val canvas = AndroidCanvas(bmp)
+  val cx = w / 2f
+  val cy = h / 2f
+  val paint =
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      shader =
+        RadialGradient(
+          cx,
+          cy,
+          cx,
+          intArrayOf(0xCCE2E8F0.toInt(), 0x77CBD5E1.toInt(), 0x2294A3B8, 0x0094A3B8),
+          floatArrayOf(0f, 0.45f, 0.78f, 1f),
+          Shader.TileMode.CLAMP,
+        )
+    }
+  canvas.save()
+  canvas.scale(1f, h.toFloat() / w.toFloat(), cx, cy)
+  canvas.drawCircle(cx, cy, cx, paint)
+  canvas.restore()
   return bmp.asImageBitmap()
 }
 
@@ -1571,35 +1660,22 @@ private class WeatherOverlayParticles {
     }
   }
 
-  val clouds = run {
-    val rand = Random(777)
-    List(3) {
-      CloudParticle(
-        initialX = rand.nextFloat(),
-        yRatio = 0.14f + it * 0.26f + rand.nextFloat() * 0.08f,
-        scaleX = 0.90f + rand.nextFloat() * 0.85f,
-        scaleY = 0.46f + rand.nextFloat() * 0.36f,
-        speed = 0.010f + rand.nextFloat() * 0.015f,
-        alpha = 0.16f + rand.nextFloat() * 0.12f,
-        seed = rand.nextFloat() * 100f,
-      )
-    }
-  }
+  val clouds =
+    listOf(
+      CloudParticle(0.08f, 0.14f, 0.26f, 0.30f, 0.014f, 0.56f, 0.12f, 0),
+      CloudParticle(0.46f, 0.26f, 0.32f, 0.36f, 0.019f, 0.64f, 0.45f, 1),
+      CloudParticle(0.78f, 0.16f, 0.22f, 0.26f, 0.012f, 0.48f, 0.73f, 0),
+      CloudParticle(0.24f, 0.48f, 0.28f, 0.32f, 0.023f, 0.52f, 0.31f, 1),
+      CloudParticle(0.66f, 0.40f, 0.25f, 0.28f, 0.016f, 0.44f, 0.88f, 0),
+    )
 
-  val fogBanks = run {
-    val rand = Random(515)
-    List(3) {
-      CloudParticle(
-        initialX = rand.nextFloat(),
-        yRatio = 0.32f + it * 0.22f + rand.nextFloat() * 0.06f,
-        scaleX = 1.15f + rand.nextFloat() * 0.85f,
-        scaleY = 0.38f + rand.nextFloat() * 0.30f,
-        speed = 0.015f + rand.nextFloat() * 0.020f,
-        alpha = 0.18f + rand.nextFloat() * 0.14f,
-        seed = rand.nextFloat() * 100f,
-      )
-    }
-  }
+  val mistStreaks =
+    listOf(
+      MistStreakParticle(0.10f, 0.40f, 0.68f, 0.16f, 0.022f, 1f, 0.30f, 0.1f),
+      MistStreakParticle(0.55f, 0.54f, 0.76f, 0.18f, 0.017f, -1f, 0.34f, 0.4f),
+      MistStreakParticle(0.28f, 0.68f, 0.82f, 0.20f, 0.026f, 1f, 0.36f, 0.7f),
+      MistStreakParticle(0.72f, 0.80f, 0.70f, 0.17f, 0.019f, -1f, 0.28f, 0.9f),
+    )
 
   val sunMotes = run {
     val rand = Random(999)
@@ -1615,17 +1691,10 @@ private class WeatherOverlayParticles {
     }
   }
 
-  // Tiny pre-rendered radial textures replace heavy per-pixel 4K fragment shader gradients
-  val cloudSprite: ImageBitmap =
-    createSoftRadialSprite(
-      colors = intArrayOf(0xFFECF4FF.toInt(), 0x88CBD5E1.toInt(), 0x00CBD5E1),
-      stops = floatArrayOf(0f, 0.55f, 1f),
-    )
-  val fogSprite: ImageBitmap =
-    createSoftRadialSprite(
-      colors = intArrayOf(0xFFE2E8F0.toInt(), 0x99CBD5E1.toInt(), 0x2294A3B8, 0x0094A3B8),
-      stops = floatArrayOf(0f, 0.45f, 0.78f, 1f),
-    )
+  // Sculpted volumetric cumulus clouds replace indistinct radial ovals
+  val cumulusCloud0: ImageBitmap = createCumulusCloudSprite(variant = 0)
+  val cumulusCloud1: ImageBitmap = createCumulusCloudSprite(variant = 1)
+  val mistStreakSprite: ImageBitmap = createHorizontalMistSprite()
   val sunSprite: ImageBitmap =
     createSoftRadialSprite(
       colors = intArrayOf(0x66FBBF24, 0x2DF59E0B, 0x00F59E0B),
@@ -1637,10 +1706,80 @@ private class WeatherOverlayParticles {
       stops = floatArrayOf(0f, 0.5f, 1f),
     )
 
-  val fogPath = Path()
+  val fogPathBack = Path()
+  val fogPathFront = Path()
+  val fogCrestPath = Path()
   val mainBoltPath = Path()
   val branchBoltPath1 = Path()
   val branchBoltPath2 = Path()
+}
+
+@Composable
+private fun WeatherDemoBadge(
+  displayName: String,
+  index: Int,
+  total: Int,
+  showHint: Boolean,
+  onNextDemoEffect: () -> Unit,
+  onStopDemo: () -> Unit,
+) {
+  val colors = ViturTheme.colors
+  Surface(
+    shape = RoundedCornerShape(50),
+    color = colors.surfaceElevated.copy(alpha = 0.92f),
+    border = BorderStroke(1.5.dp, colors.glowAccent),
+    modifier =
+      Modifier.clickable { onNextDemoEffect() }
+        .testTag("weather_demo_indicator"),
+  ) {
+    Row(
+      modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.AutoAwesome,
+        contentDescription = null,
+        tint = colors.glowAccent,
+        modifier = Modifier.size(15.dp),
+      )
+      Text(
+        text = "ДЕМО: $displayName (${index + 1}/$total)",
+        color = colors.textPrimary,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+      )
+      if (showHint) {
+        Text(
+          text = "• «На 3 дня»",
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelSmall,
+          maxLines = 1,
+        )
+      }
+      Box(
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .clickable { onStopDemo() },
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(22.dp)
+              .background(Color.White.copy(alpha = 0.16f), CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Выйти из демо",
+            tint = Color.White,
+            modifier = Modifier.size(13.dp),
+          )
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -1845,47 +1984,96 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.FOG -> {
-        val baseY = height * 0.56f
-        val bandHeight = height * 0.24f
-        val waveAmp = if (isBannerCard) 8f else 18f
-        particles.fogPath.reset()
-        particles.fogPath.moveTo(0f, baseY)
-        val steps = 6
-        for (i in 0..steps) {
-          val x = (i.toFloat() / steps) * width
-          val wave = sin((i * 1.1 + timeSec * 0.40f)).toFloat() * waveAmp
-          particles.fogPath.lineTo(x, baseY + wave)
-        }
-        particles.fogPath.lineTo(width, baseY + bandHeight)
-        particles.fogPath.lineTo(0f, baseY + bandHeight)
-        particles.fogPath.close()
-        drawPath(path = particles.fogPath, color = Color(0x18E2E8F0))
+        // Soft low-altitude atmospheric mist veil
+        drawRect(
+          brush =
+            Brush.verticalGradient(
+              0.0f to Color.Transparent,
+              0.42f to Color(0x16CBD5E1),
+              0.78f to Color(0x2894A3B8),
+              1.0f to Color(0x3664748B),
+            ),
+          size = size,
+        )
 
-        val baseSize = minOf(width * 0.26f, height * 1.55f)
-        particles.fogBanks.forEach { bank ->
-          val cx = ((timeSec * bank.speed + bank.seed) % 1.45f - 0.22f) * width
-          val cy = bank.yRatio * height + sin((timeSec * 0.35f + bank.seed).toDouble()).toFloat() * (if (isBannerCard) 5f else 12f)
-          val dw = (baseSize * bank.scaleX).roundToInt().coerceAtLeast(1)
-          val dh = (baseSize * bank.scaleY).roundToInt().coerceAtLeast(1)
+        val steps = 16
+        val amp1 = if (isBannerCard) 7f else 15f
+        val amp2 = if (isBannerCard) 5f else 11f
+
+        // Back rolling mist wave
+        particles.fogPathBack.reset()
+        val backY = height * 0.50f
+        particles.fogPathBack.moveTo(0f, backY)
+        for (i in 0..steps) {
+          val u = i.toFloat() / steps
+          val wave =
+            sin(u * 2.4 * PI + timeSec * 0.48).toFloat() * amp1 +
+              cos(u * 4.1 * PI - timeSec * 0.31).toFloat() * (amp1 * 0.42f)
+          particles.fogPathBack.lineTo(u * width, backY + wave)
+        }
+        particles.fogPathBack.lineTo(width, height)
+        particles.fogPathBack.lineTo(0f, height)
+        particles.fogPathBack.close()
+        drawPath(path = particles.fogPathBack, color = Color(0x22CBD5E1))
+
+        // Front undulating mist wave + crisp mist crest line
+        particles.fogPathFront.reset()
+        particles.fogCrestPath.reset()
+        val frontY = height * 0.68f
+        particles.fogPathFront.moveTo(0f, frontY)
+        for (i in 0..steps) {
+          val u = i.toFloat() / steps
+          val wave =
+            cos(u * 2.8 * PI - timeSec * 0.56).toFloat() * amp2 +
+              sin(u * 5.0 * PI + timeSec * 0.36).toFloat() * (amp2 * 0.38f)
+          val px = u * width
+          val py = frontY + wave
+          particles.fogPathFront.lineTo(px, py)
+          if (i == 0) particles.fogCrestPath.moveTo(px, py) else particles.fogCrestPath.lineTo(px, py)
+        }
+        particles.fogPathFront.lineTo(width, height)
+        particles.fogPathFront.lineTo(0f, height)
+        particles.fogPathFront.close()
+        drawPath(path = particles.fogPathFront, color = Color(0x2CE2E8F0))
+        drawPath(
+          path = particles.fogCrestPath,
+          color = Color(0x3AF8FAFC),
+          style = Stroke(width = 2.4f * resScale, cap = StrokeCap.Round),
+        )
+
+        // Drifting horizontal vapor ribbons gliding slowly in opposite directions
+        particles.mistStreaks.forEach { streak ->
+          val span = 1.65f
+          val raw = (timeSec * streak.speed * streak.direction + streak.seed)
+          val norm = ((raw % span) + span) % span - 0.32f
+          val cx = norm * width
+          val cy =
+            streak.yRatio * height +
+              sin((timeSec * 0.45f + streak.seed).toDouble()).toFloat() * (if (isBannerCard) 3f else 7f)
+          val dw = (width * streak.widthFactor).roundToInt().coerceAtLeast(1)
+          val dh = (minOf(height * streak.heightFactor, dw * 0.24f)).roundToInt().coerceAtLeast(1)
           drawImage(
-            image = particles.fogSprite,
+            image = particles.mistStreakSprite,
             dstOffset = IntOffset((cx - dw / 2f).roundToInt(), (cy - dh / 2f).roundToInt()),
             dstSize = IntSize(dw, dh),
-            alpha = bank.alpha,
+            alpha = streak.alpha,
             filterQuality = FilterQuality.Low,
           )
         }
       }
 
       WeatherEffectType.CLOUDS -> {
-        val baseSize = minOf(width * 0.25f, height * 1.45f)
+        drawRect(color = Color(0x1664748B), size = size)
         particles.clouds.forEach { cloud ->
-          val cx = ((timeSec * cloud.speed + cloud.seed) % 1.42f - 0.20f) * width
-          val cy = cloud.yRatio * height + sin((timeSec * 0.4f + cloud.seed).toDouble()).toFloat() * (if (isBannerCard) 5f else 10f)
-          val dw = (baseSize * cloud.scaleX).roundToInt().coerceAtLeast(1)
-          val dh = (baseSize * cloud.scaleY).roundToInt().coerceAtLeast(1)
+          val cx = ((timeSec * cloud.speed + cloud.seed) % 1.38f - 0.19f) * width
+          val cy =
+            cloud.yRatio * height +
+              sin((timeSec * 0.55f + cloud.seed).toDouble()).toFloat() * (if (isBannerCard) 3.5f else 8f)
+          val dw = (minOf(width * cloud.widthFactor, height * 1.45f)).roundToInt().coerceAtLeast(1)
+          val dh = (dw * (116f / 240f)).roundToInt().coerceAtLeast(1)
+          val sprite = if (cloud.variant == 0) particles.cumulusCloud0 else particles.cumulusCloud1
           drawImage(
-            image = particles.cloudSprite,
+            image = sprite,
             dstOffset = IntOffset((cx - dw / 2f).roundToInt(), (cy - dh / 2f).roundToInt()),
             dstSize = IntSize(dw, dh),
             alpha = cloud.alpha,

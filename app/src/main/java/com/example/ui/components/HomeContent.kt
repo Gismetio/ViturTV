@@ -2774,11 +2774,20 @@ private fun LiveClockAndWeather(
     }
   }
 
+  val layoutTheme = LocalViturLayoutTheme.current
+  val dockAlpha = if (layoutTheme.dockShowContainer) layoutTheme.dockContainerAlpha else 0.42f
+  val dockBorderColor =
+    if (layoutTheme.layoutId == LayoutThemeId.STANDARD) {
+      Color.White.copy(alpha = 0.16f)
+    } else {
+      colors.borderSubtle.copy(alpha = 0.45f)
+    }
+
   if (isRandomBackdrop) {
     Surface(
-      shape = RoundedCornerShape(18.dp),
-      color = Color(0x94070B14),
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+      shape = layoutTheme.dockShape,
+      color = colors.surfaceGlass.copy(alpha = dockAlpha),
+      border = BorderStroke(1.dp, dockBorderColor),
     ) {
       Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
         content()
@@ -2839,11 +2848,13 @@ private fun LargeWeatherIndicator(
 
   Surface(
     shape = RoundedCornerShape(14.dp),
-    color = if (isRandomBackdrop) Color(0xCC0D1424) else colors.surfaceGlass,
+    color = if (isRandomBackdrop) colors.surfaceGlass.copy(alpha = 0.56f) else colors.surfaceGlass,
     border =
       BorderStroke(
-        width = if (isRandomBackdrop) 1.2.dp else 1.dp,
-        color = iconTint.copy(alpha = if (isRandomBackdrop) 0.72f else 0.45f),
+        width = 1.dp,
+        color =
+          if (isRandomBackdrop) Color.White.copy(alpha = 0.18f)
+          else iconTint.copy(alpha = 0.45f),
       ),
     modifier = Modifier.padding(start = 4.dp).testTag("large_weather_indicator"),
   ) {

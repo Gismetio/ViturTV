@@ -1177,6 +1177,7 @@ fun CameraPreviewHero(
             .padding(10.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(colors.backgroundDeep.copy(alpha = 0.80f))
+            .border(1.dp, Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -1201,6 +1202,9 @@ fun CameraPreviewHero(
         HeroPageIndicatorDots(
           activePage = activeCameraIndex.coerceIn(0, selectedCameraCount - 1),
           pageCount = selectedCameraCount,
+          containerShape = RoundedCornerShape(8.dp),
+          containerColor = colors.backgroundDeep.copy(alpha = 0.80f),
+          containerBorderColor = Color.Black.copy(alpha = 0.72f),
           modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
         )
       }

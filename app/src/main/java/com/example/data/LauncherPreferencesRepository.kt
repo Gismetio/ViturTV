@@ -373,6 +373,25 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun updateMacOsRandomWallpaperSelectionsBatch(updates: Map<String, Set<String>>) {
+    if (updates.isEmpty()) return
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON]?.let(::decodeStringSetMap)?.toMutableMap()
+          ?: mutableMapOf()
+      for ((rawId, selectedUrls) in updates) {
+        val cleanId = rawId.trim()
+        if (cleanId.isEmpty()) continue
+        if (selectedUrls.isEmpty()) {
+          current.remove(cleanId)
+        } else {
+          current[cleanId] = selectedUrls
+        }
+      }
+      prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON] = encodeStringSetMap(current)
+    }
+  }
+
   suspend fun getMacOsRandomWallpaperSeenUrls(): Set<String> =
     context.launcherDataStore.data
       .firstOrNull()

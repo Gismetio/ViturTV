@@ -66,6 +66,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -90,15 +91,18 @@ import kotlinx.coroutines.delay
 internal fun HeroPageIndicatorDots(
   activePage: Int,
   pageCount: Int = 2,
+  containerShape: Shape = RoundedCornerShape(999.dp),
+  containerColor: Color = Color.White.copy(alpha = 0.08f),
+  containerBorderColor: Color = Color.White.copy(alpha = 0.14f),
   modifier: Modifier = Modifier,
 ) {
   val compactDots = pageCount > 6
   Row(
     modifier =
       modifier
-        .clip(RoundedCornerShape(999.dp))
-        .background(Color.White.copy(alpha = 0.08f))
-        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+        .clip(containerShape)
+        .background(containerColor)
+        .border(1.dp, containerBorderColor, containerShape)
         .padding(horizontal = if (compactDots) 8.dp else 10.dp, vertical = 6.dp)
         .testTag("hero_page_indicator"),
     horizontalArrangement = Arrangement.spacedBy(if (compactDots) 5.dp else 7.dp),

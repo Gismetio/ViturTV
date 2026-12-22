@@ -95,6 +95,7 @@ fun WallpaperDialog(
   onSelectLivePreset: (String) -> Unit = {},
   onSelectRandomCategory: (String) -> Unit = {},
   onSaveCategorySelection: (String, Set<String>) -> Unit = { _, _ -> },
+  onSaveAutoCategorySelections: (Map<String, Set<String>>) -> Unit = {},
   onRefreshRandomWallpapers: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
@@ -119,9 +120,14 @@ fun WallpaperDialog(
     RandomWallpaperGalleryDialog(
       category = activeGallery,
       initialSelectedUrls = selectedUrlsByCategory[activeGallery.id],
+      selectedUrlsByCategory = selectedUrlsByCategory,
       customPoolsByCategory = customPoolsByCategory,
       onSave = { selectedSet ->
         onSaveCategorySelection(activeGallery.id, selectedSet)
+        galleryCategory = null
+      },
+      onSaveAutoSelections = { updatedByCat ->
+        onSaveAutoCategorySelections(updatedByCat)
         galleryCategory = null
       },
       onDismiss = { galleryCategory = null },
@@ -188,14 +194,9 @@ fun WallpaperDialog(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             if (activeMode == MacOsWallpaperMode.AMBIENT) {
-              IconPillButton(
-                icon = Icons.Rounded.Refresh,
-                label = if (isRefreshingRandomWallpapers) "Обновляем..." else "Обновить",
-                onClick = {
-                  if (!isRefreshingRandomWallpapers) {
-                    onRefreshRandomWallpapers()
-                  }
-                },
+              WallpaperHoldRefreshButton(
+                isRefreshing = isRefreshingRandomWallpapers,
+                onRefreshConfirmed = onRefreshRandomWallpapers,
                 modifier = Modifier.testTag("wallpaper_refresh_button"),
               )
             }
@@ -296,18 +297,34 @@ fun WallpaperDialog(
                     RandomWallpaperCatalog.urlsForCategory(category, customPoolsByCategory)
                   val validSelectedCount =
                     if (isAuto) {
-                      null
+                      val hasAnyFilter =
+                        MacOsRandomWallpaperCategory.contentCategories.any { c ->
+                          val cPool = RandomWallpaperCatalog.urlsForCategory(c, customPoolsByCategory)
+                          val cSel =
+                            selectedUrlsByCategory[c.id]?.filter { cPool.contains(it) }.orEmpty()
+                          cSel.isNotEmpty() && cSel.size < cPool.size
+                        }
+                      if (!hasAnyFilter) {
+                        null
+                      } else {
+                        MacOsRandomWallpaperCategory.contentCategories.sumOf { c ->
+                          val cPool = RandomWallpaperCatalog.urlsForCategory(c, customPoolsByCategory)
+                          val cSel =
+                            selectedUrlsByCategory[c.id]?.filter { cPool.contains(it) }.orEmpty()
+                          if (cSel.isNotEmpty()) cSel.size else cPool.size
+                        }
+                      }
                     } else {
                       selectedUrlsByCategory[category.id]
                         ?.count { poolUrls.contains(it) }
-                        ?.takeIf { it > 0 }
+                        ?.takeIf { it > 0 && it < poolUrls.size }
                     }
                   RandomWallpaperCategoryCard(
                     category = category,
                     selected = category == activeRandomCategory,
                     selectedPhotoCount = validSelectedCount,
                     totalPhotoCount = poolUrls.size.coerceAtLeast(1),
-                    allowLongHoldGallery = !isAuto,
+                    allowLongHoldGallery = true,
                     onClick = { onSelectRandomCategory(category.id) },
                     onLongHoldOpenGallery = { galleryCategory = category },
                     modifier = Modifier.weight(1f).testTag("wallpaper_random_category_${category.id}"),
@@ -316,7 +333,7 @@ fun WallpaperDialog(
               }
               Text(
                 text =
-                  "Удерживайте OK на категории 5 сек., чтобы выбрать фото • «Авто» перемешивает все категории",
+                  "Удерживайте OK на любой категории 5 сек. для выбора фото • Для полного обновления удерживайте «Обновить» 5 сек.",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 2.dp),
@@ -589,11 +606,163 @@ private fun LiveWallpaperPresetCard(
 }
 
 @Composable
+private fun WallpaperHoldRefreshButton(
+  isRefreshing: Boolean,
+  onRefreshConfirmed: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val scope = rememberCoroutineScope()
+  val holdProgress = remember { Animatable(0f) }
+  var holdJob by remember { mutableStateOf<Job?>(null) }
+  var holding by remember { mutableStateOf(false) }
+
+  fun cancelHold() {
+    holdJob?.cancel()
+    holdJob = null
+    holding = false
+    scope.launch { holdProgress.snapTo(0f) }
+  }
+
+  fun startHold() {
+    if (isRefreshing || holding) return
+    holding = true
+    holdJob?.cancel()
+    holdJob =
+      scope.launch {
+        holdProgress.snapTo(0f)
+        holdProgress.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = 5_000, easing = LinearEasing),
+        )
+        holding = false
+        holdProgress.snapTo(0f)
+        onRefreshConfirmed()
+      }
+  }
+
+  val shape = remember { RoundedCornerShape(14.dp) }
+  val bgColor =
+    when {
+      active -> Color(0xFFEEF2F7)
+      else -> Color(0xFF1F2736)
+    }
+  val borderColor =
+    when {
+      holding -> colors.glowAccent
+      active -> Color.White
+      else -> Color.White.copy(alpha = 0.18f)
+    }
+  val contentColor = if (active) Color(0xFF0F172A) else Color.White
+
+  Box(
+    modifier =
+      modifier
+        .defaultMinSize(minWidth = 148.dp, minHeight = 48.dp)
+        .clip(shape)
+        .background(bgColor, shape)
+        .border(if (active || holding) 2.dp else 1.dp, borderColor, shape)
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (!it.isFocused) cancelHold()
+        }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+          if (!isSelect) return@onPreviewKeyEvent false
+          when (keyEvent.type) {
+            KeyEventType.KeyDown -> {
+              if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                startHold()
+              }
+              true
+            }
+            KeyEventType.KeyUp -> {
+              cancelHold()
+              true
+            }
+            else -> false
+          }
+        }
+        .pointerInput(isRefreshing) {
+          awaitPointerEventScope {
+            while (true) {
+              when (awaitPointerEvent().type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> {
+                  isHovered = false
+                  cancelHold()
+                }
+                PointerEventType.Press -> startHold()
+                PointerEventType.Release -> cancelHold()
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { /* Requires 5-second hold */ },
+        ),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (holdProgress.value > 0f) {
+      Box(
+        modifier =
+          Modifier.matchParentSize(),
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth(holdProgress.value.coerceIn(0f, 1f))
+              .height(48.dp)
+              .background(
+                if (active) colors.glowAccent.copy(alpha = 0.35f)
+                else colors.glowAccent.copy(alpha = 0.58f)
+              )
+        )
+      }
+    }
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Refresh,
+        contentDescription = "Удерживайте 5 секунд для обновления обоев",
+        tint = contentColor,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text =
+          when {
+            isRefreshing -> "Обновляем..."
+            holding -> "Удерж. ${(holdProgress.value * 100).toInt()}%"
+            else -> "Обновить (5с)"
+          },
+        color = contentColor,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
 private fun RandomWallpaperCategoryCard(
   category: MacOsRandomWallpaperCategory,
   selected: Boolean,
   selectedPhotoCount: Int?,
-  totalPhotoCount: Int = 20,
+  totalPhotoCount: Int = 30,
   allowLongHoldGallery: Boolean = true,
   onClick: () -> Unit,
   onLongHoldOpenGallery: () -> Unit,
@@ -703,6 +872,18 @@ private fun RandomWallpaperCategoryCard(
                 PointerEventType.Exit -> {
                   isHovered = false
                   cancelHold()
+                }
+                PointerEventType.Press -> startHold()
+                PointerEventType.Release -> {
+                  val fired = longHoldFired
+                  cancelHold()
+                  if (fired) {
+                    // Already opened gallery; reset flag after click consumes
+                    scope.launch {
+                      delay(120L)
+                      longHoldFired = false
+                    }
+                  }
                 }
                 else -> Unit
               }

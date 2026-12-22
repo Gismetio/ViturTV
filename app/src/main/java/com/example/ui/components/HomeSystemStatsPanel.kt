@@ -260,8 +260,8 @@ fun HomeSystemStatsBoostPanel(
     Column(
       modifier =
         Modifier.fillMaxSize()
-          .padding(horizontal = if (isCompact) 11.dp else 15.dp, vertical = if (isCompact) 10.dp else 13.dp),
-      verticalArrangement = Arrangement.SpaceBetween,
+          .padding(horizontal = if (isCompact) 11.dp else 14.dp, vertical = if (isCompact) 9.dp else 11.dp),
+      verticalArrangement = Arrangement.spacedBy(if (isCompact) 7.dp else 9.dp),
     ) {
       // Compact header
       Row(
@@ -276,7 +276,7 @@ fun HomeSystemStatsBoostPanel(
         ) {
           Box(
             modifier =
-              Modifier.size(28.dp)
+              Modifier.size(26.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(accentColor.copy(alpha = 0.22f)),
             contentAlignment = Alignment.Center,
@@ -285,7 +285,7 @@ fun HomeSystemStatsBoostPanel(
               imageVector = Icons.Rounded.Speed,
               contentDescription = null,
               tint = accentColor,
-              modifier = Modifier.size(16.dp),
+              modifier = Modifier.size(15.dp),
             )
           }
           Text(
@@ -323,168 +323,188 @@ fun HomeSystemStatsBoostPanel(
         }
       }
 
-      // RAM & Storage meters
-      Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)) {
-        CompactStatMeter(
-          icon = Icons.Rounded.Memory,
-          title = "ОЗУ свободно",
-          value = ramFreeText,
-          subtitle = ramTotalText,
-          usedFraction = ramUsedFraction,
-          barColor =
-            when {
-              snapshot.isLowMemory || snapshot.usedPercent >= 85 -> Color(0xFFEF4444)
-              snapshot.usedPercent >= 70 -> Color(0xFFF59E0B)
-              else -> accentColor
-            },
-          cardColor = cardColor,
-          isCompact = isCompact,
-        )
-        CompactStatMeter(
-          icon = Icons.Rounded.Storage,
-          title = "Память свободно",
-          value = storageFreeText,
-          subtitle = storageTotalText,
-          usedFraction = storageUsedFraction,
-          barColor =
-            when {
-              snapshot.storageUsedPercent >= 90 -> Color(0xFFEF4444)
-              snapshot.storageUsedPercent >= 75 -> Color(0xFFF59E0B)
-              else -> Color(0xFF22D3EE)
-            },
-          cardColor = cardColor,
-          isCompact = isCompact,
-        )
-      }
-
-      // Clean, prominent Boost button replacing the bottom telemetry pills row
+      // Unified RAM + Storage + Boost block
+      val ramBarColor =
+        when {
+          snapshot.isLowMemory || snapshot.usedPercent >= 85 -> Color(0xFFEF4444)
+          snapshot.usedPercent >= 70 -> Color(0xFFF59E0B)
+          else -> accentColor
+        }
+      val storageBarColor =
+        when {
+          snapshot.storageUsedPercent >= 90 -> Color(0xFFEF4444)
+          snapshot.storageUsedPercent >= 75 -> Color(0xFFF59E0B)
+          else -> Color(0xFF22D3EE)
+        }
       val btnBg =
         Brush.horizontalGradient(
           if (isButtonFocused) {
             listOf(BoostSuccessGreen, Color(0xFF059669))
           } else {
-            listOf(accentColor.copy(alpha = 0.90f), accentColor.copy(alpha = 0.68f))
+            listOf(accentColor.copy(alpha = 0.88f), Color(0xFF0284C7).copy(alpha = 0.78f))
           }
         )
-      Box(
+
+      Column(
         modifier =
-          Modifier.fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .minimumInteractiveComponentSize()
-            .height(if (isCompact) 42.dp else 46.dp)
-            .graphicsLayer {
-              scaleX = btnScale
-              scaleY = btnScale
-            }
-            .clip(RoundedCornerShape(13.dp))
-            .background(btnBg)
-            .border(
-              width = if (isButtonFocused) 2.5.dp else 1.2.dp,
-              color = if (isButtonFocused) Color.White else Color.White.copy(alpha = 0.30f),
-              shape = RoundedCornerShape(13.dp),
-            )
-            .focusRequester(boostBtnFocusRequester)
-            .onFocusChanged { isButtonFocused = it.isFocused }
-            .onPreviewKeyEvent { keyEvent ->
-              val k = keyEvent.key
-              val nativeCode = keyEvent.nativeKeyEvent.keyCode
-              val isBackKey =
-                k == Key.Back ||
-                  k == Key.Escape ||
-                  nativeCode == AndroidKeyEvent.KEYCODE_BACK
-              if (isBackKey) {
-                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                  latestOnHomeBack()
-                }
-                return@onPreviewKeyEvent true
+          Modifier.weight(1f)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(cardColor)
+            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = if (isCompact) 8.dp else 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp)) {
+          CompactStatMeter(
+            icon = Icons.Rounded.Memory,
+            title = "ОЗУ свободно",
+            value = ramFreeText,
+            subtitle = ramTotalText,
+            usedFraction = ramUsedFraction,
+            barColor = ramBarColor,
+            isCompact = isCompact,
+          )
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.06f))
+          )
+          CompactStatMeter(
+            icon = Icons.Rounded.Storage,
+            title = "Память свободно",
+            value = storageFreeText,
+            subtitle = storageTotalText,
+            usedFraction = storageUsedFraction,
+            barColor = storageBarColor,
+            isCompact = isCompact,
+          )
+        }
+
+        Spacer(modifier = Modifier.height(if (isCompact) 6.dp else 8.dp))
+
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .height(if (isCompact) 38.dp else 42.dp)
+              .graphicsLayer {
+                scaleX = btnScale
+                scaleY = btnScale
               }
-              val isSelect =
-                k == Key.DirectionCenter ||
-                  k == Key.Enter ||
-                  k == Key.NumPadEnter ||
-                  nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-              if (isSelect) {
-                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                  if (!latestIsBoosting) latestOnBoost()
+              .clip(RoundedCornerShape(11.dp))
+              .background(btnBg)
+              .border(
+                width = if (isButtonFocused) 2.5.dp else 1.dp,
+                color = if (isButtonFocused) Color.White else Color.White.copy(alpha = 0.28f),
+                shape = RoundedCornerShape(11.dp),
+              )
+              .focusRequester(boostBtnFocusRequester)
+              .onFocusChanged { isButtonFocused = it.isFocused }
+              .onPreviewKeyEvent { keyEvent ->
+                val k = keyEvent.key
+                val nativeCode = keyEvent.nativeKeyEvent.keyCode
+                val isBackKey =
+                  k == Key.Back ||
+                    k == Key.Escape ||
+                    nativeCode == AndroidKeyEvent.KEYCODE_BACK
+                if (isBackKey) {
+                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    latestOnHomeBack()
+                  }
+                  return@onPreviewKeyEvent true
                 }
-                return@onPreviewKeyEvent true
-              }
-              if (keyEvent.type == KeyEventType.KeyDown) {
-                when (k) {
-                  Key.DirectionLeft -> {
-                    if (lockNavigationInside) {
-                      true
-                    } else {
-                      val left = latestOnNavigateLeft
-                      if (left != null) {
-                        left()
+                val isSelect =
+                  k == Key.DirectionCenter ||
+                    k == Key.Enter ||
+                    k == Key.NumPadEnter ||
+                    nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+                if (isSelect) {
+                  if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                    if (!latestIsBoosting) latestOnBoost()
+                  }
+                  return@onPreviewKeyEvent true
+                }
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                  when (k) {
+                    Key.DirectionLeft -> {
+                      if (lockNavigationInside) {
                         true
                       } else {
-                        false
+                        val left = latestOnNavigateLeft
+                        if (left != null) {
+                          left()
+                          true
+                        } else {
+                          false
+                        }
                       }
                     }
+                    Key.DirectionRight -> lockNavigationInside
+                    Key.DirectionUp -> {
+                      if (!lockNavigationInside) latestOnNavigateUp()
+                      true
+                    }
+                    Key.DirectionDown -> {
+                      if (!lockNavigationInside) latestOnNavigateDown()
+                      true
+                    }
+                    else -> false
                   }
-                  Key.DirectionRight -> lockNavigationInside
-                  Key.DirectionUp -> {
-                    if (!lockNavigationInside) latestOnNavigateUp()
-                    true
-                  }
-                  Key.DirectionDown -> {
-                    if (!lockNavigationInside) latestOnNavigateDown()
-                    true
-                  }
-                  else -> false
+                } else {
+                  false
                 }
-              } else {
-                false
               }
-            }
-            .clickable(
-              enabled = true,
-              interactionSource = remember { MutableInteractionSource() },
-              indication = null,
-              onClick = { if (!latestIsBoosting) latestOnBoost() },
-            )
-            .focusable()
-            .testTag("home_system_boost_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.padding(horizontal = 12.dp),
+              .clickable(
+                enabled = true,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { if (!latestIsBoosting) latestOnBoost() },
+              )
+              .focusable()
+              .testTag("home_system_boost_button"),
+          contentAlignment = Alignment.Center,
         ) {
-          if (isBoosting) {
-            CircularProgressIndicator(
-              color = Color.White,
-              strokeWidth = 2.dp,
-              modifier = Modifier.size(18.dp),
-            )
-            Text(
-              text = "Оптимизация…",
-              color = Color.White,
-              style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = FontWeight.Bold,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-              ),
-              maxLines = 1,
-            )
-          } else {
-            Icon(
-              imageVector = Icons.Rounded.Bolt,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(20.dp),
-            )
-            Text(
-              text = "Ускорить работу",
-              color = Color.White,
-              style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = FontWeight.Bold,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-              ),
-              maxLines = 1,
-            )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
+          ) {
+            if (isBoosting) {
+              CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = "Оптимизация…",
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(
+                  fontSize = 12.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Rounded.Bolt,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Ускорить работу",
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(
+                  fontSize = 12.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+              )
+            }
           }
         }
       }
@@ -560,7 +580,6 @@ private fun CompactStatMeter(
   subtitle: String,
   usedFraction: Float,
   barColor: Color,
-  cardColor: Color,
   isCompact: Boolean,
 ) {
   val colors = ViturTheme.colors
@@ -571,13 +590,8 @@ private fun CompactStatMeter(
   )
 
   Column(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
-        .background(cardColor)
-        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-        .padding(horizontal = 12.dp, vertical = if (isCompact) 7.dp else 9.dp),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(5.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -587,12 +601,12 @@ private fun CompactStatMeter(
       Row(
         modifier = Modifier.weight(1f).padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
       ) {
         Box(
           modifier =
-            Modifier.size(if (isCompact) 22.dp else 26.dp)
-              .clip(RoundedCornerShape(7.dp))
+            Modifier.size(if (isCompact) 20.dp else 23.dp)
+              .clip(RoundedCornerShape(6.dp))
               .background(barColor.copy(alpha = 0.18f)),
           contentAlignment = Alignment.Center,
         ) {
@@ -600,12 +614,12 @@ private fun CompactStatMeter(
             imageVector = icon,
             contentDescription = null,
             tint = barColor,
-            modifier = Modifier.size(if (isCompact) 14.dp else 16.dp),
+            modifier = Modifier.size(if (isCompact) 13.dp else 14.dp),
           )
         }
         Text(
           text = title,
-          color = colors.textPrimary.copy(alpha = 0.9f),
+          color = colors.textPrimary.copy(alpha = 0.92f),
           style = MaterialTheme.typography.labelMedium.copy(
             fontSize = if (isCompact) 11.5.sp else 12.5.sp,
             fontWeight = FontWeight.Medium,
@@ -617,14 +631,14 @@ private fun CompactStatMeter(
       }
       Row(
         verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Text(
           text = value,
           color = colors.textPrimary,
           style = MaterialTheme.typography.bodyMedium.copy(
             fontWeight = FontWeight.Bold,
-            fontSize = if (isCompact) 13.5.sp else 15.sp,
+            fontSize = if (isCompact) 13.sp else 14.5.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
           ),
           maxLines = 1,
@@ -634,7 +648,7 @@ private fun CompactStatMeter(
             text = subtitle,
             color = colors.textSecondary.copy(alpha = 0.85f),
             style = MaterialTheme.typography.labelSmall.copy(
-              fontSize = if (isCompact) 10.sp else 11.sp,
+              fontSize = if (isCompact) 9.5.sp else 10.5.sp,
               platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
@@ -645,7 +659,7 @@ private fun CompactStatMeter(
     Box(
       modifier =
         Modifier.fillMaxWidth()
-          .height(if (isCompact) 6.dp else 7.dp)
+          .height(if (isCompact) 5.dp else 6.dp)
           .clip(RoundedCornerShape(4.dp))
           .background(Color.White.copy(alpha = 0.12f)),
     ) {

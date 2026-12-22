@@ -942,6 +942,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onSelectLivePreset = viewModel::setMacOsLiveWallpaperId,
           onSelectRandomCategory = viewModel::setMacOsRandomWallpaperCategory,
           onSaveCategorySelection = viewModel::setMacOsRandomWallpaperSelection,
+          onSaveAutoCategorySelections = viewModel::saveAutoRandomWallpaperSelections,
           onRefreshRandomWallpapers = viewModel::refreshAllRandomWallpapers,
           onDismiss = viewModel::closeWallpaperSettings,
         )

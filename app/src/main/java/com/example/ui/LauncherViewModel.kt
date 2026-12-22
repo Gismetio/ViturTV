@@ -2308,6 +2308,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun saveAutoRandomWallpaperSelections(selectedByCategory: Map<String, Set<String>>) {
+    viewModelScope.launch {
+      val pools = settingsFlow.value.macOsRandomWallpaperPools
+      val normalizedUpdates = LinkedHashMap<String, Set<String>>()
+      var totalActive = 0
+      var totalAll = 0
+      for (cat in com.example.model.MacOsRandomWallpaperCategory.contentCategories) {
+        val allUrls =
+          com.example.model.RandomWallpaperCatalog.urlsForCategory(
+            category = cat,
+            customPools = pools,
+          ).toSet()
+        totalAll += allUrls.size
+        val incoming = selectedByCategory[cat.id]?.filter { allUrls.contains(it) }?.toSet()
+        val normalized =
+          when {
+            incoming == null || incoming.isEmpty() || incoming.size >= allUrls.size -> emptySet()
+            else -> incoming
+          }
+        normalizedUpdates[cat.id] = normalized
+        totalActive += if (normalized.isEmpty()) allUrls.size else normalized.size
+      }
+      prefsRepo.updateMacOsRandomWallpaperSelectionsBatch(normalizedUpdates)
+      prefsRepo.updateMacOsRandomWallpaperCategory(com.example.model.MacOsRandomWallpaperCategory.AUTO.id)
+      prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.AMBIENT.id)
+      showBanner("Авто: активно $totalActive из $totalAll обоев")
+    }
+  }
+
   fun refreshAllRandomWallpapers() {
     if (isRefreshingRandomWallpapers.value) return
     viewModelScope.launch {
