@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.HorizontalDivider
@@ -73,6 +75,7 @@ import com.example.model.MacOsLiveWallpaper
 import com.example.model.MacOsRandomWallpaperCategory
 import com.example.model.MacOsStaticWallpaper
 import com.example.model.MacOsWallpaperMode
+import com.example.model.RandomWallpaperCatalog
 import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,11 +88,14 @@ fun WallpaperDialog(
   currentLiveId: String = "aurora",
   currentRandomCategoryId: String = "auto",
   selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
+  customPoolsByCategory: Map<String, List<String>> = emptyMap(),
+  isRefreshingRandomWallpapers: Boolean = false,
   onSelectMode: (String) -> Unit,
   onSelectStaticPreset: (String) -> Unit,
   onSelectLivePreset: (String) -> Unit = {},
   onSelectRandomCategory: (String) -> Unit = {},
   onSaveCategorySelection: (String, Set<String>) -> Unit = { _, _ -> },
+  onRefreshRandomWallpapers: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -113,6 +119,7 @@ fun WallpaperDialog(
     RandomWallpaperGalleryDialog(
       category = activeGallery,
       initialSelectedUrls = selectedUrlsByCategory[activeGallery.id],
+      customPoolsByCategory = customPoolsByCategory,
       onSave = { selectedSet ->
         onSaveCategorySelection(activeGallery.id, selectedSet)
         galleryCategory = null
@@ -128,8 +135,8 @@ fun WallpaperDialog(
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 660.dp)
-          .fillMaxWidth(0.9f)
+        Modifier.widthIn(max = 760.dp)
+          .fillMaxWidth(0.92f)
           .heightIn(max = 600.dp)
           .testTag("wallpaper_dialog"),
       shape = RoundedCornerShape(24.dp),
@@ -176,12 +183,29 @@ fun WallpaperDialog(
             )
           }
           Spacer(modifier = Modifier.width(12.dp))
-          IconPillButton(
-            icon = Icons.Rounded.Close,
-            label = "Закрыть",
-            onClick = onDismiss,
-            modifier = Modifier.testTag("wallpaper_close_button"),
-          )
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (activeMode == MacOsWallpaperMode.AMBIENT) {
+              IconPillButton(
+                icon = Icons.Rounded.Refresh,
+                label = if (isRefreshingRandomWallpapers) "Обновляем..." else "Обновить",
+                onClick = {
+                  if (!isRefreshingRandomWallpapers) {
+                    onRefreshRandomWallpapers()
+                  }
+                },
+                modifier = Modifier.testTag("wallpaper_refresh_button"),
+              )
+            }
+            IconPillButton(
+              icon = Icons.Rounded.Close,
+              label = "Закрыть",
+              onClick = onDismiss,
+              modifier = Modifier.testTag("wallpaper_close_button"),
+            )
+          }
         }
 
         HorizontalDivider(color = colors.borderSubtle)
@@ -264,14 +288,26 @@ fun WallpaperDialog(
               )
               Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 MacOsRandomWallpaperCategory.entries.forEach { category ->
-                  val customCount = selectedUrlsByCategory[category.id]?.size
+                  val isAuto = category == MacOsRandomWallpaperCategory.AUTO
+                  val poolUrls =
+                    RandomWallpaperCatalog.urlsForCategory(category, customPoolsByCategory)
+                  val validSelectedCount =
+                    if (isAuto) {
+                      null
+                    } else {
+                      selectedUrlsByCategory[category.id]
+                        ?.count { poolUrls.contains(it) }
+                        ?.takeIf { it > 0 }
+                    }
                   RandomWallpaperCategoryCard(
                     category = category,
                     selected = category == activeRandomCategory,
-                    selectedPhotoCount = customCount,
+                    selectedPhotoCount = validSelectedCount,
+                    totalPhotoCount = poolUrls.size.coerceAtLeast(1),
+                    allowLongHoldGallery = !isAuto,
                     onClick = { onSelectRandomCategory(category.id) },
                     onLongHoldOpenGallery = { galleryCategory = category },
                     modifier = Modifier.weight(1f).testTag("wallpaper_random_category_${category.id}"),
@@ -279,7 +315,8 @@ fun WallpaperDialog(
                 }
               }
               Text(
-                text = "Удерживайте OK на категории 5 сек., чтобы открыть 20 фото и выбрать нужные",
+                text =
+                  "Удерживайте OK на категории 5 сек., чтобы выбрать фото • «Авто» перемешивает все категории",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 2.dp),
@@ -556,6 +593,8 @@ private fun RandomWallpaperCategoryCard(
   category: MacOsRandomWallpaperCategory,
   selected: Boolean,
   selectedPhotoCount: Int?,
+  totalPhotoCount: Int = 20,
+  allowLongHoldGallery: Boolean = true,
   onClick: () -> Unit,
   onLongHoldOpenGallery: () -> Unit,
   modifier: Modifier = Modifier,
@@ -579,7 +618,7 @@ private fun RandomWallpaperCategoryCard(
   }
 
   fun startHold() {
-    if (holdingSelect) return
+    if (!allowLongHoldGallery || holdingSelect) return
     holdingSelect = true
     longHoldFired = false
     holdJob?.cancel()
@@ -613,6 +652,7 @@ private fun RandomWallpaperCategoryCard(
       MacOsRandomWallpaperCategory.SPACE -> Icons.Rounded.RocketLaunch
       MacOsRandomWallpaperCategory.ABSTRACT -> Icons.Rounded.BlurOn
       MacOsRandomWallpaperCategory.CARS -> Icons.Rounded.DirectionsCar
+      MacOsRandomWallpaperCategory.AUTO -> Icons.Rounded.Shuffle
     }
 
   Column(
@@ -703,7 +743,7 @@ private fun RandomWallpaperCategoryCard(
               .padding(horizontal = 4.dp, vertical = 1.dp)
         ) {
           Text(
-            text = "$selectedPhotoCount/20",
+            text = "$selectedPhotoCount/$totalPhotoCount",
             color = Color.White,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,

@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -115,6 +116,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -140,6 +142,7 @@ import com.example.model.PreviewItem
 import com.example.model.RandomWallpaperCatalog
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
+import com.example.ui.theme.LocalIsRandomWallpaperActive
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -533,6 +536,10 @@ private object StaticWallpaperBitmapCache {
   val randomBakedCache = LruCache<String, ImageBitmap>(3)
 }
 
+fun clearRandomWallpaperMemoryCache() {
+  StaticWallpaperBitmapCache.randomBakedCache.evictAll()
+}
+
 private fun bakeRandomWallpaperBitmap(
   src: Bitmap,
   outW: Int,
@@ -569,8 +576,8 @@ private fun bakeRandomWallpaperBitmap(
       0f,
       0f,
       h.toFloat(),
-      intArrayOf(0x7A000000, 0x47000000, 0x8F000000.toInt()),
-      floatArrayOf(0f, 0.45f, 1f),
+      intArrayOf(0x88000000.toInt(), 0x42000000, 0x94000000.toInt()),
+      floatArrayOf(0f, 0.42f, 1f),
       Shader.TileMode.CLAMP,
     )
   canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), scrimPaint)
@@ -744,6 +751,8 @@ fun MacOsWallpaperBackdrop(
   livePresetId: String = "aurora",
   randomCategoryId: String = "auto",
   selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
+  customPoolsByCategory: Map<String, List<String>> = emptyMap(),
+  randomRefreshTick: Int = 0,
   controller: AmbientBackdropController,
   animateLiveOrbs: Boolean,
   modifier: Modifier = Modifier,
@@ -754,6 +763,8 @@ fun MacOsWallpaperBackdrop(
       RandomWallpaperBackdrop(
         categoryId = randomCategoryId,
         selectedUrlsByCategory = selectedUrlsByCategory,
+        customPoolsByCategory = customPoolsByCategory,
+        randomRefreshTick = randomRefreshTick,
         modifier = modifier,
       )
     }
@@ -891,6 +902,8 @@ fun MacOsWallpaperBackdrop(
 private fun RandomWallpaperBackdrop(
   categoryId: String,
   selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
+  customPoolsByCategory: Map<String, List<String>> = emptyMap(),
+  randomRefreshTick: Int = 0,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -922,36 +935,53 @@ private fun RandomWallpaperBackdrop(
       w to h
     }
 
-  val customSelected = selectedUrlsByCategory[category.id]
   val playlist =
-    remember(category, customSelected) {
-      val allUrls = RandomWallpaperCatalog.urlsForCategory(category)
-      val filtered =
-        if (!customSelected.isNullOrEmpty()) {
-          allUrls.filter { customSelected.contains(it) }.ifEmpty { allUrls }
-        } else {
-          allUrls
-        }
-      filtered.shuffled()
+    remember(category, selectedUrlsByCategory, customPoolsByCategory, randomRefreshTick) {
+      RandomWallpaperCatalog.resolvePlaylist(
+        category = category,
+        selectedUrlsByCategory = selectedUrlsByCategory,
+        customPools = customPoolsByCategory,
+      ).shuffled()
     }
 
   var currentBitmap by remember(category.id) { mutableStateOf<ImageBitmap?>(null) }
   var previousBitmap by remember(category.id) { mutableStateOf<ImageBitmap?>(null) }
   val fadeAlpha = remember(category.id) { Animatable(1f) }
 
-  LaunchedEffect(category.id, playlist) {
+  LaunchedEffect(category.id, playlist, randomRefreshTick) {
     if (playlist.isEmpty()) return@LaunchedEffect
+    var cycleList = playlist
     var index = 0
+    var lastShownUrl: String? = null
     val loader = ViturImageLoader.get(context)
     while (true) {
       var loaded: ImageBitmap? = null
       var attempts = 0
-      while (loaded == null && attempts < playlist.size.coerceAtMost(4)) {
-        val url = playlist[index % playlist.size]
+      while (loaded == null && attempts < cycleList.size.coerceAtMost(5)) {
+        if (index >= cycleList.size) {
+          cycleList =
+            if (playlist.size > 1) {
+              val reshuffled = playlist.shuffled().toMutableList()
+              if (reshuffled.first() == lastShownUrl) {
+                val swapIdx = 1
+                val tmp = reshuffled[0]
+                reshuffled[0] = reshuffled[swapIdx]
+                reshuffled[swapIdx] = tmp
+              }
+              reshuffled
+            } else {
+              playlist
+            }
+          index = 0
+        }
+        val url = cycleList[index]
         index++
         attempts++
         val bakedKey = "${targetSize.first}x${targetSize.second}_$url"
         loaded = StaticWallpaperBitmapCache.randomBakedCache.get(bakedKey)
+        if (loaded != null) {
+          lastShownUrl = url
+        }
         if (loaded == null) {
           val req =
             ImageRequest.Builder(context.applicationContext)
@@ -983,6 +1013,9 @@ private fun RandomWallpaperBackdrop(
                 }
               }.getOrNull()
             }
+          if (loaded != null) {
+            lastShownUrl = url
+          }
         }
       }
       if (loaded != null) {
@@ -1876,23 +1909,29 @@ fun MacOsHomeContent(
     ) {
       // 1. Giant Centered Clock + Date + Weather (more compact while camera/split hero is visible so dock always fits)
       val compactHeroHeader = isCompact || isCameraMode || isYandexSplitMode || forceYandexHero
+      val isRandomBg = LocalIsRandomWallpaperActive.current
+      val randomShadow =
+        if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 10f)
+        else null
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
       ) {
         Text(
           text = dateText,
-          color = Color.White.copy(alpha = 0.85f),
+          color = if (isRandomBg) Color.White else Color.White.copy(alpha = 0.85f),
           fontSize = if (isCompact) 13.sp else if (compactHeroHeader) 15.sp else 18.sp,
           fontWeight = FontWeight.Medium,
+          style = TextStyle(shadow = randomShadow),
         )
         Text(
           text = timeText,
           color = Color.White,
           fontSize = if (isCompact) 44.sp else if (compactHeroHeader) 58.sp else 92.sp,
           lineHeight = if (isCompact) 48.sp else if (compactHeroHeader) 62.sp else 96.sp,
-          fontWeight = FontWeight.Light,
+          fontWeight = if (isRandomBg) FontWeight.Normal else FontWeight.Light,
           letterSpacing = (-2.2).sp,
+          style = TextStyle(shadow = randomShadow),
         )
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1908,9 +1947,10 @@ fun MacOsHomeContent(
           }
           Text(
             text = weatherLine,
-            color = Color.White.copy(alpha = 0.76f),
+            color = if (isRandomBg) Color(0xFFF1F5F9) else Color.White.copy(alpha = 0.76f),
             fontSize = if (isCompact) 12.sp else 14.sp,
-            fontWeight = FontWeight.Normal,
+            fontWeight = if (isRandomBg) FontWeight.Medium else FontWeight.Normal,
+            style = TextStyle(shadow = randomShadow),
           )
         }
       }

@@ -13,6 +13,7 @@ import com.example.model.AppItem
 import com.example.model.HdmiInputOverride
 import com.example.model.InputIconType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -73,6 +74,7 @@ data class LauncherSettings(
   val macOsLiveWallpaperId: String = "aurora",
   val macOsRandomWallpaperCategory: String = "auto",
   val macOsRandomWallpaperSelectedUrls: Map<String, Set<String>> = emptyMap(),
+  val macOsRandomWallpaperPools: Map<String, List<String>> = emptyMap(),
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
   val navSoundVolume: Int = 75,
@@ -106,6 +108,8 @@ class LauncherPreferencesRepository(private val context: Context) {
     val MACOS_LIVE_WALLPAPER_ID = stringPreferencesKey("macos_live_wallpaper_id")
     val MACOS_RANDOM_WALLPAPER_CATEGORY = stringPreferencesKey("macos_random_wallpaper_category")
     val MACOS_RANDOM_WALLPAPER_SELECTED_JSON = stringPreferencesKey("macos_random_wallpaper_selected_json")
+    val MACOS_RANDOM_WALLPAPER_POOLS_JSON = stringPreferencesKey("macos_random_wallpaper_pools_json")
+    val MACOS_RANDOM_WALLPAPER_SEEN_JSON = stringPreferencesKey("macos_random_wallpaper_seen_json")
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
     val NAV_SOUND_VOLUME = intPreferencesKey("nav_sound_volume")
@@ -161,6 +165,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         macOsRandomWallpaperCategory = prefs[Keys.MACOS_RANDOM_WALLPAPER_CATEGORY]?.takeIf { it.isNotBlank() } ?: "auto",
         macOsRandomWallpaperSelectedUrls =
           prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON]?.let(::decodeStringSetMap) ?: emptyMap(),
+        macOsRandomWallpaperPools =
+          prefs[Keys.MACOS_RANDOM_WALLPAPER_POOLS_JSON]?.let(::decodeStringListMap) ?: emptyMap(),
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
         navSoundVolume = (prefs[Keys.NAV_SOUND_VOLUME] ?: 75).coerceIn(0, 100),
@@ -367,6 +373,25 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun getMacOsRandomWallpaperSeenUrls(): Set<String> =
+    context.launcherDataStore.data
+      .firstOrNull()
+      ?.get(Keys.MACOS_RANDOM_WALLPAPER_SEEN_JSON)
+      ?.let(::decodeStringList)
+      ?.toSet()
+      ?: emptySet()
+
+  suspend fun applyRefreshedRandomWallpapers(
+    newPools: Map<String, List<String>>,
+    updatedSeenUrls: List<String>,
+  ) {
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.MACOS_RANDOM_WALLPAPER_POOLS_JSON] = encodeStringListMap(newPools)
+      prefs.remove(Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON)
+      prefs[Keys.MACOS_RANDOM_WALLPAPER_SEEN_JSON] = encodeStringList(updatedSeenUrls.takeLast(600))
+    }
+  }
+
   suspend fun updateShowFpsCounter(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_FPS_COUNTER] = enabled }
   }
@@ -561,6 +586,34 @@ class LauncherPreferencesRepository(private val context: Context) {
               }
             }
             if (set.isNotEmpty()) put(key, set)
+          }
+        }
+      }
+      .getOrNull()
+
+  private fun encodeStringListMap(map: Map<String, List<String>>): String {
+    val obj = JSONObject()
+    map.forEach { (k, list) ->
+      val arr = JSONArray()
+      list.forEach { arr.put(it) }
+      obj.put(k, arr)
+    }
+    return obj.toString()
+  }
+
+  private fun decodeStringListMap(json: String): Map<String, List<String>>? =
+    runCatching {
+        val obj = JSONObject(json)
+        buildMap {
+          obj.keys().forEach { key ->
+            val arr = obj.optJSONArray(key) ?: return@forEach
+            val list = buildList {
+              for (i in 0 until arr.length()) {
+                val url = arr.optString(i)
+                if (url.isNotBlank()) add(url)
+              }
+            }
+            if (list.isNotEmpty()) put(key, list)
           }
         }
       }

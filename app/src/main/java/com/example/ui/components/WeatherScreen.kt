@@ -51,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -298,6 +299,7 @@ fun NewYearSnowCap(
 @Composable
 fun WeatherScreen(
   weather: WeatherInfo,
+  animatedWeather: Boolean = true,
   weatherDemoActive: Boolean,
   weatherDemoEffectIndex: Int,
   onThreeDaysDemoClick: () -> Unit,
@@ -563,9 +565,20 @@ fun WeatherScreen(
           val visual = weatherConditionVisual(condition)
           val heroRadius = if (isMacOs) 24.dp else 22.dp
           val heroShape = RoundedCornerShape(heroRadius)
+          val heroCardWeatherEffect: WeatherEffectType? =
+            remember(weatherDemoActive, weatherDemoEffectIndex, animatedWeather, condition, newYearMode) {
+              when {
+                weatherDemoActive ->
+                  demoEffects.getOrElse(weatherDemoEffectIndex) { WeatherEffectType.SNOW }
+                animatedWeather -> resolveWeatherEffect(condition)
+                newYearMode -> WeatherEffectType.SNOW
+                else -> null
+              }
+            }
           Box(
             modifier =
               Modifier.fillMaxWidth()
+                .clip(heroShape)
                 .background(heroGradient, heroShape)
                 .border(
                   width = 1.dp,
@@ -573,6 +586,13 @@ fun WeatherScreen(
                   shape = heroShape,
                 )
           ) {
+            if (heroCardWeatherEffect != null) {
+              WeatherAnimatedOverlay(
+                effect = heroCardWeatherEffect,
+                modifier = Modifier.matchParentSize(),
+              )
+            }
+
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -582,19 +602,78 @@ fun WeatherScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f),
               ) {
-                Box(
-                  modifier =
-                    Modifier.background(colors.glowAccent.copy(alpha = 0.22f), CircleShape)
-                      .padding(horizontal = 12.dp, vertical = 3.dp),
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                  Text(
-                    text =
-                      if (weather.isLive) "СЕЙЧАС • В РЕАЛЬНОМ ВРЕМЕНИ"
-                      else "СЕЙЧАС • АКТУАЛЬНО",
-                    color = colors.glowAccent,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                  )
+                  Box(
+                    modifier =
+                      Modifier.background(colors.glowAccent.copy(alpha = 0.22f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 3.dp),
+                  ) {
+                    Text(
+                      text =
+                        if (weather.isLive) "СЕЙЧАС • В РЕАЛЬНОМ ВРЕМЕНИ"
+                        else "СЕЙЧАС • АКТУАЛЬНО",
+                      color = colors.glowAccent,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+
+                  if (weatherDemoActive) {
+                    val safeIdx = weatherDemoEffectIndex.coerceIn(0, demoEffects.lastIndex)
+                    val currentEffect = demoEffects[safeIdx]
+                    Surface(
+                      shape = RoundedCornerShape(50),
+                      color = colors.surfaceElevated.copy(alpha = 0.92f),
+                      border = BorderStroke(1.5.dp, colors.glowAccent),
+                      modifier =
+                        Modifier.clickable { onNextDemoEffect() }
+                          .testTag("weather_demo_indicator"),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.AutoAwesome,
+                          contentDescription = null,
+                          tint = colors.glowAccent,
+                          modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                          text = "ДЕМО: ${currentEffect.displayName} (${safeIdx + 1}/${demoEffects.size})",
+                          color = colors.textPrimary,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.Bold,
+                        )
+                        if (!isCompact) {
+                          Text(
+                            text = "• «На 3 дня» для след.",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                          )
+                        }
+                        Box(
+                          modifier =
+                            Modifier.minimumInteractiveComponentSize()
+                              .background(Color.White.copy(alpha = 0.16f), CircleShape)
+                              .clickable { onStopDemo() }
+                              .padding(5.dp),
+                          contentAlignment = Alignment.Center,
+                        ) {
+                          Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Выйти из демо",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                          )
+                        }
+                      }
+                    }
+                  }
                 }
 
                 Row(
@@ -798,61 +877,6 @@ fun WeatherScreen(
 
         item(key = "bottom_spacer") {
           Spacer(modifier = Modifier.height(14.dp))
-        }
-      }
-    }
-
-    if (weatherDemoActive) {
-      val safeIdx = weatherDemoEffectIndex.coerceIn(0, demoEffects.lastIndex)
-      val currentEffect = demoEffects[safeIdx]
-      Surface(
-        shape = RoundedCornerShape(50),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.5.dp, colors.glowAccent),
-        modifier =
-          Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 8.dp)
-            .clickable { onNextDemoEffect() }
-            .testTag("weather_demo_indicator"),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
-            contentDescription = null,
-            tint = colors.glowAccent,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            text = "ДЕМО: ${currentEffect.displayName}",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-          )
-          Text(
-            text = "(${safeIdx + 1}/${demoEffects.size}) • Нажмите «На 3 дня» для след.",
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelSmall,
-          )
-          Spacer(modifier = Modifier.width(4.dp))
-          Box(
-            modifier =
-              Modifier
-                .background(Color.White.copy(alpha = 0.15f), CircleShape)
-                .clickable { onStopDemo() }
-                .padding(4.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Close,
-              contentDescription = "Выйти из демо",
-              tint = Color.White,
-              modifier = Modifier.size(14.dp),
-            )
-          }
         }
       }
     }
@@ -1696,10 +1720,13 @@ fun WeatherAnimatedOverlay(
     if (width <= 0f || height <= 0f) return@Canvas
 
     val resScale = (width / 1280f).coerceIn(0.85f, 1.85f)
+    val isBannerCard = height < width * 0.45f
+    val verticalSpeedMult = if (isBannerCard) 2.2f else 1f
+    val rainLengthMult = if (isBannerCard) 0.72f else 1f
     when (effect) {
       WeatherEffectType.SNOW -> {
         particles.snowflakes.forEach { flake ->
-          val y = ((timeSec * flake.speed + flake.seed) % 1.15f - 0.08f) * height
+          val y = ((timeSec * flake.speed * verticalSpeedMult + flake.seed) % 1.15f - 0.08f) * height
           val sway = sin((timeSec * flake.swayFreq + flake.seed).toDouble()).toFloat() * flake.swayAmp * resScale
           val x = (flake.initialX * width + sway).coerceIn(0f, width)
           drawCircle(
@@ -1714,12 +1741,12 @@ fun WeatherAnimatedOverlay(
         val dropStroke = 1.9f * resScale
         val slantX = 8f * resScale
         particles.raindrops.forEach { drop ->
-          val y = ((timeSec * drop.speed + drop.seed) % 1.2f - 0.12f) * height
+          val y = ((timeSec * drop.speed * verticalSpeedMult + drop.seed) % 1.2f - 0.12f) * height
           val x = drop.xRatio * width
           drawLine(
             color = drop.color,
             start = Offset(x, y),
-            end = Offset(x - slantX, y + drop.length * resScale),
+            end = Offset(x - slantX * rainLengthMult, y + drop.length * rainLengthMult * resScale),
             strokeWidth = dropStroke,
           )
         }
@@ -1732,14 +1759,14 @@ fun WeatherAnimatedOverlay(
         )
 
         val stormStroke = 2.1f * resScale
-        val stormSlant = 14f * resScale
+        val stormSlant = 14f * resScale * rainLengthMult
         particles.raindrops.forEach { drop ->
-          val y = ((timeSec * (drop.speed * 1.45f) + drop.seed) % 1.2f - 0.12f) * height
+          val y = ((timeSec * (drop.speed * 1.45f * verticalSpeedMult) + drop.seed) % 1.2f - 0.12f) * height
           val x = ((drop.xRatio * width - (timeSec * 45f * resScale)) % width + width) % width
           drawLine(
             color = drop.stormColor,
             start = Offset(x, y),
-            end = Offset(x - stormSlant, y + drop.length * 1.35f * resScale),
+            end = Offset(x - stormSlant, y + drop.length * 1.35f * rainLengthMult * resScale),
             strokeWidth = stormStroke,
           )
         }
@@ -1752,11 +1779,11 @@ fun WeatherAnimatedOverlay(
             size = size,
           )
 
-          val glowW = (width * 0.62f).roundToInt().coerceAtLeast(1)
-          val glowH = (height * 0.50f).roundToInt().coerceAtLeast(1)
+          val glowW = (minOf(width * 0.62f, height * 2.1f)).roundToInt().coerceAtLeast(1)
+          val glowH = (minOf(height * 0.90f, width * 0.45f)).roundToInt().coerceAtLeast(1)
           drawImage(
             image = particles.flashGlowSprite,
-            dstOffset = IntOffset((lx - glowW / 2f).roundToInt(), (height * 0.08f - glowH / 2f).roundToInt()),
+            dstOffset = IntOffset((lx - glowW / 2f).roundToInt(), (height * 0.12f - glowH / 2f).roundToInt()),
             dstSize = IntSize(glowW, glowH),
             alpha = boltAlpha,
             filterQuality = FilterQuality.Low,
@@ -1819,24 +1846,25 @@ fun WeatherAnimatedOverlay(
 
       WeatherEffectType.FOG -> {
         val baseY = height * 0.56f
-        val bandHeight = height * 0.22f
+        val bandHeight = height * 0.24f
+        val waveAmp = if (isBannerCard) 8f else 18f
         particles.fogPath.reset()
         particles.fogPath.moveTo(0f, baseY)
         val steps = 6
         for (i in 0..steps) {
           val x = (i.toFloat() / steps) * width
-          val wave = sin((i * 1.1 + timeSec * 0.40f)).toFloat() * 18f
+          val wave = sin((i * 1.1 + timeSec * 0.40f)).toFloat() * waveAmp
           particles.fogPath.lineTo(x, baseY + wave)
         }
         particles.fogPath.lineTo(width, baseY + bandHeight)
         particles.fogPath.lineTo(0f, baseY + bandHeight)
         particles.fogPath.close()
-        drawPath(path = particles.fogPath, color = Color(0x14E2E8F0))
+        drawPath(path = particles.fogPath, color = Color(0x18E2E8F0))
 
-        val baseSize = width.coerceAtLeast(height) * 0.26f
+        val baseSize = minOf(width * 0.26f, height * 1.55f)
         particles.fogBanks.forEach { bank ->
           val cx = ((timeSec * bank.speed + bank.seed) % 1.45f - 0.22f) * width
-          val cy = bank.yRatio * height + sin((timeSec * 0.35f + bank.seed).toDouble()).toFloat() * 12f
+          val cy = bank.yRatio * height + sin((timeSec * 0.35f + bank.seed).toDouble()).toFloat() * (if (isBannerCard) 5f else 12f)
           val dw = (baseSize * bank.scaleX).roundToInt().coerceAtLeast(1)
           val dh = (baseSize * bank.scaleY).roundToInt().coerceAtLeast(1)
           drawImage(
@@ -1850,10 +1878,10 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.CLOUDS -> {
-        val baseSize = width.coerceAtLeast(height) * 0.25f
+        val baseSize = minOf(width * 0.25f, height * 1.45f)
         particles.clouds.forEach { cloud ->
           val cx = ((timeSec * cloud.speed + cloud.seed) % 1.42f - 0.20f) * width
-          val cy = cloud.yRatio * height + sin((timeSec * 0.4f + cloud.seed).toDouble()).toFloat() * 10f
+          val cy = cloud.yRatio * height + sin((timeSec * 0.4f + cloud.seed).toDouble()).toFloat() * (if (isBannerCard) 5f else 10f)
           val dw = (baseSize * cloud.scaleX).roundToInt().coerceAtLeast(1)
           val dh = (baseSize * cloud.scaleY).roundToInt().coerceAtLeast(1)
           drawImage(
@@ -1867,9 +1895,10 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.SUNNY -> {
-        val sunCenter = Offset(width * 0.86f, height * 0.16f)
+        val sunCenter = Offset(width * 0.86f, height * (if (isBannerCard) 0.26f else 0.16f))
         val pulse = sin((timeSec * 1.1f).toDouble()).toFloat() * 0.06f + 1f
-        val sunSize = (width.coerceAtLeast(height) * 0.30f * pulse).roundToInt().coerceAtLeast(1)
+        val baseSun = minOf(width * 0.30f, height * 1.75f)
+        val sunSize = (baseSun * pulse).roundToInt().coerceAtLeast(1)
 
         drawImage(
           image = particles.sunSprite,
@@ -1878,12 +1907,13 @@ fun WeatherAnimatedOverlay(
           filterQuality = FilterQuality.Low,
         )
 
+        val rayLength = minOf(width * 0.30f, height * 1.45f)
         val rayAngle = (timeSec * 3.0f) % 360f
         rotate(rayAngle, sunCenter) {
           for (i in 0 until 6) {
             val angleRad = (i * 60.0 * PI / 180.0)
-            val endX = sunCenter.x + cos(angleRad).toFloat() * width * 0.30f
-            val endY = sunCenter.y + sin(angleRad).toFloat() * width * 0.30f
+            val endX = sunCenter.x + cos(angleRad).toFloat() * rayLength
+            val endY = sunCenter.y + sin(angleRad).toFloat() * rayLength
             drawLine(
               color = Color(0x0EFEF08A),
               start = sunCenter,
@@ -1894,7 +1924,7 @@ fun WeatherAnimatedOverlay(
         }
 
         particles.sunMotes.forEach { mote ->
-          val y = (1.05f - ((timeSec * mote.speed + mote.seed) % 1.15f)) * height
+          val y = (1.05f - ((timeSec * mote.speed * (if (isBannerCard) 1.8f else 1f) + mote.seed) % 1.15f)) * height
           val sway = sin((timeSec * 1.5f + mote.seed).toDouble()).toFloat() * 14f
           val x = (mote.xRatio * width + sway).coerceIn(0f, width)
           drawCircle(

@@ -152,6 +152,8 @@ data class LauncherUiState(
   val diagnostics: DiagnosticsState = DiagnosticsState(),
   val systemMonitor: SystemMonitorState = SystemMonitorState(),
   val yandexSmartHome: YandexSmartHomeState = YandexSmartHomeState(),
+  val isRefreshingRandomWallpapers: Boolean = false,
+  val randomWallpaperRefreshTick: Int = 0,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -265,6 +267,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       )
     )
   private val yandexSmartHomeState = MutableStateFlow(YandexSmartHomeState())
+  private val isRefreshingRandomWallpapers = MutableStateFlow(false)
+  private val randomWallpaperRefreshTick = MutableStateFlow(0)
 
   private var probeJob: Job? = null
   private var focusLoadJob: Job? = null
@@ -612,6 +616,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
       .combine(yandexSmartHomeState) { state, yh -> state.copy(yandexSmartHome = yh) }
+      .combine(isRefreshingRandomWallpapers.combine(randomWallpaperRefreshTick) { r, t -> r to t }) { state, (refreshing, tick) ->
+        state.copy(isRefreshingRandomWallpapers = refreshing, randomWallpaperRefreshTick = tick)
+      }
       .distinctUntilChanged()
       .stateIn(
         viewModelScope,
@@ -1090,6 +1097,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             macOsStaticWallpaperId = s.macOsStaticWallpaperId,
             macOsLiveWallpaperId = s.macOsLiveWallpaperId,
             macOsRandomWallpaperCategory = s.macOsRandomWallpaperCategory,
+            macOsRandomWallpaperPools = s.macOsRandomWallpaperPools,
             weatherCity = s.weatherCity,
             autoplayVideoPreviews = s.autoplayVideoPreviews,
             showTrailers = s.showTrailers,
@@ -2283,17 +2291,62 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun setMacOsRandomWallpaperSelection(categoryId: String, selectedUrls: Set<String>) {
     viewModelScope.launch {
+      val cat = com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId)
+      if (cat == com.example.model.MacOsRandomWallpaperCategory.AUTO) return@launch
       val allUrls =
         com.example.model.RandomWallpaperCatalog.urlsForCategory(
-          com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId)
+          category = cat,
+          customPools = settingsFlow.value.macOsRandomWallpaperPools,
         ).toSet()
       val normalized = if (selectedUrls.size >= allUrls.size) emptySet() else selectedUrls
       prefsRepo.updateMacOsRandomWallpaperSelection(categoryId, normalized)
       prefsRepo.updateMacOsRandomWallpaperCategory(categoryId)
       prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.AMBIENT.id)
-      val label = com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId).label
+      val label = cat.label
       val count = if (normalized.isEmpty()) allUrls.size else normalized.size
       showBanner("$label: выбрано $count из ${allUrls.size} обоев")
+    }
+  }
+
+  fun refreshAllRandomWallpapers() {
+    if (isRefreshingRandomWallpapers.value) return
+    viewModelScope.launch {
+      isRefreshingRandomWallpapers.value = true
+      try {
+        val currentPools = settingsFlow.value.macOsRandomWallpaperPools
+        val existingCategoryUrls =
+          com.example.model.MacOsRandomWallpaperCategory.contentCategories.flatMap { cat ->
+            com.example.model.RandomWallpaperCatalog.urlsForCategory(cat, currentPools)
+          }
+        val priorSeen = prefsRepo.getMacOsRandomWallpaperSeenUrls()
+        val excluded = LinkedHashSet<String>(existingCategoryUrls.size + priorSeen.size)
+        excluded.addAll(existingCategoryUrls)
+        excluded.addAll(priorSeen)
+
+        val freshPools =
+          com.example.model.RandomWallpaperRefreshService.fetchFreshPools(excludedUrls = excluded)
+        if (freshPools == null) {
+          showBanner("Не удалось обновить обои — проверьте подключение к интернету")
+          return@launch
+        }
+
+        val updatedSeen = LinkedHashSet<String>(priorSeen)
+        updatedSeen.addAll(existingCategoryUrls)
+        freshPools.values.forEach { updatedSeen.addAll(it) }
+
+        prefsRepo.applyRefreshedRandomWallpapers(
+          newPools = freshPools,
+          updatedSeenUrls = updatedSeen.toList(),
+        )
+        com.example.ui.components.clearRandomWallpaperMemoryCache()
+        prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.AMBIENT.id)
+        randomWallpaperRefreshTick.value++
+        scheduleSnapshotPersist()
+        val totalLoaded = freshPools.values.sumOf { it.size }
+        showBanner("Обои всех категорий обновлены ($totalLoaded новых фото)")
+      } finally {
+        isRefreshingRandomWallpapers.value = false
+      }
     }
   }
 

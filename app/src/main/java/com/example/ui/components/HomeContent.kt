@@ -107,9 +107,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -146,6 +148,7 @@ import com.example.data.YandexSmartDevice
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
 import com.example.ui.theme.LayoutThemeId
+import com.example.ui.theme.LocalIsRandomWallpaperActive
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.ViturTheme
 import java.text.SimpleDateFormat
@@ -2198,7 +2201,10 @@ fun HomeDashboardContent(
             }
           }
           state.isCarouselLoading -> {
-            PreviewSkeletonRow(isCompact = isCompact)
+            PreviewSkeletonRow(
+              isCompact = isCompact,
+              alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
+            )
           }
           else -> {
             AppVideoPreviewRow(
@@ -2216,6 +2222,7 @@ fun HomeDashboardContent(
               onCarouselFocusChanged = onCarouselFocusChanged,
               canOpenSourceMenu = canOpenSourceMenu,
               onOpenSourceMenu = triggerOpenSourceMenu,
+              alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
               isCompact = isCompact,
             )
           }
@@ -2275,9 +2282,9 @@ fun HomeDashboardContent(
       when (layoutTheme.layoutId) {
         LayoutThemeId.STANDARD -> {
           headerSlot()
-          Spacer(modifier = Modifier.height(4.dp))
+          Spacer(modifier = Modifier.height(10.dp))
           heroSlot(Modifier.weight(1f))
-          Spacer(modifier = Modifier.height(6.dp))
+          Spacer(modifier = Modifier.height(10.dp))
           dockSlot()
           Spacer(modifier = Modifier.height(6.dp))
           quickInputsSlot()
@@ -2543,7 +2550,12 @@ private fun HeaderClockWeatherRow(
 ) {
   val colors = ViturTheme.colors
   val layoutTheme = LocalViturLayoutTheme.current
+  val isRandomBg = LocalIsRandomWallpaperActive.current
+  val isStandardTheme = layoutTheme.layoutId == LayoutThemeId.STANDARD
   val isPsStyle = layoutTheme.isPlayStationStyle
+  val textShadow =
+    if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
+    else null
   val tempSign = if (weather.temperatureCelsius > 0) "+" else ""
   val weatherSummary = "${weather.city} $tempSign${weather.temperatureCelsius}° ${weather.conditionText}"
   val sourceLabel =
@@ -2587,14 +2599,27 @@ private fun HeaderClockWeatherRow(
     verticalAlignment = Alignment.Bottom,
   ) {
     Column(modifier = Modifier.weight(1f)) {
+      val headlineStyle =
+        (if (isCompact) MaterialTheme.typography.headlineMedium
+        else MaterialTheme.typography.headlineLarge)
+          .copy(shadow = textShadow)
       if (useInlineAppHeadline && !inlineSourceTail.isNullOrBlank()) {
         val annotatedHeadline =
-          remember(headlineText, inlineSourceTail, isCompact, colors.textPrimary, colors.textSecondary) {
+          remember(
+            headlineText,
+            inlineSourceTail,
+            isCompact,
+            colors.textPrimary,
+            colors.textSecondary,
+            isRandomBg,
+          ) {
             buildAnnotatedString {
               append(headlineText)
               withStyle(
                 SpanStyle(
-                  color = colors.textSecondary.copy(alpha = 0.82f),
+                  color =
+                    if (isRandomBg) Color.White.copy(alpha = 0.86f)
+                    else colors.textSecondary.copy(alpha = 0.82f),
                   fontSize = if (isCompact) 14.sp else 17.sp,
                   fontWeight = FontWeight.Medium,
                 )
@@ -2605,10 +2630,8 @@ private fun HeaderClockWeatherRow(
           }
         Text(
           text = annotatedHeadline,
-          color = colors.textPrimary,
-          style =
-            if (isCompact) MaterialTheme.typography.headlineMedium
-            else MaterialTheme.typography.headlineLarge,
+          color = if (isRandomBg) Color.White else colors.textPrimary,
+          style = headlineStyle,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -2616,10 +2639,8 @@ private fun HeaderClockWeatherRow(
       } else {
         Text(
           text = headlineText,
-          color = colors.textPrimary,
-          style =
-            if (isCompact) MaterialTheme.typography.headlineMedium
-            else MaterialTheme.typography.headlineLarge,
+          color = if (isRandomBg) Color.White else colors.textPrimary,
+          style = headlineStyle,
           fontWeight = if (isPsStyle) FontWeight.Bold else FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -2628,8 +2649,13 @@ private fun HeaderClockWeatherRow(
       if (subtitle.isNotBlank()) {
         Text(
           text = subtitle,
-          color = if (isPsStyle) Color(0xFFBFDBFE) else colors.textSecondary,
-          style = MaterialTheme.typography.bodyMedium,
+          color =
+            when {
+              isPsStyle -> Color(0xFFBFDBFE)
+              isRandomBg -> Color(0xFFE2E8F0)
+              else -> colors.textSecondary
+            },
+          style = MaterialTheme.typography.bodyMedium.copy(shadow = textShadow),
           letterSpacing = if (isPsStyle) 0.6.sp else 0.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -2642,6 +2668,8 @@ private fun HeaderClockWeatherRow(
       weatherSummary = weatherSummary,
       isWifiConnected = isWifiConnected,
       isCompact = isCompact,
+      isStandardTheme = isStandardTheme,
+      isRandomBackdrop = isRandomBg,
     )
   }
 }
@@ -2652,6 +2680,8 @@ private fun LiveClockAndWeather(
   weatherSummary: String,
   isWifiConnected: Boolean,
   isCompact: Boolean,
+  isStandardTheme: Boolean,
+  isRandomBackdrop: Boolean,
 ) {
   val colors = ViturTheme.colors
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -2668,53 +2698,94 @@ private fun LiveClockAndWeather(
   val dateFormatter = remember(ruLocale) { SimpleDateFormat("EEE, d MMMM", ruLocale) }
   val timeText = remember(nowMillis) { timeFormatter.format(Date(nowMillis)) }
   val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)).lowercase(ruLocale) }
+  val textShadow =
+    if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
+    else null
 
-  Column(horizontalAlignment = Alignment.End) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      if (!isWifiConnected) {
-        Surface(
-          shape = CircleShape,
-          color = colors.liveRed.copy(alpha = 0.22f),
-          border = BorderStroke(1.5.dp, colors.liveRed.copy(alpha = 0.88f)),
-          modifier =
-            Modifier.size(if (isCompact) 38.dp else 46.dp)
-              .testTag("wifi_disconnected_badge"),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Rounded.WifiOff,
-              contentDescription = "Нет подключения по Wi-Fi",
-              tint = colors.liveRed,
-              modifier = Modifier.size(if (isCompact) 22.dp else 28.dp),
-            )
+  val clockSize =
+    when {
+      isStandardTheme && isCompact -> 32.sp
+      isStandardTheme -> 46.sp
+      isCompact -> 26.sp
+      else -> 36.sp
+    }
+  val dateFontSize =
+    when {
+      isStandardTheme && isCompact -> 13.sp
+      isStandardTheme -> 15.sp
+      else -> 12.sp
+    }
+
+  val content: @Composable () -> Unit = {
+    Column(horizontalAlignment = Alignment.End) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isStandardTheme) 12.dp else 10.dp),
+      ) {
+        if (!isWifiConnected) {
+          Surface(
+            shape = CircleShape,
+            color = colors.liveRed.copy(alpha = 0.22f),
+            border = BorderStroke(1.5.dp, colors.liveRed.copy(alpha = 0.88f)),
+            modifier =
+              Modifier.size(if (isCompact) 38.dp else 46.dp)
+                .testTag("wifi_disconnected_badge"),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.WifiOff,
+                contentDescription = "Нет подключения по Wi-Fi",
+                tint = colors.liveRed,
+                modifier = Modifier.size(if (isCompact) 22.dp else 28.dp),
+              )
+            }
           }
         }
+
+        Text(
+          text = timeText,
+          color = if (isRandomBackdrop) Color.White else colors.textPrimary,
+          fontSize = clockSize,
+          fontWeight = if (isRandomBackdrop) FontWeight.Normal else FontWeight.Light,
+          letterSpacing = (-0.5).sp,
+          style = MaterialTheme.typography.displaySmall.copy(shadow = textShadow),
+        )
+
+        LargeWeatherIndicator(
+          weather = weather,
+          isCompact = isCompact,
+          isStandardTheme = isStandardTheme,
+          isRandomBackdrop = isRandomBackdrop,
+        )
       }
 
       Text(
-        text = timeText,
-        color = colors.textPrimary,
-        fontSize = if (isCompact) 26.sp else 36.sp,
-        fontWeight = FontWeight.Light,
-        letterSpacing = (-0.5).sp,
-      )
-
-      LargeWeatherIndicator(
-        weather = weather,
-        isCompact = isCompact,
+        text = "$dateText  •  $weatherSummary",
+        color = if (isRandomBackdrop) Color(0xFFF1F5F9) else colors.textSecondary,
+        style =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontSize = dateFontSize,
+            fontWeight = if (isStandardTheme || isRandomBackdrop) FontWeight.Medium else FontWeight.Normal,
+            shadow = textShadow,
+          ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
+  }
 
-    Text(
-      text = "$dateText  •  $weatherSummary",
-      color = colors.textSecondary,
-      style = MaterialTheme.typography.labelMedium,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+  if (isRandomBackdrop) {
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = Color(0x94070B14),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+    ) {
+      Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
+        content()
+      }
+    }
+  } else {
+    content()
   }
 }
 
@@ -2722,6 +2793,8 @@ private fun LiveClockAndWeather(
 private fun LargeWeatherIndicator(
   weather: WeatherInfo,
   isCompact: Boolean,
+  isStandardTheme: Boolean = false,
+  isRandomBackdrop: Boolean = false,
 ) {
   val colors = ViturTheme.colors
   val condition = weather.conditionText.lowercase()
@@ -2742,21 +2815,50 @@ private fun LargeWeatherIndicator(
     }
 
   val sign = if (weather.temperatureCelsius > 0) "+" else ""
+  val circleSize =
+    when {
+      isStandardTheme && isCompact -> 32.dp
+      isStandardTheme -> 40.dp
+      isCompact -> 28.dp
+      else -> 34.dp
+    }
+  val iconSize =
+    when {
+      isStandardTheme && isCompact -> 22.dp
+      isStandardTheme -> 28.dp
+      isCompact -> 20.dp
+      else -> 26.dp
+    }
+  val tempFontSize =
+    when {
+      isStandardTheme && isCompact -> 21.sp
+      isStandardTheme -> 28.sp
+      isCompact -> 18.sp
+      else -> 24.sp
+    }
 
   Surface(
     shape = RoundedCornerShape(14.dp),
-    color = colors.surfaceGlass,
-    border = BorderStroke(1.dp, iconTint.copy(alpha = 0.45f)),
+    color = if (isRandomBackdrop) Color(0xCC0D1424) else colors.surfaceGlass,
+    border =
+      BorderStroke(
+        width = if (isRandomBackdrop) 1.2.dp else 1.dp,
+        color = iconTint.copy(alpha = if (isRandomBackdrop) 0.72f else 0.45f),
+      ),
     modifier = Modifier.padding(start = 4.dp).testTag("large_weather_indicator"),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      modifier =
+        Modifier.padding(
+          horizontal = if (isStandardTheme) 12.dp else 10.dp,
+          vertical = if (isStandardTheme) 6.dp else 5.dp,
+        ),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Box(
         modifier =
-          Modifier.size(if (isCompact) 28.dp else 34.dp)
+          Modifier.size(circleSize)
             .clip(CircleShape)
             .background(bgGlow),
         contentAlignment = Alignment.Center,
@@ -2765,13 +2867,13 @@ private fun LargeWeatherIndicator(
           imageVector = icon,
           contentDescription = weather.conditionText,
           tint = iconTint,
-          modifier = Modifier.size(if (isCompact) 20.dp else 26.dp),
+          modifier = Modifier.size(iconSize),
         )
       }
       Text(
         text = "$sign${weather.temperatureCelsius}°",
-        color = colors.textPrimary,
-        fontSize = if (isCompact) 18.sp else 24.sp,
+        color = if (isRandomBackdrop) Color.White else colors.textPrimary,
+        fontSize = tempFontSize,
         fontWeight = FontWeight.Medium,
       )
     }
@@ -2856,8 +2958,19 @@ private fun FavoritesDockBar(
       if (layoutTheme.dockShowContainer) colors.surfaceGlass.copy(alpha = layoutTheme.dockContainerAlpha)
       else Color.Transparent,
     border =
-      if (layoutTheme.dockShowContainer) BorderStroke(1.dp, colors.borderSubtle)
-      else null,
+      if (layoutTheme.dockShowContainer) {
+        BorderStroke(
+          width = 1.dp,
+          color =
+            if (layoutTheme.layoutId == LayoutThemeId.STANDARD) {
+              Color.White.copy(alpha = 0.16f)
+            } else {
+              colors.borderSubtle.copy(alpha = 0.45f)
+            },
+        )
+      } else {
+        null
+      },
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       // Transient 1dp bridge node active ONLY during cross-page focus handoff (never focusable during D-pad navigation)

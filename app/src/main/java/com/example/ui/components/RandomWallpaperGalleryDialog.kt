@@ -84,12 +84,16 @@ import kotlinx.coroutines.withContext
 fun RandomWallpaperGalleryDialog(
   category: MacOsRandomWallpaperCategory,
   initialSelectedUrls: Set<String>?,
+  customPoolsByCategory: Map<String, List<String>> = emptyMap(),
   onSave: (Set<String>) -> Unit,
   onDismiss: () -> Unit,
 ) {
   BackHandler(onBack = onDismiss)
   val colors = ViturTheme.colors
-  val allUrls = remember(category) { RandomWallpaperCatalog.urlsForCategory(category) }
+  val allUrls =
+    remember(category, customPoolsByCategory) {
+      RandomWallpaperCatalog.urlsForCategory(category, customPoolsByCategory)
+    }
   var selectedUrls by remember(category, initialSelectedUrls) {
     val validInitial =
       initialSelectedUrls

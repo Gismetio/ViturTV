@@ -73,7 +73,7 @@ val ViturLayoutThemes: List<ViturLayoutTheme> =
       dockTileHeightCompact = 78.dp,
       pillHeight = 48.dp,
       dockShowContainer = true,
-      dockContainerAlpha = 1f,
+      dockContainerAlpha = 0.42f,
       focusBorderWidth = 2.5.dp,
       useCompactHeader = false,
       tileShape = RoundedCornerShape(13.dp),
@@ -178,3 +178,5 @@ fun layoutThemeForId(id: String?): ViturLayoutTheme =
   ViturLayoutThemes.firstOrNull { it.id == id } ?: ViturLayoutThemes.first()
 
 val LocalViturLayoutTheme = compositionLocalOf { ViturLayoutThemes.first() }
+
+val LocalIsRandomWallpaperActive = compositionLocalOf { false }

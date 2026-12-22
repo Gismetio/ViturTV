@@ -25,6 +25,7 @@ data class StartupSnapshot(
   val macOsStaticWallpaperId: String = "midnight",
   val macOsLiveWallpaperId: String = "aurora",
   val macOsRandomWallpaperCategory: String = "auto",
+  val macOsRandomWallpaperPools: Map<String, List<String>> = emptyMap(),
   val weatherCity: String = LauncherDefaults.DEFAULT_WEATHER_CITY,
   val autoplayVideoPreviews: Boolean = true,
   val showTrailers: Boolean = true,
@@ -60,6 +61,7 @@ data class StartupSnapshot(
       macOsStaticWallpaperId = macOsStaticWallpaperId.ifBlank { "midnight" },
       macOsLiveWallpaperId = macOsLiveWallpaperId.ifBlank { "aurora" },
       macOsRandomWallpaperCategory = macOsRandomWallpaperCategory.ifBlank { "auto" },
+      macOsRandomWallpaperPools = macOsRandomWallpaperPools,
       showWeatherTab = showWeatherTab,
       disableCamera = disableCamera,
       cameraInsteadOfCarousel = cameraInsteadOfCarousel,
@@ -237,6 +239,22 @@ class StartupSnapshotCache(context: Context) {
           macOsStaticWallpaperId = root.optString("macOsStaticWallpaperId", "midnight").ifBlank { "midnight" },
           macOsLiveWallpaperId = root.optString("macOsLiveWallpaperId", "aurora").ifBlank { "aurora" },
           macOsRandomWallpaperCategory = root.optString("macOsRandomWallpaperCategory", "auto").ifBlank { "auto" },
+          macOsRandomWallpaperPools =
+            buildMap {
+              val obj = root.optJSONObject("macOsRandomWallpaperPools")
+              if (obj != null) {
+                obj.keys().forEach { key ->
+                  val arr = obj.optJSONArray(key) ?: return@forEach
+                  val list = buildList {
+                    for (i in 0 until arr.length()) {
+                      val u = arr.optString(i)
+                      if (u.isNotBlank()) add(u)
+                    }
+                  }
+                  if (list.isNotEmpty()) put(key, list)
+                }
+              }
+            },
           weatherCity =
             root.optString("weatherCity", LauncherDefaults.DEFAULT_WEATHER_CITY)
               .ifBlank { LauncherDefaults.DEFAULT_WEATHER_CITY },
@@ -336,6 +354,16 @@ class StartupSnapshotCache(context: Context) {
           put("macOsStaticWallpaperId", snapshot.macOsStaticWallpaperId)
           put("macOsLiveWallpaperId", snapshot.macOsLiveWallpaperId)
           put("macOsRandomWallpaperCategory", snapshot.macOsRandomWallpaperCategory)
+          if (snapshot.macOsRandomWallpaperPools.isNotEmpty()) {
+            put(
+              "macOsRandomWallpaperPools",
+              JSONObject().apply {
+                snapshot.macOsRandomWallpaperPools.forEach { (k, list) ->
+                  put(k, JSONArray().apply { list.forEach { put(it) } })
+                }
+              },
+            )
+          }
           put("weatherCity", snapshot.weatherCity)
           put("autoplayVideoPreviews", snapshot.autoplayVideoPreviews)
           put("showTrailers", snapshot.showTrailers)

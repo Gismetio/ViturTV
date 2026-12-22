@@ -1,5 +1,16 @@
 package com.example.model
 
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+
 enum class MacOsRandomWallpaperCategory(
   val id: String,
   val label: String,
@@ -34,18 +45,29 @@ enum class MacOsRandomWallpaperCategory(
     previewTopHex = 0xFF111827,
     previewMidHex = 0xFF334155,
     previewBottomHex = 0xFF030712,
+  ),
+  AUTO(
+    id = "auto",
+    label = "Авто",
+    previewTopHex = 0xFF0F172A,
+    previewMidHex = 0xFF0EA5E9,
+    previewBottomHex = 0xFF1E1B4B,
   );
 
   companion object {
     const val ROTATION_INTERVAL_MS: Long = 5L * 60L * 1000L
+
+    val contentCategories: List<MacOsRandomWallpaperCategory> =
+      listOf(NATURE, SPACE, ABSTRACT, CARS)
 
     fun fromId(id: String?): MacOsRandomWallpaperCategory =
       when (id) {
         "nature" -> NATURE
         "space" -> SPACE
         "abstract", "minimal" -> ABSTRACT
-        "cars", "auto" -> CARS
-        else -> NATURE
+        "cars" -> CARS
+        "auto" -> AUTO
+        else -> AUTO
       }
   }
 }
@@ -54,11 +76,29 @@ object RandomWallpaperCatalog {
   // True 4K UHD (3840×2160) landscape framing for crisp big-screen TV wallpapers.
   private const val SUFFIX_4K = "?auto=format&fit=crop&w=3840&h=2160&q=85"
   private const val SUFFIX_THUMB = "?auto=format&fit=crop&w=480&h=270&q=75"
+  private val WALLHAVEN_FULL_REGEX =
+    Regex("""^https://w\.wallhaven\.cc/full/([^/]+)/wallhaven-([^.?]+)\.[a-zA-Z0-9]+(?:\?.*)?$""")
 
   const val PHOTOS_PER_CATEGORY: Int = 20
 
-  fun thumbnailUrl(fullUrl: String): String =
-    fullUrl.replace(SUFFIX_4K, SUFFIX_THUMB)
+  fun thumbnailUrl(fullUrl: String): String {
+    if (fullUrl.contains(SUFFIX_4K)) {
+      return fullUrl.replace(SUFFIX_4K, SUFFIX_THUMB)
+    }
+    val whMatch = WALLHAVEN_FULL_REGEX.matchEntire(fullUrl)
+    if (whMatch != null) {
+      val dir = whMatch.groupValues[1]
+      val id = whMatch.groupValues[2]
+      return "https://th.wallhaven.cc/lg/$dir/$id.jpg"
+    }
+    if (fullUrl.contains("images-assets.nasa.gov/image/")) {
+      return fullUrl
+        .replace("~orig.jpg", "~small.jpg")
+        .replace("~medium.jpg", "~small.jpg")
+        .replace("~large.jpg", "~small.jpg")
+    }
+    return fullUrl
+  }
 
   // Mostly dark/moody forests, twilight and night mountains, plus a few scenic daylight shots.
   private val natureUrls: List<String> =
@@ -100,7 +140,7 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1464802686167-b939a6910659$SUFFIX_4K",
       "https://images.unsplash.com/photo-1518709268805-4e9042af9f23$SUFFIX_4K",
       "https://images.unsplash.com/photo-1507499739999-097706ad8914$SUFFIX_4K",
-      "https://images.unsplash.com/photo-1519681393784-d120267933ba$SUFFIX_4K",
+      "https://images-assets.nasa.gov/image/PIA15658/PIA15658~medium.jpg",
       "https://images.unsplash.com/photo-1444703686981-a3abbc4d4fe3$SUFFIX_4K",
       "https://images.unsplash.com/photo-1419242902214-272b3f66ee7a$SUFFIX_4K",
       "https://images.unsplash.com/photo-1465101162946-4377e57745c3$SUFFIX_4K",
@@ -159,11 +199,262 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1493238792000-8113da705763$SUFFIX_4K",
     )
 
-  fun urlsForCategory(category: MacOsRandomWallpaperCategory): List<String> =
+  private fun defaultUrlsForCategory(category: MacOsRandomWallpaperCategory): List<String> =
     when (category) {
       MacOsRandomWallpaperCategory.NATURE -> natureUrls
       MacOsRandomWallpaperCategory.SPACE -> spaceUrls
       MacOsRandomWallpaperCategory.ABSTRACT -> abstractUrls
       MacOsRandomWallpaperCategory.CARS -> carsUrls
+      MacOsRandomWallpaperCategory.AUTO -> emptyList()
     }
+
+  /**
+   * Returns deduplicated per-category wallpaper lists guaranteed to have zero repeats within any
+   * single category and zero overlaps across different categories.
+   */
+  fun normalizedPools(
+    customPools: Map<String, List<String>> = emptyMap(),
+  ): Map<MacOsRandomWallpaperCategory, List<String>> {
+    val globallySeen = LinkedHashSet<String>()
+    val result = LinkedHashMap<MacOsRandomWallpaperCategory, List<String>>()
+    for (cat in MacOsRandomWallpaperCategory.contentCategories) {
+      val source = customPools[cat.id]?.takeIf { it.isNotEmpty() } ?: defaultUrlsForCategory(cat)
+      val deduped =
+        source
+          .asSequence()
+          .map { it.trim() }
+          .filter { it.isNotEmpty() && globallySeen.add(it) }
+          .toList()
+      result[cat] =
+        deduped.ifEmpty {
+          defaultUrlsForCategory(cat).filter { globallySeen.add(it) }
+        }
+    }
+    return result
+  }
+
+  fun urlsForCategory(
+    category: MacOsRandomWallpaperCategory,
+    customPools: Map<String, List<String>> = emptyMap(),
+  ): List<String> {
+    val pools = normalizedPools(customPools)
+    return if (category == MacOsRandomWallpaperCategory.AUTO) {
+      MacOsRandomWallpaperCategory.contentCategories.flatMap { pools[it].orEmpty() }.distinct()
+    } else {
+      pools[category].orEmpty()
+    }
+  }
+
+  /**
+   * Resolves the playback playlist for the chosen category:
+   * - For a specific category: returns selected photos if user chose a subset, else all photos.
+   * - For AUTO: mixes across all 4 categories; from any category with user selection takes only
+   *   selected photos, and from categories without user selection takes all photos.
+   */
+  fun resolvePlaylist(
+    category: MacOsRandomWallpaperCategory,
+    selectedUrlsByCategory: Map<String, Set<String>>,
+    customPools: Map<String, List<String>> = emptyMap(),
+  ): List<String> {
+    val pools = normalizedPools(customPools)
+    if (category == MacOsRandomWallpaperCategory.AUTO) {
+      return MacOsRandomWallpaperCategory.contentCategories
+        .flatMap { cat ->
+          val all = pools[cat].orEmpty()
+          val selected = selectedUrlsByCategory[cat.id]
+          if (!selected.isNullOrEmpty()) {
+            all.filter { selected.contains(it) }.ifEmpty { all }
+          } else {
+            all
+          }
+        }
+        .distinct()
+    }
+    val all = pools[category].orEmpty()
+    val selected = selectedUrlsByCategory[category.id]
+    return if (!selected.isNullOrEmpty()) {
+      all.filter { selected.contains(it) }.ifEmpty { all }
+    } else {
+      all
+    }.distinct()
+  }
 }
+
+object RandomWallpaperRefreshService {
+  private val httpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+      .connectTimeout(10, TimeUnit.SECONDS)
+      .readTimeout(12, TimeUnit.SECONDS)
+      .followRedirects(true)
+      .build()
+  }
+
+  private val queriesByCategory: Map<MacOsRandomWallpaperCategory, List<String>> =
+    mapOf(
+      MacOsRandomWallpaperCategory.NATURE to
+        listOf(
+          "nature mountains forest landscape",
+          "ocean sunset waterfall valley",
+          "autumn lake canyon wilderness",
+          "landscape",
+        ),
+      MacOsRandomWallpaperCategory.SPACE to
+        listOf(
+          "nebula galaxy cosmos",
+          "deep space stars planet",
+          "aurora milky way universe",
+          "space",
+        ),
+      MacOsRandomWallpaperCategory.ABSTRACT to
+        listOf(
+          "abstract dark 3d waves",
+          "fractal digital art neon",
+          "minimalist geometric gradient",
+          "abstract",
+        ),
+      MacOsRandomWallpaperCategory.CARS to
+        listOf(
+          "supercar sports car",
+          "luxury car dark night",
+          "hypercar racing automotive",
+          "cars",
+        ),
+    )
+
+  private const val SEED_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+  private fun randomSeed(): String =
+    buildString(6) {
+      repeat(6) { append(SEED_CHARS[Random.nextInt(SEED_CHARS.length)]) }
+    }
+
+  suspend fun fetchFreshPools(
+    excludedUrls: Set<String>,
+    perCategoryCount: Int = RandomWallpaperCatalog.PHOTOS_PER_CATEGORY,
+  ): Map<String, List<String>>? =
+    withContext(Dispatchers.IO) {
+      val usedUrls = LinkedHashSet<String>(excludedUrls)
+      val pools = LinkedHashMap<String, List<String>>()
+
+      for (cat in MacOsRandomWallpaperCategory.contentCategories) {
+        val collected = ArrayList<String>(perCategoryCount)
+        val queries = queriesByCategory[cat].orEmpty()
+
+        for (query in queries) {
+          if (collected.size >= perCategoryCount) break
+          val seed = randomSeed()
+          val encodedQ = URLEncoder.encode(query, "UTF-8")
+          val url =
+            "https://wallhaven.cc/api/v1/search?q=$encodedQ&categories=100&purity=100&atleast=1920x1080&ratios=16x9,16x10&sorting=random&seed=$seed&page=1"
+          val fetched = fetchWallhavenUrls(url)
+          for (itemUrl in fetched) {
+            if (usedUrls.add(itemUrl)) {
+              collected.add(itemUrl)
+              if (collected.size >= perCategoryCount) break
+            }
+          }
+          if (collected.size < perCategoryCount) {
+            delay(180L)
+          }
+        }
+
+        // NASA Image Library fallback for SPACE if Wallhaven fell short
+        if (cat == MacOsRandomWallpaperCategory.SPACE && collected.size < perCategoryCount) {
+          val page = Random.nextInt(1, 6)
+          val nasaUrl =
+            "https://images-api.nasa.gov/search?q=nebula+galaxy+cosmos&media_type=image&page=$page"
+          for (itemUrl in fetchNasaUrls(nasaUrl)) {
+            if (usedUrls.add(itemUrl)) {
+              collected.add(itemUrl)
+              if (collected.size >= perCategoryCount) break
+            }
+          }
+        }
+
+        // General Wallhaven landscape fallback without strict resolution tag if needed
+        if (collected.size < perCategoryCount) {
+          val primaryQuery = queries.lastOrNull() ?: cat.id
+          val encodedQ = URLEncoder.encode(primaryQuery, "UTF-8")
+          val url =
+            "https://wallhaven.cc/api/v1/search?q=$encodedQ&categories=100&purity=100&ratios=16x9,16x10&sorting=random&seed=${randomSeed()}&page=2"
+          for (itemUrl in fetchWallhavenUrls(url)) {
+            if (usedUrls.add(itemUrl)) {
+              collected.add(itemUrl)
+              if (collected.size >= perCategoryCount) break
+            }
+          }
+        }
+
+        if (collected.isNotEmpty()) {
+          pools[cat.id] = collected
+        }
+      }
+
+      if (pools.size < MacOsRandomWallpaperCategory.contentCategories.size || pools.values.sumOf { it.size } < 16) {
+        null
+      } else {
+        pools
+      }
+    }
+
+  private fun fetchWallhavenUrls(requestUrl: String): List<String> =
+    runCatching {
+      val req =
+        Request.Builder()
+          .url(requestUrl)
+          .header("User-Agent", "AeroTVLauncher/1.2")
+          .build()
+      httpClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) return emptyList()
+        val body = resp.body?.string().orEmpty()
+        if (body.isBlank()) return emptyList()
+        val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
+        buildList {
+          for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val path = item.optString("path").trim()
+            val w = item.optInt("dimension_x", 0)
+            val h = item.optInt("dimension_y", 0)
+            val lower = path.lowercase(Locale.US)
+            if (
+              path.startsWith("https://") &&
+                (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")) &&
+                (w == 0 || h == 0 || w >= h)
+            ) {
+              add(path)
+            }
+          }
+        }
+      }
+    }.getOrElse { emptyList() }
+
+  private fun fetchNasaUrls(requestUrl: String): List<String> =
+    runCatching {
+      val req =
+        Request.Builder()
+          .url(requestUrl)
+          .header("User-Agent", "AeroTVLauncher/1.2")
+          .build()
+      httpClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) return emptyList()
+        val body = resp.body?.string().orEmpty()
+        if (body.isBlank()) return emptyList()
+        val items =
+          JSONObject(body)
+            .optJSONObject("collection")
+            ?.optJSONArray("items")
+            ?: return emptyList()
+        buildList {
+          for (i in 0 until items.length()) {
+            val obj = items.optJSONObject(i) ?: continue
+            val nasaId =
+              obj.optJSONArray("data")?.optJSONObject(0)?.optString("nasa_id")?.trim().orEmpty()
+            if (nasaId.isNotEmpty() && !nasaId.contains(" ")) {
+              add("https://images-assets.nasa.gov/image/$nasaId/$nasaId~medium.jpg")
+            }
+          }
+        }
+      }
+    }.getOrElse { emptyList() }
+}
+

@@ -127,6 +127,7 @@ import com.example.ui.components.SettingsMenuOverlay
 import com.example.ui.components.SystemMonitorDialog
 import com.example.ui.components.WallpaperDialog
 import com.example.ui.components.YandexSmartHomeDialog
+import com.example.ui.theme.LocalIsRandomWallpaperActive
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.layoutThemeForId
 import com.example.ui.components.TileConfigDialog
@@ -484,24 +485,28 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
   val returnHomeCallback = remember(viewModel) { { viewModel.returnToHomeScreen() } }
   val navSoundCallback = remember(viewModel) { { ev: NavSoundEvent -> viewModel.playNavSound(ev) } }
+  val wallpaperMode =
+    remember(state.settings.macOsWallpaperMode) {
+      com.example.model.MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode)
+    }
+  val useCustomWallpaper =
+    !activeLayoutTheme.isPlayStationStyle &&
+      (activeLayoutTheme.isMacOsStyle ||
+        wallpaperMode == com.example.model.MacOsWallpaperMode.LIVE ||
+        wallpaperMode == com.example.model.MacOsWallpaperMode.AMBIENT ||
+        (wallpaperMode == com.example.model.MacOsWallpaperMode.STATIC &&
+          state.settings.macOsStaticWallpaperId != "midnight"))
+  val isRandomWallpaperActive =
+    useCustomWallpaper && wallpaperMode == com.example.model.MacOsWallpaperMode.AMBIENT
+
   CompositionLocalProvider(
     LocalNewYearMode provides state.settings.newYearMode,
     LocalOnHomeKey provides returnHomeCallback,
     LocalOnNavSound provides navSoundCallback,
     LocalViturLayoutTheme provides activeLayoutTheme,
+    LocalIsRandomWallpaperActive provides isRandomWallpaperActive,
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
-      val wallpaperMode =
-        remember(state.settings.macOsWallpaperMode) {
-          com.example.model.MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode)
-        }
-      val useCustomWallpaper =
-        !activeLayoutTheme.isPlayStationStyle &&
-          (activeLayoutTheme.isMacOsStyle ||
-            wallpaperMode == com.example.model.MacOsWallpaperMode.LIVE ||
-            wallpaperMode == com.example.model.MacOsWallpaperMode.AMBIENT ||
-            (wallpaperMode == com.example.model.MacOsWallpaperMode.STATIC &&
-              state.settings.macOsStaticWallpaperId != "midnight"))
       when {
         useCustomWallpaper -> {
           val animateLiveOrbs =
@@ -528,6 +533,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             livePresetId = state.settings.macOsLiveWallpaperId,
             randomCategoryId = state.settings.macOsRandomWallpaperCategory,
             selectedUrlsByCategory = state.settings.macOsRandomWallpaperSelectedUrls,
+            customPoolsByCategory = state.settings.macOsRandomWallpaperPools,
+            randomRefreshTick = state.randomWallpaperRefreshTick,
             controller = ambientBackdropController,
             animateLiveOrbs = animateLiveOrbs,
             modifier = Modifier.fillMaxSize().graphicsLayer {},
@@ -551,15 +558,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         }
       }
       val activeWeatherOverlayEffect: WeatherEffectType? =
-        when {
-          state.activeTab == LauncherTab.WEATHER && state.weatherDemoActive ->
-            WeatherEffectType.entries.getOrElse(state.weatherDemoEffectIndex) {
-              WeatherEffectType.SNOW
-            }
-          state.settings.newYearMode -> WeatherEffectType.SNOW
-          state.activeTab == LauncherTab.WEATHER && state.settings.animatedWeather ->
-            resolveWeatherEffect(state.weather.conditionText)
-          else -> null
+        if (state.settings.newYearMode && state.activeTab != LauncherTab.WEATHER) {
+          WeatherEffectType.SNOW
+        } else {
+          null
         }
 
       if (activeWeatherOverlayEffect != null) {
@@ -668,6 +670,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             LauncherTab.WEATHER -> {
               WeatherScreen(
                 weather = state.weather,
+                animatedWeather = state.settings.animatedWeather,
                 weatherDemoActive = state.weatherDemoActive,
                 weatherDemoEffectIndex = state.weatherDemoEffectIndex,
                 onThreeDaysDemoClick = viewModel::startOrAdvanceWeatherDemo,
@@ -932,11 +935,14 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           currentLiveId = state.settings.macOsLiveWallpaperId,
           currentRandomCategoryId = state.settings.macOsRandomWallpaperCategory,
           selectedUrlsByCategory = state.settings.macOsRandomWallpaperSelectedUrls,
+          customPoolsByCategory = state.settings.macOsRandomWallpaperPools,
+          isRefreshingRandomWallpapers = state.isRefreshingRandomWallpapers,
           onSelectMode = viewModel::setMacOsWallpaperMode,
           onSelectStaticPreset = viewModel::setMacOsStaticWallpaperId,
           onSelectLivePreset = viewModel::setMacOsLiveWallpaperId,
           onSelectRandomCategory = viewModel::setMacOsRandomWallpaperCategory,
           onSaveCategorySelection = viewModel::setMacOsRandomWallpaperSelection,
+          onRefreshRandomWallpapers = viewModel::refreshAllRandomWallpapers,
           onDismiss = viewModel::closeWallpaperSettings,
         )
       }

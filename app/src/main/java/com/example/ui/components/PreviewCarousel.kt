@@ -105,13 +105,14 @@ private val PreviewMediaShape = RoundedCornerShape(14.dp)
 @Composable
 fun PreviewSkeletonRow(
   isCompact: Boolean,
+  alignBottom: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
 
   BoxWithConstraints(modifier = modifier.fillMaxSize().testTag("preview_skeleton_row")) {
     val horizontalPad = if (isCompact) 8.dp else 12.dp
-    val verticalPad = 8.dp
+    val verticalPad = if (alignBottom) 2.dp else 8.dp
     val spacing = if (isCompact) 12.dp else 16.dp
     val visibleCount = if (isCompact) 2 else 3
     val cardWidth =
@@ -121,37 +122,43 @@ fun PreviewSkeletonRow(
     val availableMediaHeight =
       (maxHeight - textBlockHeight - verticalPad * 2f).coerceAtLeast(96.dp)
     val mediaHeight = minOf(availableMediaHeight, cardWidth * 9f / 16f)
+    val rowHeight = minOf(maxHeight, mediaHeight + textBlockHeight + verticalPad * 2f)
 
     val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
     val skeletonShape = layoutTheme.previewShape
-    Row(
-      modifier =
-        Modifier.fillMaxSize().padding(horizontal = horizontalPad, vertical = verticalPad),
-      horizontalArrangement = Arrangement.spacedBy(spacing),
-    ) {
-      repeat(visibleCount) {
-        Column(modifier = Modifier.width(cardWidth).fillMaxHeight()) {
-          Box(
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(mediaHeight)
-                .background(colors.surfaceGlass, skeletonShape)
-                .border(1.dp, colors.borderSubtle, skeletonShape)
-          )
-          Spacer(modifier = Modifier.height(7.dp))
-          Box(
-            modifier =
-              Modifier.fillMaxWidth(0.72f)
-                .height(14.dp)
-                .background(colors.surfaceGlassStrong, RoundedCornerShape(6.dp))
-          )
-          Spacer(modifier = Modifier.height(5.dp))
-          Box(
-            modifier =
-              Modifier.fillMaxWidth(0.46f)
-                .height(11.dp)
-                .background(colors.surfaceGlass, RoundedCornerShape(5.dp))
-          )
+    Box(modifier = Modifier.fillMaxSize()) {
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(rowHeight)
+            .align(if (alignBottom) Alignment.BottomCenter else Alignment.TopCenter)
+            .padding(horizontal = horizontalPad, vertical = verticalPad),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+      ) {
+        repeat(visibleCount) {
+          Column(modifier = Modifier.width(cardWidth).fillMaxHeight()) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(mediaHeight)
+                  .background(colors.surfaceGlass, skeletonShape)
+                  .border(1.dp, colors.borderSubtle, skeletonShape)
+            )
+            Spacer(modifier = Modifier.height(7.dp))
+            Box(
+              modifier =
+                Modifier.fillMaxWidth(0.72f)
+                  .height(14.dp)
+                  .background(colors.surfaceGlassStrong, RoundedCornerShape(6.dp))
+            )
+            Spacer(modifier = Modifier.height(5.dp))
+            Box(
+              modifier =
+                Modifier.fillMaxWidth(0.46f)
+                  .height(11.dp)
+                  .background(colors.surfaceGlass, RoundedCornerShape(5.dp))
+            )
+          }
         }
       }
     }
@@ -199,6 +206,7 @@ fun AppVideoPreviewRow(
   onCarouselFocusChanged: (Boolean) -> Unit = {},
   canOpenSourceMenu: Boolean = false,
   onOpenSourceMenu: () -> Unit = {},
+  alignBottom: Boolean = false,
   isCompact: Boolean,
 ) {
   if (previews.isEmpty()) return
@@ -430,29 +438,37 @@ fun AppVideoPreviewRow(
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val horizontalPad = if (isCompact) 8.dp else 12.dp
-    val verticalPad = 4.dp
+    val verticalPad = if (alignBottom) 2.dp else 4.dp
     val spacing = if (isCompact) 12.dp else 16.dp
     val cardWidth =
       ((maxWidth - horizontalPad * 2f - spacing * (visibleCount - 1f)) / visibleCount.toFloat())
         .coerceAtLeast(180.dp)
     val textBlockHeight = 46.dp
     val availableMediaHeight =
-      (maxHeight - textBlockHeight - verticalPad * 2f).coerceAtLeast(96.dp)
+      (maxHeight - textBlockHeight - verticalPad * 2f - if (alignBottom) 6.dp else 0.dp)
+        .coerceAtLeast(96.dp)
     val mediaHeight = minOf(availableMediaHeight, cardWidth * 9f / 16f)
+    val totalRowHeight = minOf(maxHeight, mediaHeight + textBlockHeight + verticalPad * 2f)
 
     Box(modifier = Modifier.fillMaxSize()) {
-      Row(
+      Box(
         modifier =
-          Modifier.fillMaxSize()
-            .padding(horizontal = horizontalPad, vertical = verticalPad)
-            .focusGroup()
-            .onFocusChanged {
-              carouselHasFocus = it.hasFocus
-              onCarouselFocusChanged(it.hasFocus)
-              if (!it.hasFocus) {
-                if (isFastScrolling) isFastScrolling = false
+          Modifier.fillMaxWidth()
+            .height(totalRowHeight)
+            .align(if (alignBottom) Alignment.BottomCenter else Alignment.TopCenter),
+      ) {
+        Row(
+          modifier =
+            Modifier.fillMaxSize()
+              .padding(horizontal = horizontalPad, vertical = verticalPad)
+              .focusGroup()
+              .onFocusChanged {
+                carouselHasFocus = it.hasFocus
+                onCarouselFocusChanged(it.hasFocus)
+                if (!it.hasFocus) {
+                  if (isFastScrolling) isFastScrolling = false
+                }
               }
-            }
             .pointerInput(previews.size, visibleCount) {
               var dragAccumulatorPx = 0f
               detectHorizontalDragGestures(
@@ -576,12 +592,13 @@ fun AppVideoPreviewRow(
         }
       }
 
-      if (previews.size > visibleCount) {
-        CarouselCounterBadge(
-          indexProvider = { localFocusedIndex },
-          total = previews.size,
-          modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
-        )
+        if (previews.size > visibleCount) {
+          CarouselCounterBadge(
+            indexProvider = { localFocusedIndex },
+            total = previews.size,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
+          )
+        }
       }
     }
   }
@@ -1153,7 +1170,7 @@ fun CameraPreviewHero(
         modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
       )
 
-      // Live title badge top-left
+      // Live badge top-left
       Row(
         modifier =
           Modifier.align(Alignment.TopStart)
@@ -1170,14 +1187,21 @@ fun CameraPreviewHero(
           modifier = Modifier.size(12.dp),
         )
         Spacer(modifier = Modifier.width(6.dp))
-        val countSuffix = if (selectedCameraCount > 1) " (${activeCameraIndex + 1}/$selectedCameraCount)" else ""
         Text(
-          text = "LIVE • $displayCameraTitle$countSuffix",
+          text = "LIVE",
           color = colors.textPrimary,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      if (!noCamerasSelected && selectedCameraCount > 1) {
+        HeroPageIndicatorDots(
+          activePage = activeCameraIndex.coerceIn(0, selectedCameraCount - 1),
+          pageCount = selectedCameraCount,
+          modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
         )
       }
 

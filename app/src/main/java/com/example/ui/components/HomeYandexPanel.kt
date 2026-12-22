@@ -92,15 +92,16 @@ internal fun HeroPageIndicatorDots(
   pageCount: Int = 2,
   modifier: Modifier = Modifier,
 ) {
+  val compactDots = pageCount > 6
   Row(
     modifier =
       modifier
         .clip(RoundedCornerShape(999.dp))
         .background(Color.White.copy(alpha = 0.08f))
         .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-        .padding(horizontal = 10.dp, vertical = 6.dp)
+        .padding(horizontal = if (compactDots) 8.dp else 10.dp, vertical = 6.dp)
         .testTag("hero_page_indicator"),
-    horizontalArrangement = Arrangement.spacedBy(7.dp),
+    horizontalArrangement = Arrangement.spacedBy(if (compactDots) 5.dp else 7.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     repeat(pageCount) { index ->
@@ -114,7 +115,13 @@ internal fun HeroPageIndicatorDots(
         )
       val dotSize by
         animateDpAsState(
-          targetValue = if (isActive) 10.dp else 8.dp,
+          targetValue =
+            when {
+              isActive && compactDots -> 8.dp
+              isActive -> 10.dp
+              compactDots -> 6.dp
+              else -> 8.dp
+            },
           animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
           label = "hero_dot_size_$index",
         )
