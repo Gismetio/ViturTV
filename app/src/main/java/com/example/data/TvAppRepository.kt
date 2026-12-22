@@ -158,6 +158,41 @@ class TvAppRepository(private val context: Context) {
     }
   }
 
+  private fun isSmartTubeApp(app: AppItem): Boolean =
+    app.presetKey == "smarttube" ||
+      app.packageName?.contains("smarttube", ignoreCase = true) == true ||
+      app.title.contains("smarttube", ignoreCase = true)
+
+  private fun isHistoryOrWatchNextSource(
+    sourceId: String,
+    sources: List<PreviewSourceOption>,
+  ): Boolean {
+    if (sourceId == PreviewSourceOption.ID_WATCH_NEXT || sourceId == PreviewSourceOption.ID_HISTORY) {
+      return true
+    }
+    val label = sources.firstOrNull { it.id == sourceId }?.label ?: return false
+    return label.contains("истор", ignoreCase = true) ||
+      label.contains("history", ignoreCase = true) ||
+      label.contains("продолж", ignoreCase = true) ||
+      label.contains("watch next", ignoreCase = true)
+  }
+
+  internal fun filterSmartTubeHistoryItems(items: List<PreviewItem>): List<PreviewItem> =
+    items.filter { item ->
+      val dur = item.durationMillis
+      val pos = item.playbackPositionMillis
+      if (dur <= 0L || pos <= 0L) {
+        true
+      } else {
+        val watchedLessThanMin = pos < SMARTTUBE_HISTORY_MIN_WATCHED_MS
+        val remainingMs = (dur - pos).coerceAtLeast(0L)
+        val almostFinished =
+          (dur > 6L * 60_000L && remainingMs <= SMARTTUBE_HISTORY_END_THRESHOLD_MS) ||
+            (pos.toFloat() / dur.toFloat() >= 0.92f)
+        !watchedLessThanMin && !almostFinished
+      }
+    }
+
   fun purgeExpiredCarouselCache(nowMs: Long = System.currentTimeMillis()): Int =
     diskCache.purgeExpired(nowMs)
 
@@ -1049,6 +1084,9 @@ class TvAppRepository(private val context: Context) {
           val intentIdx =
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
           val authorIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_AUTHOR)
+          val durIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_DURATION_MILLIS)
+          val posIdx =
+            cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
           val pkgIdx = cursor.getColumnIndex("package_name")
 
           while (cursor.moveToNext() && watchNextItems.size < 16) {
@@ -1102,6 +1140,8 @@ class TvAppRepository(private val context: Context) {
                 accentStartHex = 0xFF0F294A,
                 accentEndHex = 0xFF1E3A8A,
                 artKind = PreviewArtKind.GENERIC,
+                durationMillis = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L,
+                playbackPositionMillis = if (posIdx >= 0 && !cursor.isNull(posIdx)) cursor.getLong(posIdx).coerceAtLeast(0L) else 0L,
               )
             )
           }
@@ -1188,6 +1228,9 @@ class TvAppRepository(private val context: Context) {
             val intentIdx =
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
             val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
+            val durIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS)
+            val posIdx =
+              cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
             val pkgIdx = cursor.getColumnIndex("package_name")
 
             while (cursor.moveToNext()) {
@@ -1260,6 +1303,8 @@ class TvAppRepository(private val context: Context) {
                   accentStartHex = 0xFF0F294A,
                   accentEndHex = 0xFF1E3A8A,
                   artKind = PreviewArtKind.GENERIC,
+                  durationMillis = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L,
+                  playbackPositionMillis = if (posIdx >= 0 && !cursor.isNull(posIdx)) cursor.getLong(posIdx).coerceAtLeast(0L) else 0L,
                 )
               )
             }
@@ -1295,6 +1340,9 @@ class TvAppRepository(private val context: Context) {
     val vidIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_PREVIEW_VIDEO_URI)
     val intentIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
     val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
+    val durIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_DURATION_MILLIS)
+    val posIdx =
+      cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS)
 
     while (cursor.moveToNext()) {
       val title = if (titleIdx >= 0) cursor.getString(titleIdx) else null
@@ -1336,6 +1384,8 @@ class TvAppRepository(private val context: Context) {
           accentStartHex = 0xFF0F294A,
           accentEndHex = 0xFF1E3A8A,
           artKind = PreviewArtKind.GENERIC,
+          durationMillis = if (durIdx >= 0 && !cursor.isNull(durIdx)) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L,
+          playbackPositionMillis = if (posIdx >= 0 && !cursor.isNull(posIdx)) cursor.getLong(posIdx).coerceAtLeast(0L) else 0L,
         )
       )
     }
@@ -1498,10 +1548,12 @@ class TvAppRepository(private val context: Context) {
       if (mem != null && mem.items.isNotEmpty()) {
         seedTrailerCacheFromItems(mem.items)
         val effId = requestedSourceId?.takeIf { it.isNotBlank() } ?: PreviewSourceOption.ID_ALL
+        val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(effId, mem.sources)
+        val pool = if (isStHistory) filterSmartTubeHistoryItems(mem.items) else mem.items
         return Triple(
           mem.sources,
           effId,
-          selectDisplayItems(mem.items, app.id, app.presetKey, targetCount, randomVideos),
+          selectDisplayItems(pool, app.id, app.presetKey, targetCount, if (isStHistory) false else randomVideos),
         )
       }
       val disk = diskCache.readIfValid(key, now)
@@ -1509,10 +1561,12 @@ class TvAppRepository(private val context: Context) {
         seedTrailerCacheFromItems(disk.items)
         val resolvedKey = "${app.id}:${disk.effectiveSourceId}:st_$showTrailers"
         previewPoolCache[resolvedKey] = CachedPool(disk.sources, disk.items, disk.updatedAtMs)
+        val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(disk.effectiveSourceId, disk.sources)
+        val pool = if (isStHistory) filterSmartTubeHistoryItems(disk.items) else disk.items
         return Triple(
           disk.sources,
           disk.effectiveSourceId,
-          selectDisplayItems(disk.items, app.id, app.presetKey, targetCount, randomVideos),
+          selectDisplayItems(pool, app.id, app.presetKey, targetCount, if (isStHistory) false else randomVideos),
         )
       }
     }
@@ -1545,20 +1599,24 @@ class TvAppRepository(private val context: Context) {
             if (fastMem != null && (now - fastMem.timestampMs) < cacheTtlMs && fastMem.items.isNotEmpty()) {
               seedTrailerCacheFromItems(fastMem.items)
               val resolvedSources = if (fastMem.sources.isNotEmpty()) fastMem.sources else discoverSourcesForApp(app)
+              val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(requestedSourceId, resolvedSources)
+              val pool = if (isStHistory) filterSmartTubeHistoryItems(fastMem.items) else fastMem.items
               return@withContext Triple(
                 resolvedSources,
                 requestedSourceId,
-                selectDisplayItems(fastMem.items, app.id, app.presetKey, targetCount, randomVideos),
+                selectDisplayItems(pool, app.id, app.presetKey, targetCount, if (isStHistory) false else randomVideos),
               )
             }
             val fastDisk = diskCache.readIfValid(fastKey, now)
             if (fastDisk != null && fastDisk.items.isNotEmpty()) {
               seedTrailerCacheFromItems(fastDisk.items)
               previewPoolCache[fastKey] = CachedPool(fastDisk.sources, fastDisk.items, fastDisk.updatedAtMs)
+              val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(fastDisk.effectiveSourceId, fastDisk.sources)
+              val pool = if (isStHistory) filterSmartTubeHistoryItems(fastDisk.items) else fastDisk.items
               return@withContext Triple(
                 fastDisk.sources,
                 fastDisk.effectiveSourceId,
-                selectDisplayItems(fastDisk.items, app.id, app.presetKey, targetCount, randomVideos),
+                selectDisplayItems(pool, app.id, app.presetKey, targetCount, if (isStHistory) false else randomVideos),
               )
             }
           } else {
@@ -1568,10 +1626,12 @@ class TvAppRepository(private val context: Context) {
               val cacheKey = "${app.id}:${defaultDisk.effectiveSourceId}:st_$showTrailers"
               previewPoolCache[cacheKey] =
                 CachedPool(defaultDisk.sources, defaultDisk.items, defaultDisk.updatedAtMs)
+              val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(defaultDisk.effectiveSourceId, defaultDisk.sources)
+              val pool = if (isStHistory) filterSmartTubeHistoryItems(defaultDisk.items) else defaultDisk.items
               return@withContext Triple(
                 defaultDisk.sources,
                 defaultDisk.effectiveSourceId,
-                selectDisplayItems(defaultDisk.items, app.id, app.presetKey, targetCount, randomVideos),
+                selectDisplayItems(pool, app.id, app.presetKey, targetCount, if (isStHistory) false else randomVideos),
               )
             }
           }
@@ -1600,15 +1660,20 @@ class TvAppRepository(private val context: Context) {
             pickDefaultSourceId(app, sources)
           }
 
+        val isStHistoryEffective =
+          isSmartTubeApp(app) && isHistoryOrWatchNextSource(effectiveSourceId, sources)
+        val effectiveRandomVideos = if (isStHistoryEffective) false else randomVideos
+
         val cacheKey = "${app.id}:$effectiveSourceId:st_$showTrailers"
         val cached = previewPoolCache[cacheKey]
         if (!forceRefresh && cached != null && (now - cached.timestampMs) < cacheTtlMs && cached.items.isNotEmpty()) {
           seedTrailerCacheFromItems(cached.items)
           val resolvedSources = if (sources.isNotEmpty()) sources else cached.sources
+          val pool = if (isStHistoryEffective) filterSmartTubeHistoryItems(cached.items) else cached.items
           return@withContext Triple(
             resolvedSources,
             effectiveSourceId,
-            selectDisplayItems(cached.items, app.id, app.presetKey, targetCount, randomVideos),
+            selectDisplayItems(pool, app.id, app.presetKey, targetCount, effectiveRandomVideos),
           )
         }
 
@@ -1620,10 +1685,11 @@ class TvAppRepository(private val context: Context) {
             seedTrailerCacheFromItems(diskEntry.items)
             val resolvedSources = if (sources.isNotEmpty()) sources else diskEntry.sources
             previewPoolCache[cacheKey] = CachedPool(resolvedSources, diskEntry.items, diskEntry.updatedAtMs)
+            val pool = if (isStHistoryEffective) filterSmartTubeHistoryItems(diskEntry.items) else diskEntry.items
             return@withContext Triple(
               resolvedSources,
               diskEntry.effectiveSourceId,
-              selectDisplayItems(diskEntry.items, app.id, app.presetKey, targetCount, randomVideos),
+              selectDisplayItems(pool, app.id, app.presetKey, targetCount, effectiveRandomVideos),
             )
           }
         }
@@ -1644,6 +1710,8 @@ class TvAppRepository(private val context: Context) {
           }
 
         if (tvPool.isNotEmpty()) {
+          val filteredTvPool =
+            if (isStHistoryEffective) filterSmartTubeHistoryItems(tvPool) else tvPool
           val isMovieCarouselApp =
             app.presetKey == "lampa" ||
               app.presetKey == "kinopoisk" ||
@@ -1651,15 +1719,15 @@ class TvAppRepository(private val context: Context) {
               app.title.contains("kinopoisk", ignoreCase = true) ||
               app.title.contains("lampa", ignoreCase = true) ||
               app.title.contains("лампа", ignoreCase = true)
-          val cachedAppliedPool = applyCachedTrailers(tvPool.distinctBy { it.id })
+          val cachedAppliedPool = applyCachedTrailers(filteredTvPool.distinctBy { it.id })
           val enrichedTvPool =
             if (isMovieCarouselApp && showTrailers) {
               val shuffledCandidates =
-                if (randomVideos) cachedAppliedPool.shuffled() else cachedAppliedPool
+                if (effectiveRandomVideos) cachedAppliedPool.shuffled() else cachedAppliedPool
               val batchSize = minOf(targetCount, 16)
               val headEnriched = enrichMovieTrailers(shuffledCandidates.take(batchSize))
               val combined = (headEnriched + shuffledCandidates.drop(batchSize)).distinctBy { it.id }
-              if (randomVideos) combined else combined.sortedByDescending { !it.videoUrl.isNullOrBlank() }
+              if (effectiveRandomVideos) combined else combined.sortedByDescending { !it.videoUrl.isNullOrBlank() }
             } else {
               cachedAppliedPool
             }
@@ -1672,7 +1740,7 @@ class TvAppRepository(private val context: Context) {
           return@withContext Triple(
             sources,
             effectiveSourceId,
-            selectDisplayItems(enrichedTvPool, app.id, app.presetKey, targetCount, randomVideos),
+            selectDisplayItems(enrichedTvPool, app.id, app.presetKey, targetCount, effectiveRandomVideos),
           )
         }
 
@@ -1718,7 +1786,8 @@ class TvAppRepository(private val context: Context) {
             diskCache.write(defaultDiskKey, sources, effectiveSourceId, pool, now)
           }
         }
-        val displayItems = selectDisplayItems(pool, app.id, app.presetKey, targetCount, randomVideos)
+        val displayItems =
+          selectDisplayItems(pool, app.id, app.presetKey, targetCount, effectiveRandomVideos)
         Triple(sources, effectiveSourceId, displayItems)
       } catch (ce: CancellationException) {
         throw ce
@@ -3069,6 +3138,8 @@ class TvAppRepository(private val context: Context) {
     }
 
   private companion object {
+    const val SMARTTUBE_HISTORY_MIN_WATCHED_MS = 150_000L // 2.5 minutes
+    const val SMARTTUBE_HISTORY_END_THRESHOLD_MS = 240_000L // 4 minutes remaining
     val BRACKETED_SECTIONS_REGEX = Regex("""\([^)]*\)|\[[^\]]*\]|\{[^\}]*\}""")
     val MOVIE_NOISE_TAGS_REGEX =
       Regex("""(?:^|\s)(?:смотреть\s+онлайн|4k|uhd|full\s*hd|fhd|1080p|720p)(?=$|\s)""", RegexOption.IGNORE_CASE)

@@ -416,10 +416,10 @@ fun HomeSystemStatsBoostPanel(
               }
             }
             .clickable(
-              enabled = !isBoosting,
+              enabled = true,
               interactionSource = remember { MutableInteractionSource() },
               indication = null,
-              onClick = { latestOnBoost() },
+              onClick = { if (!latestIsBoosting) latestOnBoost() },
             )
             .focusable()
             .testTag("home_system_boost_button"),

@@ -411,7 +411,7 @@ fun SystemMonitorDialog(
                   snap.hasUsageStatsAccess && snap.activeBgAppsCount > 0 ->
                     "Умный поиск фоновых: активно ${snap.activeBgAppsCount} прил."
                   snap.hasUsageStatsAccess ->
-                    "Умный поиск фоновых приложений включён"
+                    "Умный поиск: активных фоновых нет (0)"
                   snap.isLowMemory ->
                     "Нехватка памяти — рекомендуется очистить ОЗУ"
                   else ->

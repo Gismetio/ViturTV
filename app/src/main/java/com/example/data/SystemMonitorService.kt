@@ -163,12 +163,14 @@ class SystemMonitorService(
           ?: return@runCatching emptyList()
       val now = System.currentTimeMillis()
       val windowMs = 4L * 60L * 60L * 1000L
+      val lastCleanupMs = frozenPrefs.getLong(KEY_LAST_CLEANUP_TS, 0L)
+      val cutoffMs = maxOf(now - windowMs, lastCleanupMs)
       val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - windowMs, now)
         .orEmpty()
       val selfPkg = appContext.packageName
       val pm = appContext.packageManager
       stats
-        .filter { it.lastTimeUsed >= now - windowMs && it.totalTimeInForeground > 0L }
+        .filter { it.lastTimeUsed > cutoffMs && it.totalTimeInForeground > 0L }
         .sortedByDescending { it.lastTimeUsed }
         .map { it.packageName }
         .distinct()
@@ -438,6 +440,10 @@ class SystemMonitorService(
         }
       }
 
+      // Record cleanup timestamp so historical UsageStats entries for apps just killed
+      // are no longer reported as active until the user launches them again.
+      frozenPrefs.edit().putLong(KEY_LAST_CLEANUP_TS, System.currentTimeMillis()).apply()
+
       delay(480L)
 
       val afterInfo = ActivityManager.MemoryInfo()
@@ -601,6 +607,7 @@ class SystemMonitorService(
     private const val BYTES_PER_GB = 1024L * 1024L * 1024L
     private const val FROZEN_PREFS_NAME = "vitur_frozen_apps_prefs"
     private const val KEY_FROZEN_SET = "frozen_packages"
+    private const val KEY_LAST_CLEANUP_TS = "last_ram_cleanup_ts"
 
     fun isProtectedPackage(pkg: String): Boolean =
       pkg == "android" ||

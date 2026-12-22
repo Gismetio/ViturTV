@@ -91,6 +91,9 @@ class CarouselDiskCache(private val context: Context) {
                       accentStartHex = obj.optLong("accentStartHex", 0xFF0F294A),
                       accentEndHex = obj.optLong("accentEndHex", 0xFF1E3A8A),
                       artKind = artKind,
+                      durationMillis = obj.optLong("durationMillis", 0L).coerceAtLeast(0L),
+                      playbackPositionMillis =
+                        obj.optLong("playbackPositionMillis", 0L).coerceAtLeast(0L),
                     )
                   )
                 }
@@ -169,6 +172,10 @@ class CarouselDiskCache(private val context: Context) {
               put("accentStartHex", item.accentStartHex)
               put("accentEndHex", item.accentEndHex)
               put("artKind", item.artKind.name)
+              if (item.durationMillis > 0L) put("durationMillis", item.durationMillis)
+              if (item.playbackPositionMillis > 0L) {
+                put("playbackPositionMillis", item.playbackPositionMillis)
+              }
             }
           )
         }

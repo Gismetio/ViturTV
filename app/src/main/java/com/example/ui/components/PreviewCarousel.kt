@@ -743,7 +743,7 @@ private fun PreviewVideoCard(
           Box(
             modifier =
               Modifier.align(Alignment.BottomStart)
-                .padding(8.dp)
+                .padding(start = 8.dp, bottom = if (item.watchProgressFraction > 0f) 10.dp else 8.dp)
                 .background(Color.Black.copy(alpha = 0.58f), CircleShape)
                 .padding(5.dp)
           ) {
@@ -752,6 +752,25 @@ private fun PreviewVideoCard(
               contentDescription = item.title,
               tint = Color.White,
               modifier = Modifier.size(14.dp),
+            )
+          }
+        }
+
+        val watchProgress = item.watchProgressFraction
+        if (watchProgress > 0f && !deferNetworkLoad) {
+          Box(
+            modifier =
+              Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(3.5.dp)
+                .background(Color.Black.copy(alpha = 0.58f))
+                .testTag("preview_watch_progress_${item.id}")
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxHeight()
+                  .fillMaxWidth(watchProgress.coerceIn(0.03f, 1f))
+                  .background(Color(0xFFEF4444))
             )
           }
         }
