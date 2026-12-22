@@ -942,7 +942,11 @@ fun CameraPreviewHero(
     }
   }
 
-  LaunchedEffect(enterCarouselTick, isCameraFocused) {
+  LaunchedEffect(enterCarouselTick, isCameraFocused, pauseStream) {
+    if (pauseStream) {
+      if (enterCarouselTick > lastHandledEnterTick) lastHandledEnterTick = enterCarouselTick
+      return@LaunchedEffect
+    }
     if (enterCarouselTick > lastHandledEnterTick || (isCameraFocused && !innerActive)) {
       if (enterCarouselTick > lastHandledEnterTick) lastHandledEnterTick = enterCarouselTick
       repeat(5) { attempt ->
@@ -955,7 +959,11 @@ fun CameraPreviewHero(
     }
   }
 
-  LaunchedEffect(restoreCarouselTick) {
+  LaunchedEffect(restoreCarouselTick, pauseStream) {
+    if (pauseStream) {
+      if (restoreCarouselTick > lastHandledRestoreTick) lastHandledRestoreTick = restoreCarouselTick
+      return@LaunchedEffect
+    }
     if (restoreCarouselTick > lastHandledRestoreTick) {
       lastHandledRestoreTick = restoreCarouselTick
       repeat(5) {

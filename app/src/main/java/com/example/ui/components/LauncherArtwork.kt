@@ -140,7 +140,7 @@ object ViturImageLoader {
                   "User-Agent",
                   "Mozilla/5.0 (Linux; Android 11; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 )
-                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .header("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5")
             if (host.contains("ivi.ru")) {
               builder.header("Referer", "https://www.ivi.ru/")
               builder.header("Origin", "https://www.ivi.ru")
@@ -161,7 +161,7 @@ object ViturImageLoader {
           }
           .diskCache {
             DiskCache.Builder()
-              .directory(File(context.applicationContext.cacheDir, "vitur_image_cache"))
+              .directory(File(context.applicationContext.cacheDir, "vitur_image_cache_v2"))
               .maxSizeBytes(if (lowRam) 64L * 1024L * 1024L else 120L * 1024L * 1024L)
               .build()
           }

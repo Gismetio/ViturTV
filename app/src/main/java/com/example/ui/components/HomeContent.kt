@@ -1962,9 +1962,9 @@ fun HomeDashboardContent(
           RightHeroPagerCard(
             hasYandexPage = hasYandexPage,
             rightHeroPage = if (hasYandexPage) rightHeroPage else 1,
-            isOutlineMode = heroGroupState == HeroGroupState.RIGHT_CARD_OUTLINE,
-            isInnerMode = heroGroupState == HeroGroupState.RIGHT_CARD_INNER,
-            holdingBridgeFocus = holdingGroupBridgeFocus,
+            isOutlineMode = showSpecialHeroNow && heroGroupState == HeroGroupState.RIGHT_CARD_OUTLINE,
+            isInnerMode = showSpecialHeroNow && heroGroupState == HeroGroupState.RIGHT_CARD_INNER,
+            holdingBridgeFocus = showSpecialHeroNow && holdingGroupBridgeFocus,
             focusRequester = rightCardFocusRequester,
             onOutlineFocusChanged = { focused ->
               rightCardFocused = focused
@@ -2066,11 +2066,11 @@ fun HomeDashboardContent(
                 .zIndex(if (showSpecialHeroNow) 1f else 0f)
                 .graphicsLayer { alpha = if (showSpecialHeroNow) 1f else 0f }
                 .focusProperties {
-                  canFocus = false
                   enter = {
                     if (latestShowSpecialHero) FocusRequester.Default else FocusRequester.Cancel
                   }
-                },
+                }
+                .focusGroup(),
           ) {
             when {
               hasPinnedCameraHero && hasPinnedYandexHero -> {
