@@ -197,6 +197,8 @@ fun AppVideoPreviewRow(
   onReturnToDock: () -> Unit,
   onHomeBack: () -> Unit = onReturnToDock,
   onCarouselFocusChanged: (Boolean) -> Unit = {},
+  canOpenSourceMenu: Boolean = false,
+  onOpenSourceMenu: () -> Unit = {},
   isCompact: Boolean,
 ) {
   if (previews.isEmpty()) return
@@ -237,6 +239,8 @@ fun AppVideoPreviewRow(
   }
 
   val latestPreviews by rememberUpdatedState(previews)
+  val latestCanOpenSourceMenu by rememberUpdatedState(canOpenSourceMenu)
+  val latestOnOpenSourceMenu by rememberUpdatedState(onOpenSourceMenu)
 
   BackHandler(enabled = carouselHasFocus) {
     onHomeBack()
@@ -419,7 +423,7 @@ fun AppVideoPreviewRow(
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val horizontalPad = if (isCompact) 8.dp else 12.dp
-    val verticalPad = 8.dp
+    val verticalPad = 4.dp
     val spacing = if (isCompact) 12.dp else 16.dp
     val cardWidth =
       ((maxWidth - horizontalPad * 2f - spacing * (visibleCount - 1f)) / visibleCount.toFloat())
@@ -466,8 +470,13 @@ fun AppVideoPreviewRow(
                   return@onPreviewKeyEvent carouselHasFocus
                 }
                 if (keyEvent.type == KeyEventType.KeyDown && carouselHasFocus) {
-                  val delta = if (key == Key.DirectionLeft) -1 else 1
                   val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
+                  if (key == Key.DirectionLeft && !isRepeat && localFocusedIndex == 0 && latestCanOpenSourceMenu) {
+                    if (isFastScrolling) isFastScrolling = false
+                    latestOnOpenSourceMenu()
+                    return@onPreviewKeyEvent true
+                  }
+                  val delta = if (key == Key.DirectionLeft) -1 else 1
                   stepDirection(delta = delta, isRepeat = isRepeat)
                   return@onPreviewKeyEvent true
                 }
@@ -743,7 +752,7 @@ private fun PreviewVideoCard(
           Box(
             modifier =
               Modifier.align(Alignment.BottomStart)
-                .padding(start = 8.dp, bottom = if (item.watchProgressFraction > 0f) 10.dp else 8.dp)
+                .padding(start = 8.dp, bottom = 8.dp)
                 .background(Color.Black.copy(alpha = 0.58f), CircleShape)
                 .padding(5.dp)
           ) {
@@ -754,17 +763,6 @@ private fun PreviewVideoCard(
               modifier = Modifier.size(14.dp),
             )
           }
-        }
-
-        val watchProgress = item.watchProgressFraction
-        if (watchProgress > 0f && !deferNetworkLoad) {
-          PreviewWatchProgressBar(
-            progress = watchProgress,
-            modifier =
-              Modifier.align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .testTag("preview_watch_progress_${item.id}"),
-          )
         }
       }
 
@@ -795,26 +793,6 @@ private fun PreviewVideoCard(
       style = MaterialTheme.typography.labelSmall,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
-    )
-  }
-}
-
-@Composable
-internal fun PreviewWatchProgressBar(
-  progress: Float,
-  modifier: Modifier = Modifier,
-) {
-  Box(
-    modifier =
-      modifier
-        .height(4.dp)
-        .background(Color.Black.copy(alpha = 0.7f))
-  ) {
-    Box(
-      modifier =
-        Modifier.fillMaxHeight()
-          .fillMaxWidth(progress.coerceIn(0.04f, 1f))
-          .background(Color(0xFFEF4444))
     )
   }
 }

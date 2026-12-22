@@ -1278,6 +1278,8 @@ fun MacOsHomeContent(
   onRunYandexScenario: (YandexScenario) -> Unit = {},
   onRefreshSystemStats: () -> Unit = {},
   onBoostTv: () -> Unit = {},
+  canOpenSourceMenu: Boolean = false,
+  onOpenSourceMenu: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -1643,15 +1645,22 @@ fun MacOsHomeContent(
               val normInDock = ((activeDockSlot + 0.5f) / dockCount.toFloat()) - 0.5f
               (0.5f + normInDock * 0.44f).coerceIn(0.24f, 0.76f)
             }
+          val activeSourceLabel =
+            remember(state.activePreviewSources, state.activePreviewSourceId) {
+              state.activePreviewSources.firstOrNull { it.id == state.activePreviewSourceId }?.label
+            }
           MacOsSpotlightRow(
             appId = settledApp?.id.orEmpty(),
             appTitle = settledApp?.title.orEmpty(),
+            sourceLabel = activeSourceLabel,
             previews = previews,
             visibleCardCount = visibleCardCount,
             isCompact = isCompact,
             ambientEnabled = ambientEnabled,
             geniePivotX = geniePivotX,
             focusRequester = spotlightFocusRequester,
+            canOpenSourceMenu = canOpenSourceMenu,
+            onOpenSourceMenu = onOpenSourceMenu,
             onEnterZone = { focusedZone = ThemedZone.PREVIEW },
             onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
             onNavigateDown = focusDock,
@@ -1704,12 +1713,15 @@ fun MacOsHomeContent(
 private fun MacOsSpotlightRow(
   appId: String,
   appTitle: String,
+  sourceLabel: String? = null,
   previews: List<PreviewItem>,
   visibleCardCount: Int,
   isCompact: Boolean,
   ambientEnabled: Boolean,
   geniePivotX: Float,
   focusRequester: FocusRequester,
+  canOpenSourceMenu: Boolean = false,
+  onOpenSourceMenu: () -> Unit = {},
   onEnterZone: () -> Unit,
   onNavigateUp: () -> Unit,
   onNavigateDown: () -> Unit,
@@ -1755,6 +1767,8 @@ private fun MacOsSpotlightRow(
   val latestOnDown by rememberUpdatedState(onNavigateDown)
   val latestOnEnter by rememberUpdatedState(onEnterZone)
   val latestOnAmbient by rememberUpdatedState(onAmbientUrlSettled)
+  val latestCanOpenSourceMenu by rememberUpdatedState(canOpenSourceMenu)
+  val latestOnOpenSourceMenu by rememberUpdatedState(onOpenSourceMenu)
 
   // Single poller coroutine only while rapid hold-scroll is active (zero cancel/launch churn)
   LaunchedEffect(isFastPreviewScrolling) {
@@ -1809,14 +1823,30 @@ private fun MacOsSpotlightRow(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Text(
-        text = appTitle,
-        color = Color.White,
-        fontSize = if (isCompact) 14.sp else 16.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.weight(1f),
+      ) {
+        Text(
+          text = appTitle,
+          color = Color.White,
+          fontSize = if (isCompact) 14.sp else 16.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (!sourceLabel.isNullOrBlank()) {
+          Text(
+            text = "•  $sourceLabel",
+            color = Color(0x99CBD5E1),
+            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
       val visibleNow = (previews.size - windowStart).coerceIn(1, visibleCardCount)
       Text(
         text = formatAppRange(windowStart, visibleNow, previews.size),
@@ -1857,9 +1887,16 @@ private fun MacOsSpotlightRow(
                 keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
             when {
               (k == Key.DirectionLeft || k == Key.DirectionRight) && keyEvent.type == KeyEventType.KeyDown -> {
-                val delta = if (k == Key.DirectionLeft) -1 else 1
-                stepCarousel(delta, keyEvent.nativeKeyEvent.repeatCount > 0)
-                true
+                val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
+                if (k == Key.DirectionLeft && !isRepeat && selectedIndex == 0 && latestCanOpenSourceMenu) {
+                  isFastPreviewScrolling = false
+                  latestOnOpenSourceMenu()
+                  true
+                } else {
+                  val delta = if (k == Key.DirectionLeft) -1 else 1
+                  stepCarousel(delta, isRepeat)
+                  true
+                }
               }
               (k == Key.DirectionLeft || k == Key.DirectionRight) && keyEvent.type == KeyEventType.KeyUp -> {
                 true
@@ -1977,16 +2014,6 @@ private fun MacOsSpotlightCard(
           forcePlaceholder = false,
           modifier = Modifier.fillMaxSize(),
         )
-        val watchProgress = preview.watchProgressFraction
-        if (watchProgress > 0f) {
-          PreviewWatchProgressBar(
-            progress = watchProgress,
-            modifier =
-              Modifier.align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .testTag("macos_preview_watch_progress_${preview.id}"),
-          )
-        }
       }
     }
     Column(
@@ -2431,6 +2458,8 @@ fun PlayStatoonHomeContent(
   onToggleYandexDevice: (YandexSmartDevice) -> Unit = {},
   onChangeYandexBrightness: (YandexSmartDevice, Int) -> Unit = { _, _ -> },
   onRunYandexScenario: (YandexScenario) -> Unit = {},
+  canOpenSourceMenu: Boolean = false,
+  onOpenSourceMenu: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -2994,7 +3023,9 @@ fun PlayStatoonHomeContent(
                           true
                         }
                         Key.DirectionLeft -> {
-                          if (globalIndex > 0) {
+                          if (globalIndex == 0 && keyEvent.nativeKeyEvent.repeatCount == 0 && canOpenSourceMenu) {
+                            onOpenSourceMenu()
+                          } else if (globalIndex > 0) {
                             previewFocusedIndex = globalIndex - 1
                             if (slot == 0 && previewWindowStart > 0) {
                               previewWindowStart--
@@ -3213,7 +3244,6 @@ private fun PlayStatoonPreviewCard(
   ) {
     PreviewCardBackdrop(preview = preview, modifier = Modifier.fillMaxSize())
     Box(modifier = Modifier.fillMaxSize().background(scrim))
-    val watchProgress = preview.watchProgressFraction
     Column(
       modifier =
         Modifier.align(Alignment.BottomStart)
@@ -3221,7 +3251,7 @@ private fun PlayStatoonPreviewCard(
             start = 12.dp,
             end = 12.dp,
             top = 10.dp,
-            bottom = if (watchProgress > 0f) 14.dp else 10.dp,
+            bottom = 10.dp,
           ),
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -3239,15 +3269,6 @@ private fun PlayStatoonPreviewCard(
         fontSize = 10.5.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-      )
-    }
-    if (watchProgress > 0f) {
-      PreviewWatchProgressBar(
-        progress = watchProgress,
-        modifier =
-          Modifier.align(Alignment.BottomCenter)
-            .fillMaxWidth()
-            .testTag("ps_preview_watch_progress_${preview.id}"),
       )
     }
     FocusHighlightOverlay(

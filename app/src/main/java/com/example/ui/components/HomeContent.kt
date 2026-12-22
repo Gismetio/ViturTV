@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
@@ -116,8 +119,11 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -559,6 +565,195 @@ fun SettingsMenuOverlay(
 }
 
 @Composable
+fun CarouselSourceMenuOverlay(
+  appTitle: String,
+  sources: List<PreviewSourceOption>,
+  activeSourceId: String,
+  onSelectSource: (PreviewSourceOption) -> Unit,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  if (sources.isEmpty()) return
+  val colors = ViturTheme.colors
+  val layoutTheme = LocalViturLayoutTheme.current
+  val isMacOs = layoutTheme.isMacOsStyle
+  val isPsStyle = layoutTheme.isPlayStationStyle
+  val initialIdx = remember(sources, activeSourceId) {
+    sources.indexOfFirst { it.id == activeSourceId }.coerceAtLeast(0)
+  }
+  var selectedIndex by remember(sources) { mutableIntStateOf(initialIdx) }
+  if (selectedIndex >= sources.size) selectedIndex = 0
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+  val latestOnSelectSource by rememberUpdatedState(onSelectSource)
+
+  BackHandler {
+    latestOnDismiss()
+  }
+
+  var panelHasFocus by remember { mutableStateOf(false) }
+  val panelFocusRequester = remember { FocusRequester() }
+  val panelShape = remember { RoundedCornerShape(16.dp) }
+  val rowShape = remember { RoundedCornerShape(10.dp) }
+  val panelBg =
+    when {
+      isMacOs -> Color(0xF0141926)
+      isPsStyle -> Color(0xF20D1730)
+      else -> colors.surfaceElevated.copy(alpha = 0.96f)
+    }
+  val panelBorder = if (isMacOs || isPsStyle) Color.White.copy(alpha = 0.20f) else colors.borderSubtle
+  val highlightBg =
+    when {
+      isMacOs -> Color(0xFFEEF2F7)
+      isPsStyle -> Color.White.copy(alpha = 0.20f)
+      else -> colors.glowAccent.copy(alpha = 0.28f)
+    }
+  val activeText = if (isMacOs) Color(0xFF0F172A) else Color.White
+  val idleText = if (isMacOs || isPsStyle) Color(0xFFEBEFF5) else colors.textPrimary
+  val accentTint = if (isMacOs) Color(0xFF0284C7) else colors.glowAccent
+
+  LaunchedEffect(Unit) {
+    repeat(3) { attempt ->
+      withFrameNanos {}
+      val ok = runCatching { panelFocusRequester.requestFocus() }.isSuccess
+      if (ok && panelHasFocus) return@LaunchedEffect
+      if (attempt < 2) delay(45L)
+    }
+  }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.26f))
+          .focusProperties { canFocus = false }
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = { latestOnDismiss() },
+          )
+    )
+
+    Column(
+      modifier =
+        Modifier.align(Alignment.CenterStart)
+          .padding(start = 28.dp)
+          .widthIn(min = 240.dp, max = 310.dp)
+          .background(panelBg, panelShape)
+          .border(1.dp, panelBorder, panelShape)
+          .padding(6.dp)
+          .focusRequester(panelFocusRequester)
+          .onFocusChanged { panelHasFocus = it.isFocused }
+          .focusable()
+          .onPreviewKeyEvent { keyEvent ->
+            val k = keyEvent.key
+            val nativeCode = keyEvent.nativeKeyEvent.keyCode
+            if (keyEvent.type != KeyEventType.KeyDown) {
+              return@onPreviewKeyEvent k == Key.Back ||
+                k == Key.Escape ||
+                nativeCode == AndroidKeyEvent.KEYCODE_BACK
+            }
+            when {
+              k == Key.DirectionDown -> {
+                selectedIndex = (selectedIndex + 1) % sources.size
+                true
+              }
+              k == Key.DirectionUp -> {
+                selectedIndex = (selectedIndex - 1 + sources.size) % sources.size
+                true
+              }
+              k == Key.DirectionCenter ||
+                k == Key.Enter ||
+                k == Key.NumPadEnter ||
+                nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER -> {
+                sources.getOrNull(selectedIndex)?.let { chosen ->
+                  latestOnSelectSource(chosen)
+                  latestOnDismiss()
+                }
+                true
+              }
+              k == Key.DirectionRight ||
+                k == Key.Back ||
+                k == Key.Escape ||
+                nativeCode == AndroidKeyEvent.KEYCODE_BACK -> {
+                latestOnDismiss()
+                true
+              }
+              k == Key.DirectionLeft -> true
+              else -> false
+            }
+          }
+          .testTag("carousel_source_menu"),
+    ) {
+      Text(
+        text = "Источник • $appTitle",
+        color = colors.textSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      )
+      HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        color = Color.White.copy(alpha = 0.10f),
+      )
+      sources.forEachIndexed { idx, source ->
+        val isCursor = idx == selectedIndex
+        val isCurrentSource = source.id == activeSourceId
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .defaultMinSize(minHeight = 48.dp)
+              .clip(rowShape)
+              .background(if (isCursor) highlightBg else Color.Transparent, rowShape)
+              .border(
+                width = if (isCursor) 1.5.dp else 0.dp,
+                color =
+                  when {
+                    isCursor && isMacOs -> Color.White
+                    isCursor -> colors.borderFocus
+                    else -> Color.Transparent
+                  },
+                shape = rowShape,
+              )
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                  selectedIndex = idx
+                  latestOnSelectSource(source)
+                  latestOnDismiss()
+                },
+              )
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("carousel_source_item_${source.id}"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Text(
+            text = source.label,
+            color = if (isCursor) activeText else idleText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (isCursor || isCurrentSource) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          if (isCurrentSource) {
+            Icon(
+              imageVector = Icons.Rounded.Check,
+              contentDescription = "Выбранный источник",
+              tint = if (isCursor && isMacOs) Color(0xFF0284C7) else accentTint,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun TopPillTab(
   label: String,
   selected: Boolean,
@@ -781,6 +976,7 @@ fun HomeDashboardContent(
   onRunYandexScenario: (YandexScenario) -> Unit = {},
   onRefreshSystemStats: () -> Unit = {},
   onBoostTv: () -> Unit = {},
+  onOpenSourceMenu: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val pageSize = 6
@@ -1411,6 +1607,11 @@ fun HomeDashboardContent(
   }
 
   val activeLayoutIdNow = LocalViturLayoutTheme.current.layoutId
+  val canOpenSourceMenu =
+    state.activePreviewSources.size > 1 &&
+      !(previewApp?.isCamera ?: false) &&
+      !isCameraMode &&
+      !forceYandexHero
   if (activeLayoutIdNow == LayoutThemeId.CINEMA) {
     val isCompactMacOs = false
     MacOsHomeContent(
@@ -1459,6 +1660,8 @@ fun HomeDashboardContent(
       onRunYandexScenario = onRunYandexScenario,
       onRefreshSystemStats = onRefreshSystemStats,
       onBoostTv = onBoostTv,
+      canOpenSourceMenu = canOpenSourceMenu,
+      onOpenSourceMenu = onOpenSourceMenu,
       modifier = modifier,
     )
     return
@@ -1509,6 +1712,8 @@ fun HomeDashboardContent(
       onToggleYandexDevice = onToggleYandexDevice,
       onChangeYandexBrightness = onChangeYandexBrightness,
       onRunYandexScenario = onRunYandexScenario,
+      canOpenSourceMenu = canOpenSourceMenu,
+      onOpenSourceMenu = onOpenSourceMenu,
       modifier = modifier,
     )
     return
@@ -1872,6 +2077,8 @@ fun HomeDashboardContent(
                 onReturnToDock = onCarouselDownAction,
                 onHomeBack = triggerHomeBackReset,
                 onCarouselFocusChanged = onCarouselFocusChanged,
+                canOpenSourceMenu = canOpenSourceMenu,
+                onOpenSourceMenu = onOpenSourceMenu,
                 isCompact = isCompact,
               )
             }
@@ -2038,11 +2245,11 @@ fun HomeDashboardContent(
       when (layoutTheme.layoutId) {
         LayoutThemeId.STANDARD -> {
           headerSlot()
-          Spacer(modifier = Modifier.height(6.dp))
+          Spacer(modifier = Modifier.height(4.dp))
           heroSlot(Modifier.weight(1f))
-          Spacer(modifier = Modifier.height(8.dp))
+          Spacer(modifier = Modifier.height(6.dp))
           dockSlot()
-          Spacer(modifier = Modifier.height(8.dp))
+          Spacer(modifier = Modifier.height(6.dp))
           quickInputsSlot()
         }
         LayoutThemeId.CINEMA -> {
@@ -2074,13 +2281,15 @@ fun HomeDashboardContent(
         }
       }
 
-      Spacer(modifier = Modifier.height(6.dp))
+      if (layoutTheme.layoutId != LayoutThemeId.STANDARD) {
+        Spacer(modifier = Modifier.height(6.dp))
 
-      FooterHintRow(
-        currentPage = currentPage,
-        totalPages = totalPages,
-        onNextPage = onNextFooterPage,
-      )
+        FooterHintRow(
+          currentPage = currentPage,
+          totalPages = totalPages,
+          onNextPage = onNextFooterPage,
+        )
+      }
     }
   }
 }
@@ -2104,6 +2313,7 @@ private fun HeaderClockWeatherRow(
   val weatherSummary = "${weather.city} $tempSign${weather.temperatureCelsius}° ${weather.conditionText}"
   val sourceLabel =
     activePreviewSources.firstOrNull { it.id == activePreviewSourceId }?.label
+  val useInlineAppHeadline = !isYandexMode && !isCameraMode && !isPsStyle
   val headlineText =
     when {
       isYandexMode && isCameraMode -> "Камеры и Умный дом"
@@ -2111,10 +2321,17 @@ private fun HeaderClockWeatherRow(
       isCameraMode && isPsStyle -> activeCameraTitle?.takeIf { it.isNotBlank() } ?: "Камеры"
       isCameraMode -> "Camera"
       isPsStyle -> focusedApp?.title ?: "PlayStatoon"
-      else -> "Для тебя"
+      else -> focusedApp?.title ?: "Vitur TV"
+    }
+  val inlineSourceTail =
+    if (useInlineAppHeadline && focusedApp != null) {
+      sourceLabel?.takeIf { it.isNotBlank() } ?: focusedApp.categoryLabel.takeIf { it.isNotBlank() }
+    } else {
+      null
     }
   val subtitle =
     when {
+      useInlineAppHeadline -> ""
       isYandexMode && isCameraMode -> "Видеонаблюдение и управление устройствами"
       isYandexMode -> "Сценарии и устройства Яндекс на главном экране"
       isCameraMode && !activeCameraTitle.isNullOrBlank() ->
@@ -2126,9 +2343,7 @@ private fun HeaderClockWeatherRow(
         val tail = sourceLabel?.takeIf { it.isNotBlank() } ?: focusedApp.categoryLabel
         if (tail.isNotBlank()) "PLAYSTATOON • $tail" else "PLAYSTATOON"
       }
-      focusedApp.isCamera -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
-      !sourceLabel.isNullOrBlank() -> "${focusedApp.title} • $sourceLabel"
-      else -> "${focusedApp.title} • ${focusedApp.categoryLabel}"
+      else -> ""
     }
 
   Row(
@@ -2137,16 +2352,44 @@ private fun HeaderClockWeatherRow(
     verticalAlignment = Alignment.Bottom,
   ) {
     Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = headlineText,
-        color = colors.textPrimary,
-        style =
-          if (isCompact) MaterialTheme.typography.headlineMedium
-          else MaterialTheme.typography.headlineLarge,
-        fontWeight = if (isPsStyle) FontWeight.Bold else FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      if (useInlineAppHeadline && !inlineSourceTail.isNullOrBlank()) {
+        val annotatedHeadline =
+          remember(headlineText, inlineSourceTail, isCompact, colors.textPrimary, colors.textSecondary) {
+            buildAnnotatedString {
+              append(headlineText)
+              withStyle(
+                SpanStyle(
+                  color = colors.textSecondary.copy(alpha = 0.82f),
+                  fontSize = if (isCompact) 14.sp else 17.sp,
+                  fontWeight = FontWeight.Medium,
+                )
+              ) {
+                append("  •  $inlineSourceTail")
+              }
+            }
+          }
+        Text(
+          text = annotatedHeadline,
+          color = colors.textPrimary,
+          style =
+            if (isCompact) MaterialTheme.typography.headlineMedium
+            else MaterialTheme.typography.headlineLarge,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      } else {
+        Text(
+          text = headlineText,
+          color = colors.textPrimary,
+          style =
+            if (isCompact) MaterialTheme.typography.headlineMedium
+            else MaterialTheme.typography.headlineLarge,
+          fontWeight = if (isPsStyle) FontWeight.Bold else FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
       if (subtitle.isNotBlank()) {
         Text(
           text = subtitle,
@@ -3038,21 +3281,24 @@ private fun QuickInputsBar(
     ) {
       items(inputs.size, key = { inputs[it].id }) { idx ->
         val input = inputs[idx]
+        val isTvHdmi = input.actionKind == QuickActionKind.TV_INPUT
         QuickPillItem(
           icon = iconFor(input.iconType),
           title = input.title,
           subtitle = input.subtitle,
+          hideSubtitle = isTvHdmi,
+          isHdmiInput = isTvHdmi,
           isConnected = input.isConnected,
           instantFocus = isFastScrolling,
           onClick = { onHdmiClick(input) },
           onLongClick =
-            if (input.actionKind == QuickActionKind.TV_INPUT) {
+            if (isTvHdmi) {
               { onOpenHdmiConfig(input) }
             } else {
               null
             },
           modifier =
-            Modifier.width(150.dp)
+            Modifier.width(142.dp)
               .focusRequester(quickInputFocusRequesters[idx])
               .focusProperties {
                 canFocus = canFocusInputs
@@ -3069,7 +3315,7 @@ private fun QuickInputsBar(
           onAdjustVolume = onAdjustVolume,
           onStopVolumeAdjust = onStopVolumeAdjust,
           modifier =
-            Modifier.width(150.dp)
+            Modifier.width(142.dp)
               .focusRequester(quickInputFocusRequesters[volIdx])
               .focusProperties {
                 canFocus = canFocusInputs
@@ -3088,7 +3334,7 @@ private fun QuickInputsBar(
           instantFocus = isFastScrolling,
           onClick = onOpenWifiSettings,
           modifier =
-            Modifier.width(150.dp)
+            Modifier.width(142.dp)
               .focusRequester(quickInputFocusRequesters[wifiIdx])
               .focusProperties {
                 canFocus = canFocusInputs
@@ -3102,18 +3348,21 @@ private fun QuickInputsBar(
   } else {
     Row(
       modifier = Modifier.fillMaxWidth().focusGroup().then(keyUpBubbleModifier),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       inputs.forEachIndexed { idx, input ->
+        val isTvHdmi = input.actionKind == QuickActionKind.TV_INPUT
         QuickPillItem(
           icon = iconFor(input.iconType),
           title = input.title,
           subtitle = input.subtitle,
+          hideSubtitle = isTvHdmi,
+          isHdmiInput = isTvHdmi,
           isConnected = input.isConnected,
           instantFocus = isFastScrolling,
           onClick = { onHdmiClick(input) },
           onLongClick =
-            if (input.actionKind == QuickActionKind.TV_INPUT) {
+            if (isTvHdmi) {
               { onOpenHdmiConfig(input) }
             } else {
               null
@@ -3298,23 +3547,17 @@ private fun VolumeQuickPillItem(
     }
   }
 
+  val visualHeight =
+    when {
+      isPsTallCard -> 76.dp
+      isMacOsSlim -> 36.dp
+      else -> 38.dp
+    }
+
   Box(
     modifier =
       modifier
-        .height(
-          when {
-            isPsTallCard -> 76.dp
-            isMacOsSlim -> 40.dp
-            else -> layoutTheme.pillHeight
-          }
-        )
-        .graphicsLayer {
-          val s = 1f + (if (isVolumeEditMode) 0.04f else 0.02f) * focusProgressState.value
-          scaleX = s
-          scaleY = s
-        }
-        .background(basePillBg, pillShape)
-        .border(width = 1.dp, color = baseBorderColor, shape = pillShape)
+        .height(if (isPsTallCard) 76.dp else 48.dp)
         .focusProperties {
           if (isVolumeEditMode) {
             left = FocusRequester.Cancel
@@ -3412,74 +3655,93 @@ private fun VolumeQuickPillItem(
             }
           },
         ),
+    contentAlignment = Alignment.Center,
   ) {
-    // Clip inside graphicsLayer so volume fill scaling uses zero offscreen saveLayer passes
     Box(
       modifier =
-        Modifier.fillMaxSize()
+        Modifier.fillMaxWidth()
+          .height(visualHeight)
           .graphicsLayer {
-            clip = true
-            shape = pillShape
+            val s = 1f + (if (isVolumeEditMode) 0.04f else 0.02f) * focusProgressState.value
+            scaleX = s
+            scaleY = s
           }
+          .background(basePillBg, pillShape)
+          .border(width = 1.dp, color = baseBorderColor, shape = pillShape),
     ) {
-      Spacer(
+      // Clip inside graphicsLayer so volume fill scaling uses zero offscreen saveLayer passes
+      Box(
         modifier =
           Modifier.fillMaxSize()
             .graphicsLayer {
-              scaleX = fillFractionState.value.coerceIn(0f, 1f)
-              transformOrigin = TransformOrigin(0f, 0.5f)
+              clip = true
+              shape = pillShape
             }
-            .background(fillBrush)
-      )
-    }
+      ) {
+        Spacer(
+          modifier =
+            Modifier.fillMaxSize()
+              .graphicsLayer {
+                scaleX = fillFractionState.value.coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin(0f, 0.5f)
+              }
+              .background(fillBrush)
+        )
+      }
 
-    FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
-      cornerRadius = pillCorner,
-      smallCornerRadius = pillSmallCorner,
-      accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
-      borderColor = focusBorderColor,
-      borderWidth = focusBorderWidth,
-      focusFillColor = Color.White.copy(alpha = 0.08f),
-      outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
-    )
-
-    Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = volumeIcon,
-        contentDescription = "Громкость $volumePercent%",
-        tint = if (isVolumeEditMode || volumePercent > 0) colors.glowAccent else colors.textSecondary,
-        modifier = Modifier.size(18.dp),
+      FocusHighlightOverlay(
+        focusProgressState = focusProgressState,
+        cornerRadius = pillCorner,
+        smallCornerRadius = pillSmallCorner,
+        accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
+        borderColor = focusBorderColor,
+        borderWidth = focusBorderWidth,
+        focusFillColor = Color.White.copy(alpha = 0.08f),
+        outerHaloColor = if (isPsStyle) Color(0x6693C5FD) else null,
       )
-      Spacer(modifier = Modifier.width(8.dp))
-      Column {
+
+      Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(24.dp)
+              .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(7.dp)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = volumeIcon,
+            contentDescription = "Громкость $volumePercent%",
+            tint = if (isVolumeEditMode || volumePercent > 0) colors.glowAccent else colors.textSecondary,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
           text = "Громкость",
           color = colors.textPrimary,
-          style = MaterialTheme.typography.bodyMedium,
+          style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
         )
         Text(
           text = if (isVolumeEditMode) "◀ $volumePercent% ▶" else "$volumePercent%",
           color = if (isVolumeEditMode) Color.White else colors.glowAccent,
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = if (isVolumeEditMode) FontWeight.Bold else FontWeight.Medium,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
           maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
         )
       }
-    }
 
-    NewYearSnowCap(
-      cornerRadius = pillCorner,
-      seed = 501,
-      modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
-    )
+      NewYearSnowCap(
+        cornerRadius = pillCorner,
+        seed = 501,
+        modifier = Modifier.fillMaxWidth().height(9.dp).align(Alignment.TopCenter),
+      )
+    }
   }
 }
 
@@ -3489,6 +3751,8 @@ private fun QuickPillItem(
   icon: ImageVector,
   title: String,
   subtitle: String,
+  hideSubtitle: Boolean = false,
+  isHdmiInput: Boolean = false,
   isConnected: Boolean,
   instantFocus: Boolean = false,
   onClick: () -> Unit,
@@ -3528,33 +3792,35 @@ private fun QuickPillItem(
     }
   val isPsStyle = layoutTheme.isPlayStationStyle
   val isMacOsStyle = layoutTheme.isMacOsStyle
-  val glassBg =
+  val hdmiConnectedGlow = isHdmiInput && isConnected
+  val connectedAccent = Color(0xFF34D399)
+  val glassBgBase =
     when {
       isMacOsStyle -> Color(0x8C121622)
       isPsStyle -> Color(0xA6111B2E)
       else -> colors.surfaceGlass
     }
+  val glassBg =
+    if (hdmiConnectedGlow) lerp(glassBgBase, Color(0xFF065F46), 0.34f) else glassBgBase
   val subtleBorder =
-    if (isPsStyle || isMacOsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+    when {
+      hdmiConnectedGlow -> connectedAccent.copy(alpha = 0.88f)
+      isPsStyle || isMacOsStyle -> Color.White.copy(alpha = 0.14f)
+      else -> colors.borderSubtle
+    }
+  val subtleBorderWidth = if (hdmiConnectedGlow) 1.8.dp else 1.dp
   val focusBorder = if (isPsStyle || isMacOsStyle) Color.White else colors.borderFocus
+  val visualHeight =
+    when {
+      isPsTallCard -> 76.dp
+      isMacOsSlim -> 36.dp
+      else -> 38.dp
+    }
 
   Box(
     modifier =
       modifier
-        .height(
-          when {
-            isPsTallCard -> 76.dp
-            isMacOsSlim -> 40.dp
-            else -> layoutTheme.pillHeight
-          }
-        )
-        .graphicsLayer {
-          val s = 1f + 0.02f * focusProgressState.value
-          scaleX = s
-          scaleY = s
-        }
-        .background(glassBg, pillShape)
-        .border(width = 1.dp, color = subtleBorder, shape = pillShape)
+        .height(if (isPsTallCard) 76.dp else 48.dp)
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) {
@@ -3632,13 +3898,30 @@ private fun QuickPillItem(
           onClick = onClick,
           onLongClick = onLongClick,
         ),
+    contentAlignment = Alignment.Center,
   ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(visualHeight)
+          .graphicsLayer {
+            val s = 1f + 0.02f * focusProgressState.value
+            scaleX = s
+            scaleY = s
+          }
+          .background(glassBg, pillShape)
+          .border(width = subtleBorderWidth, color = subtleBorder, shape = pillShape),
+    ) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = pillCorner,
         smallCornerRadius = pillSmallCorner,
-        accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
+        accentColor =
+          when {
+            isPsStyle -> Color(0xFFDBEAFE)
+            hdmiConnectedGlow -> connectedAccent
+            else -> colors.glowAccent
+          },
         borderColor = focusBorder,
         borderWidth = if (isPsStyle) 2.5.dp else layoutTheme.focusBorderWidth,
         focusFillColor = Color.White.copy(alpha = 0.08f),
@@ -3651,12 +3934,26 @@ private fun QuickPillItem(
           verticalArrangement = Arrangement.SpaceBetween,
           horizontalAlignment = Alignment.Start,
         ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = if (isConnected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.size(22.dp),
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = icon,
+              contentDescription = title,
+              tint =
+                when {
+                  hdmiConnectedGlow -> connectedAccent
+                  isConnected -> Color(0xFF93C5FD)
+                  else -> Color.White.copy(alpha = 0.85f)
+                },
+              modifier = Modifier.size(22.dp),
+            )
+            if (hdmiConnectedGlow) {
+              Box(modifier = Modifier.size(7.dp).background(connectedAccent, CircleShape))
+            }
+          }
           Column {
             Text(
               text = title,
@@ -3666,40 +3963,10 @@ private fun QuickPillItem(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            Text(
-              text = subtitle,
-              color = if (isConnected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.58f),
-              style = MaterialTheme.typography.labelSmall,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-      } else {
-        Row(
-          modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = if (isConnected) colors.glowAccent else colors.textSecondary,
-            modifier = Modifier.size(if (isMacOsSlim) 16.dp else 18.dp),
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Column {
-            Text(
-              text = title,
-              color = colors.textPrimary,
-              style = if (isMacOsSlim) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (!isMacOsSlim) {
+            if (!hideSubtitle && subtitle.isNotBlank()) {
               Text(
                 text = subtitle,
-                color = if (isConnected) colors.glowAccent else colors.textMuted,
+                color = if (isConnected) Color(0xFF93C5FD) else Color.White.copy(alpha = 0.58f),
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -3707,12 +3974,76 @@ private fun QuickPillItem(
             }
           }
         }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier =
+              Modifier.size(24.dp)
+                .background(
+                  color =
+                    when {
+                      hdmiConnectedGlow -> connectedAccent.copy(alpha = 0.20f)
+                      else -> Color.White.copy(alpha = 0.08f)
+                    },
+                  shape = RoundedCornerShape(7.dp),
+                ),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = icon,
+              contentDescription = title,
+              tint =
+                when {
+                  hdmiConnectedGlow -> connectedAccent
+                  isConnected -> colors.glowAccent
+                  else -> colors.textSecondary
+                },
+              modifier = Modifier.size(15.dp),
+            )
+          }
+          Spacer(modifier = Modifier.width(8.dp))
+          if (hideSubtitle || subtitle.isBlank() || isMacOsSlim) {
+            Text(
+              text = title,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            if (hdmiConnectedGlow) {
+              Spacer(modifier = Modifier.width(6.dp))
+              Box(modifier = Modifier.size(6.dp).background(connectedAccent, CircleShape))
+            }
+          } else {
+            Text(
+              text = title,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = subtitle,
+              color = if (isConnected) colors.glowAccent else colors.textMuted,
+              style = MaterialTheme.typography.labelSmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
       }
 
       NewYearSnowCap(
         cornerRadius = pillCorner,
         seed = title.hashCode(),
-        modifier = Modifier.fillMaxWidth().height(11.dp).align(Alignment.TopCenter),
+        modifier = Modifier.fillMaxWidth().height(9.dp).align(Alignment.TopCenter),
       )
     }
   }

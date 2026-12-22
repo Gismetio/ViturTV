@@ -86,17 +86,7 @@ data class PreviewItem(
   val accentStartHex: Long,
   val accentEndHex: Long,
   val artKind: PreviewArtKind = PreviewArtKind.GENERIC,
-  val durationMillis: Long = 0L,
-  val playbackPositionMillis: Long = 0L,
-) {
-  val watchProgressFraction: Float
-    get() =
-      if (durationMillis > 0L && playbackPositionMillis > 0L) {
-        (playbackPositionMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
-      } else {
-        0f
-      }
-}
+)
 
 @Immutable
 data class HdmiInputItem(

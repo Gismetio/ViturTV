@@ -112,6 +112,7 @@ import com.example.ui.components.MacOsWallpaperBackdrop
 import com.example.ui.components.PlayStatoonHeroBackdrop
 import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.CarouselSettingsDialog
+import com.example.ui.components.CarouselSourceMenuOverlay
 import com.example.ui.components.FullscreenCameraOverlay
 import com.example.ui.components.FullscreenPreviewOverlay
 import com.example.ui.components.HdmiInputConfigDialog
@@ -320,6 +321,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   val appsTabFocusRequester = remember { FocusRequester() }
   val settingsButtonFocusRequester = remember { FocusRequester() }
   var isSettingsMenuOpen by remember { mutableStateOf(false) }
+  var isCarouselSourceMenuOpen by remember { mutableStateOf(false) }
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
 
   val anyDialogOpen =
@@ -341,6 +343,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   LaunchedEffect(state.homeResetTick, anyDialogOpen) {
     if (state.homeResetTick > 0 || anyDialogOpen) {
       isSettingsMenuOpen = false
+      isCarouselSourceMenuOpen = false
     }
   }
 
@@ -504,6 +507,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           val animateLiveOrbs =
             state.activeTab == LauncherTab.HOME &&
               !isSettingsMenuOpen &&
+              !isCarouselSourceMenuOpen &&
               !state.isSettingsOpen &&
               !state.isWeatherSettingsOpen &&
               !state.isCarouselSettingsOpen &&
@@ -590,13 +594,23 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           settingsButtonFocusRequester = settingsButtonFocusRequester,
           onSelectTab = {
             isSettingsMenuOpen = false
+            isCarouselSourceMenuOpen = false
             viewModel.selectTab(it)
           },
           onMoveDownToCarousel = moveDownToCarouselCallback,
-          onToggleSettingsMenu = { isSettingsMenuOpen = !isSettingsMenuOpen },
+          onToggleSettingsMenu = {
+            isCarouselSourceMenuOpen = false
+            isSettingsMenuOpen = !isSettingsMenuOpen
+          },
         )
 
-        BackHandler(enabled = state.activeTab == LauncherTab.HOME && !isSettingsMenuOpen && !anyDialogOpen) {
+        BackHandler(
+          enabled =
+            state.activeTab == LauncherTab.HOME &&
+              !isSettingsMenuOpen &&
+              !isCarouselSourceMenuOpen &&
+              !anyDialogOpen
+        ) {
           viewModel.resetHomeToFirstFavorite()
         }
 
@@ -607,7 +621,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                 state = state,
                 appsTabFocusRequester = appsTabFocusRequester,
                 returnFromTopBarTick = returnFromTopBarTick,
-                isExternalOverlayOpen = isSettingsMenuOpen,
+                isExternalOverlayOpen = isSettingsMenuOpen || isCarouselSourceMenuOpen,
                 onAppFocused = viewModel::onAppFocused,
                 onAppActivated = viewModel::onAppActivated,
                 onOpenTileConfig = viewModel::openTileConfig,
@@ -634,6 +648,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                 onRunYandexScenario = viewModel::runYandexScenario,
                 onRefreshSystemStats = viewModel::refreshHomeSystemStats,
                 onBoostTv = viewModel::boostTvFromHome,
+                onOpenSourceMenu = {
+                  if (state.activePreviewSources.size > 1) {
+                    isCarouselSourceMenuOpen = true
+                  }
+                },
               )
             }
             LauncherTab.APPS -> {
@@ -943,6 +962,22 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           },
           modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         )
+      }
+
+      if (isCarouselSourceMenuOpen && state.activeTab == LauncherTab.HOME) {
+        val targetApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+        if (targetApp != null && state.activePreviewSources.size > 1) {
+          CarouselSourceMenuOverlay(
+            appTitle = targetApp.title,
+            sources = state.activePreviewSources,
+            activeSourceId = state.activePreviewSourceId,
+            onSelectSource = { source -> viewModel.setAppPreviewSource(targetApp, source) },
+            onDismiss = { isCarouselSourceMenuOpen = false },
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+          )
+        } else {
+          isCarouselSourceMenuOpen = false
+        }
       }
 
       if (state.diagnostics.isOpen) {
