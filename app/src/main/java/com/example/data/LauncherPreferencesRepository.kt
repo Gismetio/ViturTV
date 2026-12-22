@@ -441,6 +441,33 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun applyRefreshedCategoryWallpapers(
+    categoryId: String,
+    newPool: List<String>,
+    updatedSeenUrls: List<String>,
+  ) {
+    val cleanId = categoryId.trim().ifEmpty { return }
+    context.launcherDataStore.edit { prefs ->
+      val currentPools =
+        prefs[Keys.MACOS_RANDOM_WALLPAPER_POOLS_JSON]?.let(::decodeStringListMap)?.toMutableMap()
+          ?: mutableMapOf()
+      currentPools[cleanId] = newPool
+      prefs[Keys.MACOS_RANDOM_WALLPAPER_POOLS_JSON] = encodeStringListMap(currentPools)
+
+      val currentSelected =
+        prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON]?.let(::decodeStringSetMap)?.toMutableMap()
+      if (currentSelected != null && currentSelected.remove(cleanId) != null) {
+        if (currentSelected.isEmpty()) {
+          prefs.remove(Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON)
+        } else {
+          prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON] = encodeStringSetMap(currentSelected)
+        }
+      }
+
+      prefs[Keys.MACOS_RANDOM_WALLPAPER_SEEN_JSON] = encodeStringList(updatedSeenUrls.takeLast(600))
+    }
+  }
+
   suspend fun updateShowFpsCounter(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_FPS_COUNTER] = enabled }
   }

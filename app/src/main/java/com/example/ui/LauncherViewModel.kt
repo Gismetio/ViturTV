@@ -2399,6 +2399,53 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun refreshRandomWallpaperCategory(categoryId: String) {
+    if (isRefreshingRandomWallpapers.value) return
+    val category =
+      com.example.model.MacOsRandomWallpaperCategory.contentCategories.firstOrNull {
+        it.id == categoryId
+      } ?: return
+    viewModelScope.launch {
+      isRefreshingRandomWallpapers.value = true
+      try {
+        val currentPools = settingsFlow.value.macOsRandomWallpaperPools
+        val existingCategoryUrls =
+          com.example.model.RandomWallpaperCatalog.urlsForCategory(category, currentPools)
+        val priorSeen = prefsRepo.getMacOsRandomWallpaperSeenUrls()
+        val excluded = LinkedHashSet<String>(existingCategoryUrls.size + priorSeen.size)
+        excluded.addAll(existingCategoryUrls)
+        excluded.addAll(priorSeen)
+
+        val freshPool =
+          com.example.model.RandomWallpaperRefreshService.fetchFreshPoolForCategory(
+            category = category,
+            excludedUrls = excluded,
+          )
+        if (freshPool == null || freshPool.isEmpty()) {
+          showBanner("Не удалось обновить «${category.label}» — проверьте подключение к интернету")
+          return@launch
+        }
+
+        val updatedSeen = LinkedHashSet<String>(priorSeen)
+        updatedSeen.addAll(existingCategoryUrls)
+        updatedSeen.addAll(freshPool)
+
+        prefsRepo.applyRefreshedCategoryWallpapers(
+          categoryId = category.id,
+          newPool = freshPool,
+          updatedSeenUrls = updatedSeen.toList(),
+        )
+        com.example.ui.components.clearRandomWallpaperMemoryCache()
+        prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.AMBIENT.id)
+        randomWallpaperRefreshTick.value++
+        scheduleSnapshotPersist()
+        showBanner("Категория «${category.label}» обновлена (${freshPool.size} новых фото)")
+      } finally {
+        isRefreshingRandomWallpapers.value = false
+      }
+    }
+  }
+
   fun playNavSound(event: NavSoundEvent) {
     val s = settingsFlow.value
     navSoundManager.play(
@@ -2420,7 +2467,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun openNetworkDiagnostics() {
-    closeSystemMonitor()
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false
@@ -2447,125 +2493,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         liveSpeedMbps = null,
         phaseLabel = "",
       )
-  }
-
-  fun openSystemMonitor() {
-    closeNetworkDiagnostics()
-    isSettingsOpen.value = false
-    isWeatherSettingsOpen.value = false
-    isCameraSettingsOpen.value = false
-    isAppearanceOpen.value = false
-    isThemesOpen.value = false
-    isWallpaperOpen.value = false
-    systemMonitorState.value =
-      SystemMonitorState(
-        isOpen = true,
-        snapshot = systemMonitorState.value.snapshot,
-        lastUpdatedLabel = systemMonitorState.value.lastUpdatedLabel,
-      )
-    refreshSystemMonitor()
-  }
-
-  fun closeSystemMonitor() {
-    systemMonitorJob?.cancel()
-    systemMonitorJob = null
-    if (systemMonitorState.value.isOpen) {
-      systemMonitorState.value =
-        systemMonitorState.value.copy(
-          isOpen = false,
-          isCleaningRam = false,
-          isClearingCovers = false,
-        )
-    }
-  }
-
-  fun refreshSystemMonitor() {
-    val current = systemMonitorState.value
-    if (!current.isOpen || current.isCleaningRam || current.isClearingCovers) return
-    if (systemMonitorJob?.isActive == true) return
-    systemMonitorJob =
-      viewModelScope.launch {
-        val snap = withContext(Dispatchers.IO) { systemMonitorService.readSnapshot() }
-        if (systemMonitorState.value.isOpen) {
-          systemMonitorState.value =
-            systemMonitorState.value.copy(
-              snapshot = snap,
-              lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
-            )
-        }
-      }
-  }
-
-  fun freeBackgroundRam() {
-    val current = systemMonitorState.value
-    if (current.isCleaningRam || current.isClearingCovers) return
-    systemMonitorJob?.cancel()
-    systemMonitorState.value =
-      current.copy(isCleaningRam = true, lastResultMessage = null, lastResultIsWarning = false)
-    systemMonitorJob =
-      viewModelScope.launch {
-        val result = systemMonitorService.freeBackgroundRam(includeCacheSizesInResult = true)
-        val totalFreed = result.freedBytes + result.cleanedTempBytes
-        val freedLabel = SystemMonitorService.formatBytesAsMb(totalFreed)
-        val availAfter = SystemMonitorService.formatMbSmart(result.snapshot.availRamMb)
-        val detailSuffix =
-          if (result.usedUsageStats && result.recentActiveCount > 0) {
-            " • активных фоновых: ${result.recentActiveCount}"
-          } else {
-            " • выгружено прил.: ${result.killedTargetsCount}"
-          }
-        val message =
-          if (totalFreed > 0L) {
-            "Освобождено $freedLabel • свободно $availAfter$detailSuffix"
-          } else {
-            "Память оптимизирована • свободно $availAfter$detailSuffix"
-          }
-        systemMonitorState.value =
-          systemMonitorState.value.copy(
-            snapshot = result.snapshot,
-            isCleaningRam = false,
-            lastResultMessage = message,
-            lastResultIsWarning = false,
-            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
-          )
-        scheduleSnapshotPersist()
-      }
-  }
-
-  fun openUsageAccessSettings() {
-    if (!systemMonitorService.openUsageAccessSettings()) {
-      showBanner("Откройте настройки Android TV → Приложения → Специальный доступ → Доступ к данным об использовании")
-    }
-  }
-
-  fun clearCoverCacheKeepIcons() {
-    val current = systemMonitorState.value
-    if (current.isCleaningRam || current.isClearingCovers) return
-    systemMonitorJob?.cancel()
-    systemMonitorState.value =
-      current.copy(isClearingCovers = true, lastResultMessage = null, lastResultIsWarning = false)
-    systemMonitorJob =
-      viewModelScope.launch {
-        val result =
-          systemMonitorService.clearCoverCacheKeepIcons {
-            appRepo.clearPreviewCache()
-          }
-        val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
-        val message =
-          if (result.freedBytes > 0L) {
-            "Кэш обложек очищен: освобождено $freedLabel • Иконки сохранены"
-          } else {
-            "Кэш обложек уже пуст • Иконки сохранены"
-          }
-        systemMonitorState.value =
-          systemMonitorState.value.copy(
-            snapshot = result.snapshot,
-            isClearingCovers = false,
-            lastResultMessage = message,
-            lastResultIsWarning = false,
-            lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
-          )
-      }
   }
 
   fun refreshHomeSystemStats() {
@@ -2611,7 +2538,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun openYandexSmartHome() {
     closeNetworkDiagnostics()
-    closeSystemMonitor()
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
     isCameraSettingsOpen.value = false

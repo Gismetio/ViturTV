@@ -127,7 +127,6 @@ import com.example.ui.components.ScreensaverOverlay
 import com.example.ui.components.ScreensaverSettingsDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SettingsMenuOverlay
-import com.example.ui.components.SystemMonitorDialog
 import com.example.ui.components.WallpaperDialog
 import com.example.ui.components.YandexSmartHomeDialog
 import com.example.ui.theme.LocalIsRandomWallpaperActive
@@ -353,6 +352,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   var isSettingsMenuOpen by remember { mutableStateOf(false) }
   var isScreensaverSettingsOpen by remember { mutableStateOf(false) }
   var isScreensaverActive by remember { mutableStateOf(false) }
+  var returnToScreensaverSettingsAfterPreview by remember { mutableStateOf(false) }
   var isCarouselSourceMenuOpen by remember { mutableStateOf(false) }
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
   val hostActivity = context as? MainActivity
@@ -369,7 +369,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.isAppearanceOpen ||
       state.isAboutOpen ||
       state.diagnostics.isOpen ||
-      state.systemMonitor.isOpen ||
       state.yandexSmartHome.isOpen ||
       isScreensaverSettingsOpen ||
       isScreensaverActive ||
@@ -380,6 +379,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     hostActivity?.onDismissScreensaverRequest = {
       isScreensaverActive = false
       hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+      if (returnToScreensaverSettingsAfterPreview) {
+        returnToScreensaverSettingsAfterPreview = false
+        isScreensaverSettingsOpen = true
+      }
     }
     onDispose {
       if (hostActivity != null && !isScreensaverActive) {
@@ -616,7 +619,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
               !state.isThemesOpen &&
               !state.isAboutOpen &&
               !state.diagnostics.isOpen &&
-              !state.systemMonitor.isOpen &&
               !state.yandexSmartHome.isOpen &&
               !state.isCameraFullscreen &&
               state.fullscreenPreview == null
@@ -1039,6 +1041,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onSaveCategorySelection = viewModel::setMacOsRandomWallpaperSelection,
           onSaveAutoCategorySelections = viewModel::saveAutoRandomWallpaperSelections,
           onRefreshRandomWallpapers = viewModel::refreshAllRandomWallpapers,
+          onRefreshCategory = viewModel::refreshRandomWallpaperCategory,
           onDismiss = viewModel::closeWallpaperSettings,
         )
       }
@@ -1077,10 +1080,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenNetworkDiagnostics = {
             wasSettingsDialogOpen = true
             viewModel.openNetworkDiagnostics()
-          },
-          onOpenSystemMonitor = {
-            wasSettingsDialogOpen = true
-            viewModel.openSystemMonitor()
           },
           onOpenYandexSmartHome = {
             wasSettingsDialogOpen = true
@@ -1132,17 +1131,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
       }
 
-      if (state.systemMonitor.isOpen) {
-        SystemMonitorDialog(
-          state = state.systemMonitor,
-          onRefresh = viewModel::refreshSystemMonitor,
-          onFreeRam = viewModel::freeBackgroundRam,
-          onClearCovers = viewModel::clearCoverCacheKeepIcons,
-          onOpenUsageAccess = viewModel::openUsageAccessSettings,
-          onDismiss = viewModel::closeSystemMonitor,
-        )
-      }
-
       if (state.yandexSmartHome.isOpen) {
         YandexSmartHomeDialog(
           state = state.yandexSmartHome,
@@ -1173,9 +1161,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onToggleShowClockWeather = viewModel::setScreensaverShowClockWeather,
           onStartNow = {
             isScreensaverSettingsOpen = false
+            returnToScreensaverSettingsAfterPreview = true
             isScreensaverActive = true
           },
-          onDismiss = { isScreensaverSettingsOpen = false },
+          onDismiss = {
+            returnToScreensaverSettingsAfterPreview = false
+            isScreensaverSettingsOpen = false
+          },
         )
       }
 
@@ -1190,6 +1182,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onDismiss = {
             isScreensaverActive = false
             hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+            if (returnToScreensaverSettingsAfterPreview) {
+              returnToScreensaverSettingsAfterPreview = false
+              isScreensaverSettingsOpen = true
+            }
           },
         )
       }

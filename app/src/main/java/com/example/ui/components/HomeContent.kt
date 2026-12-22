@@ -302,7 +302,6 @@ fun SettingsMenuOverlay(
   onOpenThemes: () -> Unit,
   onOpenWallpaper: () -> Unit,
   onOpenNetworkDiagnostics: () -> Unit,
-  onOpenSystemMonitor: () -> Unit,
   onOpenYandexSmartHome: () -> Unit,
   onOpenAppearance: () -> Unit,
   onOpenSystemSettings: () -> Unit,
@@ -343,7 +342,6 @@ fun SettingsMenuOverlay(
       onOpenCarouselSettings,
       onOpenThemes,
       onOpenWallpaper,
-      onOpenSystemMonitor,
       onOpenYandexSmartHome,
       onOpenAppearance,
       onOpenSystemSettings,
@@ -364,7 +362,6 @@ fun SettingsMenuOverlay(
             SettingsMenuEntry("menu_weather_settings", Icons.Rounded.WbSunny, "Погода", onClick = onOpenWeatherSettings),
             SettingsMenuEntry("menu_screensaver_settings", Icons.Rounded.Wallpaper, "Скринсейвер", onClick = onOpenScreensaverSettings),
             SettingsMenuEntry("menu_carousel_settings", Icons.Rounded.ViewCarousel, "Карусель", onClick = onOpenCarouselSettings),
-            SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Чистка ТВ", onClick = onOpenSystemMonitor),
             SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
           )
         SettingsSubmenu.APPEARANCE ->
@@ -1054,7 +1051,6 @@ fun HomeDashboardContent(
       state.isWallpaperOpen ||
       state.isAboutOpen ||
       state.diagnostics.isOpen ||
-      state.systemMonitor.isOpen ||
       state.yandexSmartHome.isOpen ||
       state.isAddTileDialogOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle

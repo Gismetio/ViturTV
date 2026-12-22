@@ -97,6 +97,7 @@ fun WallpaperDialog(
   onSaveCategorySelection: (String, Set<String>) -> Unit = { _, _ -> },
   onSaveAutoCategorySelections: (Map<String, Set<String>>) -> Unit = {},
   onRefreshRandomWallpapers: () -> Unit = {},
+  onRefreshCategory: (String) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -122,6 +123,8 @@ fun WallpaperDialog(
       initialSelectedUrls = selectedUrlsByCategory[activeGallery.id],
       selectedUrlsByCategory = selectedUrlsByCategory,
       customPoolsByCategory = customPoolsByCategory,
+      isRefreshing = isRefreshingRandomWallpapers,
+      onRefreshCategory = onRefreshCategory,
       onSave = { selectedSet ->
         onSaveCategorySelection(activeGallery.id, selectedSet)
       },
@@ -592,10 +595,12 @@ private fun LiveWallpaperPresetCard(
 }
 
 @Composable
-private fun WallpaperHoldRefreshButton(
+internal fun WallpaperHoldRefreshButton(
   isRefreshing: Boolean,
   onRefreshConfirmed: () -> Unit,
   modifier: Modifier = Modifier,
+  label: String = "Обновить (5с)",
+  compact: Boolean = false,
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
@@ -630,16 +635,18 @@ private fun WallpaperHoldRefreshButton(
       }
   }
 
-  val shape = remember { RoundedCornerShape(14.dp) }
+  val shape = remember(compact) { RoundedCornerShape(if (compact) 10.dp else 14.dp) }
   val bgColor =
     when {
       active -> Color(0xFFEEF2F7)
+      compact -> Color.White.copy(alpha = 0.09f)
       else -> Color(0xFF1F2736)
     }
   val borderColor =
     when {
       holding -> colors.glowAccent
       active -> Color.White
+      compact -> Color.White.copy(alpha = 0.20f)
       else -> Color.White.copy(alpha = 0.18f)
     }
   val contentColor = if (active) Color(0xFF0F172A) else Color.White
@@ -647,10 +654,7 @@ private fun WallpaperHoldRefreshButton(
   Box(
     modifier =
       modifier
-        .defaultMinSize(minWidth = 148.dp, minHeight = 48.dp)
-        .clip(shape)
-        .background(bgColor, shape)
-        .border(if (active || holding) 2.dp else 1.dp, borderColor, shape)
+        .defaultMinSize(minWidth = if (compact) 128.dp else 148.dp, minHeight = 48.dp)
         .onFocusChanged {
           isFocused = it.isFocused
           if (!it.isFocused) cancelHold()
@@ -700,45 +704,52 @@ private fun WallpaperHoldRefreshButton(
         ),
     contentAlignment = Alignment.Center,
   ) {
-    if (holdProgress.value > 0f) {
-      Box(
-        modifier =
-          Modifier.matchParentSize(),
+    Box(
+      modifier =
+        Modifier
+          .then(if (compact) Modifier.height(34.dp) else Modifier.height(48.dp))
+          .clip(shape)
+          .background(bgColor, shape)
+          .border(if (active || holding) if (compact) 1.5.dp else 2.dp else 1.dp, borderColor, shape),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (holdProgress.value > 0f) {
+        Box(modifier = Modifier.matchParentSize()) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth(holdProgress.value.coerceIn(0f, 1f))
+                .height(if (compact) 34.dp else 48.dp)
+                .background(
+                  if (active) colors.glowAccent.copy(alpha = 0.35f)
+                  else colors.glowAccent.copy(alpha = 0.58f)
+                )
+          )
+        }
+      }
+      Row(
+        modifier = Modifier.padding(horizontal = if (compact) 11.dp else 14.dp, vertical = if (compact) 0.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
       ) {
-        Box(
-          modifier =
-            Modifier.fillMaxWidth(holdProgress.value.coerceIn(0f, 1f))
-              .height(48.dp)
-              .background(
-                if (active) colors.glowAccent.copy(alpha = 0.35f)
-                else colors.glowAccent.copy(alpha = 0.58f)
-              )
+        Icon(
+          imageVector = Icons.Rounded.Refresh,
+          contentDescription = "Удерживайте 5 секунд для обновления обоев",
+          tint = contentColor,
+          modifier = Modifier.size(if (compact) 15.dp else 18.dp),
+        )
+        Text(
+          text =
+            when {
+              isRefreshing -> "Обновляем..."
+              holding -> "Удерж. ${(holdProgress.value * 100).toInt()}%"
+              else -> label
+            },
+          color = contentColor,
+          style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
         )
       }
-    }
-    Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Icon(
-        imageVector = Icons.Rounded.Refresh,
-        contentDescription = "Удерживайте 5 секунд для обновления обоев",
-        tint = contentColor,
-        modifier = Modifier.size(18.dp),
-      )
-      Text(
-        text =
-          when {
-            isRefreshing -> "Обновляем..."
-            holding -> "Удерж. ${(holdProgress.value * 100).toInt()}%"
-            else -> "Обновить (5с)"
-          },
-        color = contentColor,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-      )
     }
   }
 }

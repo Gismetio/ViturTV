@@ -75,9 +75,44 @@ import com.example.model.PreviewArtKind
 import com.example.model.PreviewItem
 import com.example.ui.theme.ViturTheme
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+
+internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
+  val trimmed = rawUrl?.trim().orEmpty()
+  if (trimmed.isEmpty()) return null
+  val withScheme =
+    when {
+      trimmed.startsWith("//") -> "https:$trimmed"
+      else -> trimmed
+    }
+  val lower = withScheme.lowercase()
+  if (!lower.startsWith("http://") &&
+    !lower.startsWith("https://") &&
+    !lower.startsWith("content://") &&
+    !lower.startsWith("android.resource://") &&
+    !lower.startsWith("file://")
+  ) {
+    return null
+  }
+  if (lower.startsWith("http://")) {
+    val shouldUpgrade =
+      lower.contains("ivi.ru") ||
+        lower.contains("yandex.net") ||
+        lower.contains("kinopoisk") ||
+        lower.contains("ytimg.com") ||
+        lower.contains("okko.tv") ||
+        lower.contains("wink.ru") ||
+        lower.contains("more.tv")
+    if (shouldUpgrade) {
+      return "https://" + withScheme.substring(7)
+    }
+  }
+  return withScheme
+}
 
 object ViturImageLoader {
   @Volatile private var instance: ImageLoader? = null
@@ -89,8 +124,32 @@ object ViturImageLoader {
     instance?.let { return it }
     return synchronized(this) {
       val lowRam = AppIconDiskCache.isLowRamDevice(context)
+      val okHttp =
+        OkHttpClient.Builder()
+          .followRedirects(true)
+          .followSslRedirects(true)
+          .connectTimeout(8, TimeUnit.SECONDS)
+          .readTimeout(10, TimeUnit.SECONDS)
+          .addInterceptor { chain ->
+            val req = chain.request()
+            val host = req.url.host.lowercase()
+            val builder =
+              req.newBuilder()
+                .header(
+                  "User-Agent",
+                  "Mozilla/5.0 (Linux; Android 11; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                )
+                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            if (host.contains("ivi.ru")) {
+              builder.header("Referer", "https://www.ivi.ru/")
+              builder.header("Origin", "https://www.ivi.ru")
+            }
+            chain.proceed(builder.build())
+          }
+          .build()
       instance
         ?: ImageLoader.Builder(context.applicationContext)
+          .okHttpClient(okHttp)
           .fetcherDispatcher(Dispatchers.IO.limitedParallelism(2))
           .decoderDispatcher(Dispatchers.IO.limitedParallelism(1))
           .bitmapConfig(Bitmap.Config.RGB_565)
@@ -874,14 +933,19 @@ fun PreviewCardBackdrop(
 
   val context = LocalContext.current
   val colors = ViturTheme.colors
-  var useFallback by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
-  var allFailed by remember(preview.id, preview.imageUrl) { mutableStateOf(false) }
+  val normalizedPrimary = remember(preview.imageUrl) { normalizePreviewImageUrl(preview.imageUrl) }
+  val normalizedFallback = remember(preview.fallbackImageUrl) { normalizePreviewImageUrl(preview.fallbackImageUrl) }
+  var triedHttpsUpgrade by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
+  var useFallback by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
+  var allFailed by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
 
   val activeUrl =
     when {
       allFailed -> null
-      useFallback -> preview.fallbackImageUrl?.takeIf { it.isNotBlank() }
-      else -> preview.imageUrl?.takeIf { it.isNotBlank() } ?: preview.fallbackImageUrl?.takeIf { it.isNotBlank() }
+      useFallback -> normalizedFallback
+      triedHttpsUpgrade && normalizedPrimary?.startsWith("http://", ignoreCase = true) == true ->
+        "https://" + normalizedPrimary.substring(7)
+      else -> normalizedPrimary ?: normalizedFallback
     }
 
   val cachedImageBitmap =
@@ -931,7 +995,10 @@ fun PreviewCardBackdrop(
           ViturImageLoader.putPreviewBitmap(activeUrl, bmp)
         },
         onError = {
-          if (!useFallback && !preview.fallbackImageUrl.isNullOrBlank() && preview.fallbackImageUrl != activeUrl) {
+          val cur = activeUrl
+          if (!triedHttpsUpgrade && !useFallback && cur != null && cur.startsWith("http://", ignoreCase = true)) {
+            triedHttpsUpgrade = true
+          } else if (!useFallback && !normalizedFallback.isNullOrBlank() && normalizedFallback != cur) {
             useFallback = true
           } else {
             allFailed = true

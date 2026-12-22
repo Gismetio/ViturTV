@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,10 +58,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -94,7 +97,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private const val WALLPAPERS_PER_PAGE = 15
+private const val WALLPAPERS_PER_PAGE = 20
 
 private data class GalleryWallpaperEntry(
   val category: MacOsRandomWallpaperCategory,
@@ -102,12 +105,15 @@ private data class GalleryWallpaperEntry(
   val indexInCategory: Int,
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun RandomWallpaperGalleryDialog(
   category: MacOsRandomWallpaperCategory,
   initialSelectedUrls: Set<String>?,
   selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
   customPoolsByCategory: Map<String, List<String>> = emptyMap(),
+  isRefreshing: Boolean = false,
+  onRefreshCategory: (String) -> Unit = {},
   onSave: (Set<String>) -> Unit,
   onSaveAutoSelections: (Map<String, Set<String>>) -> Unit = {},
   onDismiss: () -> Unit,
@@ -189,9 +195,11 @@ fun RandomWallpaperGalleryDialog(
 
   val gridState = rememberLazyGridState()
   val tileRequesters = remember { List(WALLPAPERS_PER_PAGE) { FocusRequester() } }
+  val gridBridgeFocusRequester = remember { FocusRequester() }
   val categoryRequesters = remember(contentCategories.size) { List(contentCategories.size) { FocusRequester() } }
   var pendingFocusSlot by remember { mutableIntStateOf(-1) }
   var focusRequestTick by remember { mutableIntStateOf(0) }
+  var allowGridBridgeFocus by remember { mutableStateOf(false) }
   var didInitialFocus by remember { mutableStateOf(false) }
 
   LaunchedEffect(category.id) {
@@ -221,12 +229,16 @@ fun RandomWallpaperGalleryDialog(
           runCatching { tileRequesters[target].requestFocus() }
         }
       }
+      withFrameNanos {}
+      allowGridBridgeFocus = false
     }
   }
 
   fun requestPageWithFocus(targetPage: Int, slotInPage: Int) {
     val clamped = targetPage.coerceIn(0, totalPages - 1)
     if (clamped == safePage) return
+    allowGridBridgeFocus = true
+    runCatching { gridBridgeFocusRequester.requestFocus() }
     pendingFocusSlot = slotInPage
     currentPage = clamped
     focusRequestTick++
@@ -260,7 +272,7 @@ fun RandomWallpaperGalleryDialog(
       modifier =
         Modifier.widthIn(max = 1120.dp)
           .fillMaxWidth(0.95f)
-          .fillMaxHeight(0.92f)
+          .fillMaxHeight(0.95f)
           .longPressKeyReleaseShield()
           .testTag("wallpaper_gallery_dialog"),
       shape = RoundedCornerShape(24.dp),
@@ -305,10 +317,19 @@ fun RandomWallpaperGalleryDialog(
           Spacer(modifier = Modifier.width(12.dp))
 
           Row(
-            modifier = Modifier.focusGroup(),
+            modifier =
+              Modifier.focusGroup()
+                .focusProperties { canFocus = !allowGridBridgeFocus },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            WallpaperHoldRefreshButton(
+              isRefreshing = isRefreshing,
+              onRefreshConfirmed = { onRefreshCategory(activeCategory.id) },
+              label = "Обновить (5с)",
+              compact = true,
+              modifier = Modifier.testTag("wallpaper_gallery_refresh_${activeCategory.id}"),
+            )
             GalleryCompactActionButton(
               icon = Icons.Rounded.DoneAll,
               label = "Все",
@@ -346,16 +367,32 @@ fun RandomWallpaperGalleryDialog(
 
         HorizontalDivider(color = colors.borderSubtle)
 
-        // Paginated Grid (Strictly max 15 wallpapers per page) + Right-Center Vertical Dot Indicator
+        // Paginated Grid (5x4 = max 20 wallpapers per page) + Right-Center Vertical Dot Indicator
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-          val columns = if (maxWidth < 680.dp) 3 else 5
+          // Invisible focus bridge holds focus during page swaps so D-pad focus never leaps to header actions.
+          Box(
+            modifier =
+              Modifier.size(1.dp)
+                .align(Alignment.TopStart)
+                .focusRequester(gridBridgeFocusRequester)
+                .focusProperties { canFocus = allowGridBridgeFocus }
+                .focusable()
+          )
+          val columns = if (maxWidth < 680.dp) 4 else 5
           val rightPad = if (totalPages > 1) 44.dp else 24.dp
+          val gridSpacing = 8.dp
+          val topBottomPad = 8.dp
+          val availWidth = (maxWidth - 24.dp - rightPad - gridSpacing * (columns - 1)).coerceAtLeast(120.dp)
+          val tileWidth = availWidth / columns
+          val availHeight = (maxHeight - topBottomPad * 2 - gridSpacing * 3).coerceAtLeast(120.dp)
+          val targetTileHeight = availHeight / 4f
+          val tileAspectRatio = (tileWidth / targetTileHeight).coerceIn(1.70f, 2.25f)
           LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(start = 24.dp, end = rightPad, top = 14.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = rightPad, top = topBottomPad, bottom = topBottomPad),
+            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+            verticalArrangement = Arrangement.spacedBy(gridSpacing),
             modifier = Modifier.fillMaxSize().testTag("wallpaper_gallery_grid"),
           ) {
             itemsIndexed(
@@ -375,12 +412,16 @@ fun RandomWallpaperGalleryDialog(
                 url = entry.url,
                 selected = isSelected,
                 fallbackBrush = fallbackBrush,
+                aspectRatio = tileAspectRatio,
                 onToggle = { toggleEntry(entry) },
                 modifier =
                   Modifier.testTag(
                     "wallpaper_gallery_item_${entry.category.id}_${entry.indexInCategory}"
                   )
                     .focusRequester(tileRequesters[localIdx])
+                    .focusProperties {
+                      up = if (row == 0 && safePage > 0) FocusRequester.Cancel else FocusRequester.Default
+                    }
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                       when (keyEvent.key) {
@@ -733,6 +774,7 @@ private fun WallpaperGalleryTile(
   url: String,
   selected: Boolean,
   fallbackBrush: Brush,
+  aspectRatio: Float = 16f / 9f,
   onToggle: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -792,7 +834,7 @@ private fun WallpaperGalleryTile(
     modifier =
       modifier
         .fillMaxWidth()
-        .aspectRatio(16f / 9f)
+        .aspectRatio(aspectRatio)
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
           scaleX = scaleState

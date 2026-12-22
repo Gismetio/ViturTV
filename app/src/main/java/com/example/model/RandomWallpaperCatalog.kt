@@ -368,6 +368,77 @@ object RandomWallpaperRefreshService {
       repeat(6) { append(SEED_CHARS[Random.nextInt(SEED_CHARS.length)]) }
     }
 
+  suspend fun fetchFreshPoolForCategory(
+    category: MacOsRandomWallpaperCategory,
+    excludedUrls: Set<String>,
+    count: Int = RandomWallpaperCatalog.PHOTOS_PER_CATEGORY,
+  ): List<String>? =
+    withContext(Dispatchers.IO) {
+      if (category == MacOsRandomWallpaperCategory.AUTO) return@withContext null
+      val usedUrls = LinkedHashSet<String>(excludedUrls)
+      val fetched = fetchSingleCategoryInternal(category, usedUrls, count)
+      fetched.takeIf { it.isNotEmpty() }
+    }
+
+  private suspend fun fetchSingleCategoryInternal(
+    cat: MacOsRandomWallpaperCategory,
+    usedUrls: MutableSet<String>,
+    perCategoryCount: Int,
+  ): List<String> {
+    val collected = ArrayList<String>(perCategoryCount)
+    val queries = queriesByCategory[cat].orEmpty()
+
+    for (query in queries) {
+      if (collected.size >= perCategoryCount) break
+      val seed = randomSeed()
+      val encodedQ = URLEncoder.encode(query, "UTF-8")
+      val url =
+        "https://wallhaven.cc/api/v1/search?q=$encodedQ&categories=100&purity=100&atleast=1920x1080&ratios=16x9,16x10&sorting=random&seed=$seed&page=1"
+      val fetched = fetchWallhavenUrls(url)
+      for (itemUrl in fetched) {
+        if (usedUrls.add(itemUrl)) {
+          collected.add(itemUrl)
+          if (collected.size >= perCategoryCount) break
+        }
+      }
+      if (collected.size < perCategoryCount) {
+        delay(180L)
+      }
+    }
+
+    // NASA Image Library fallback for SPACE if Wallhaven fell short
+    if (cat == MacOsRandomWallpaperCategory.SPACE && collected.size < perCategoryCount) {
+      val page = Random.nextInt(1, 6)
+      val nasaUrl =
+        "https://images-api.nasa.gov/search?q=nebula+galaxy+cosmos&media_type=image&page=$page"
+      for (itemUrl in fetchNasaUrls(nasaUrl)) {
+        if (usedUrls.add(itemUrl)) {
+          collected.add(itemUrl)
+          if (collected.size >= perCategoryCount) break
+        }
+      }
+    }
+
+    // General Wallhaven landscape fallback pages if still under 30
+    if (collected.size < perCategoryCount) {
+      val primaryQuery = queries.lastOrNull() ?: cat.id
+      val encodedQ = URLEncoder.encode(primaryQuery, "UTF-8")
+      for (fallbackPage in 2..4) {
+        if (collected.size >= perCategoryCount) break
+        val url =
+          "https://wallhaven.cc/api/v1/search?q=$encodedQ&categories=100&purity=100&ratios=16x9,16x10&sorting=random&seed=${randomSeed()}&page=$fallbackPage"
+        for (itemUrl in fetchWallhavenUrls(url)) {
+          if (usedUrls.add(itemUrl)) {
+            collected.add(itemUrl)
+            if (collected.size >= perCategoryCount) break
+          }
+        }
+      }
+    }
+
+    return collected
+  }
+
   suspend fun fetchFreshPools(
     excludedUrls: Set<String>,
     perCategoryCount: Int = RandomWallpaperCatalog.PHOTOS_PER_CATEGORY,
@@ -377,57 +448,7 @@ object RandomWallpaperRefreshService {
       val pools = LinkedHashMap<String, List<String>>()
 
       for (cat in MacOsRandomWallpaperCategory.contentCategories) {
-        val collected = ArrayList<String>(perCategoryCount)
-        val queries = queriesByCategory[cat].orEmpty()
-
-        for (query in queries) {
-          if (collected.size >= perCategoryCount) break
-          val seed = randomSeed()
-          val encodedQ = URLEncoder.encode(query, "UTF-8")
-          val url =
-            "https://wallhaven.cc/api/v1/search?q=$encodedQ&categories=100&purity=100&atleast=1920x1080&ratios=16x9,16x10&sorting=random&seed=$seed&page=1"
-          val fetched = fetchWallhavenUrls(url)
-          for (itemUrl in fetched) {
-            if (usedUrls.add(itemUrl)) {
-              collected.add(itemUrl)
-              if (collected.size >= perCategoryCount) break
-            }
-          }
-          if (collected.size < perCategoryCount) {
-            delay(180L)
-          }
-        }
-
-        // NASA Image Library fallback for SPACE if Wallhaven fell short
-        if (cat == MacOsRandomWallpaperCategory.SPACE && collected.size < perCategoryCount) {
-          val page = Random.nextInt(1, 6)
-          val nasaUrl =
-            "https://images-api.nasa.gov/search?q=nebula+galaxy+cosmos&media_type=image&page=$page"
-          for (itemUrl in fetchNasaUrls(nasaUrl)) {
-            if (usedUrls.add(itemUrl)) {
-              collected.add(itemUrl)
-              if (collected.size >= perCategoryCount) break
-            }
-          }
-        }
-
-        // General Wallhaven landscape fallback pages if still under 30
-        if (collected.size < perCategoryCount) {
-          val primaryQuery = queries.lastOrNull() ?: cat.id
-          val encodedQ = URLEncoder.encode(primaryQuery, "UTF-8")
-          for (fallbackPage in 2..3) {
-            if (collected.size >= perCategoryCount) break
-            val url =
-              "https://wallhaven.cc/api/v1/search?q=$encodedQ&categories=100&purity=100&ratios=16x9,16x10&sorting=random&seed=${randomSeed()}&page=$fallbackPage"
-            for (itemUrl in fetchWallhavenUrls(url)) {
-              if (usedUrls.add(itemUrl)) {
-                collected.add(itemUrl)
-                if (collected.size >= perCategoryCount) break
-              }
-            }
-          }
-        }
-
+        val collected = fetchSingleCategoryInternal(cat, usedUrls, perCategoryCount)
         if (collected.isNotEmpty()) {
           pools[cat.id] = collected
         }

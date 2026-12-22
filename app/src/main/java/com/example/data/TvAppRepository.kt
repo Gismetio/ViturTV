@@ -1069,8 +1069,12 @@ class TvAppRepository(private val context: Context) {
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
           val authorIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_AUTHOR)
           val pkgIdx = cursor.getColumnIndex("package_name")
+          val endTimeIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_END_TIME_UTC_MILLIS)
+          val availIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_AVAILABILITY)
+          val browsableIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_BROWSABLE)
+          val nowMs = System.currentTimeMillis()
 
-          while (cursor.moveToNext() && watchNextItems.size < 16) {
+          while (cursor.moveToNext() && watchNextItems.size < 20) {
             val rowPkg = if (pkgIdx >= 0) cursor.getString(pkgIdx) else null
             val intentUri = if (intentIdx >= 0) cursor.getString(intentIdx) else null
             val matchesPkg =
@@ -1083,16 +1087,29 @@ class TvAppRepository(private val context: Context) {
                 providerId = null,
               )
             if (!matchesPkg) continue
+            if (browsableIdx >= 0 && !cursor.isNull(browsableIdx) && cursor.getInt(browsableIdx) == 0) continue
+            if (availIdx >= 0 && !cursor.isNull(availIdx) && cursor.getInt(availIdx) == 3) continue
+            if (endTimeIdx >= 0 && !cursor.isNull(endTimeIdx)) {
+              val endMs = cursor.getLong(endTimeIdx)
+              if (endMs > 0L && endMs < nowMs) continue
+            }
             val title = if (titleIdx >= 0) cursor.getString(titleIdx) else null
             if (title.isNullOrBlank()) continue
             val author = if (authorIdx >= 0) cursor.getString(authorIdx) else null
             val desc = if (descIdx >= 0) cursor.getString(descIdx) else null
-            val posterUri = if (posterIdx >= 0) cursor.getString(posterIdx) else null
-            val thumbUri = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+            val posterUri =
+              com.example.ui.components.normalizePreviewImageUrl(
+                if (posterIdx >= 0) cursor.getString(posterIdx) else null
+              )
+            val thumbUri =
+              com.example.ui.components.normalizePreviewImageUrl(
+                if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+              )
             val rawVideo = if (vidIdx >= 0) cursor.getString(vidIdx) else null
             val videoYtId = extractYouTubeVideoId(rawVideo)
             val video = if (videoYtId != null) null else rawVideo
             val ytId = videoYtId ?: extractYouTubeVideoId(intentUri) ?: extractYouTubeVideoId(posterUri)
+            if (intentUri.isNullOrBlank() && video.isNullOrBlank() && ytId.isNullOrBlank()) continue
 
             val primaryArt =
               posterUri?.takeIf { it.isNotBlank() }
@@ -1208,6 +1225,10 @@ class TvAppRepository(private val context: Context) {
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
             val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
             val pkgIdx = cursor.getColumnIndex("package_name")
+            val endTimeIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_END_TIME_UTC_MILLIS)
+            val availIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AVAILABILITY)
+            val browsableIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_BROWSABLE)
+            val nowMs = System.currentTimeMillis()
 
             while (cursor.moveToNext()) {
               val chId = if (chanIdx >= 0) cursor.getLong(chanIdx) else -1L
@@ -1228,6 +1249,12 @@ class TvAppRepository(private val context: Context) {
                     extractYouTubeVideoId(intentUri) != null)
 
               if (matchedKnownChannel == null && !matchesAppDirectly) continue
+              if (browsableIdx >= 0 && !cursor.isNull(browsableIdx) && cursor.getInt(browsableIdx) == 0) continue
+              if (availIdx >= 0 && !cursor.isNull(availIdx) && cursor.getInt(availIdx) == 3) continue
+              if (endTimeIdx >= 0 && !cursor.isNull(endTimeIdx)) {
+                val endMs = cursor.getLong(endTimeIdx)
+                if (endMs > 0L && endMs < nowMs) continue
+              }
 
               val targetChanId = if (matchedKnownChannel != null) chId else directFallbackChannelId
               val channelName =
@@ -1244,12 +1271,19 @@ class TvAppRepository(private val context: Context) {
               if (title.isNullOrBlank()) continue
               val author = if (authorIdx >= 0) cursor.getString(authorIdx) else null
               val desc = if (descIdx >= 0) cursor.getString(descIdx) else null
-              val posterUri = if (posterIdx >= 0) cursor.getString(posterIdx) else null
-              val thumbUri = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+              val posterUri =
+                com.example.ui.components.normalizePreviewImageUrl(
+                  if (posterIdx >= 0) cursor.getString(posterIdx) else null
+                )
+              val thumbUri =
+                com.example.ui.components.normalizePreviewImageUrl(
+                  if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+                )
               val rawVideo = if (vidIdx >= 0) cursor.getString(vidIdx) else null
               val videoYtId = extractYouTubeVideoId(rawVideo)
               val video = if (videoYtId != null) null else rawVideo
               val ytId = videoYtId ?: extractYouTubeVideoId(intentUri) ?: extractYouTubeVideoId(posterUri)
+              if (intentUri.isNullOrBlank() && video.isNullOrBlank() && ytId.isNullOrBlank()) continue
 
               val primaryArt =
                 posterUri?.takeIf { it.isNotBlank() }
@@ -1290,12 +1324,13 @@ class TvAppRepository(private val context: Context) {
       }
     }
 
+    val sortedWatchNext = watchNextItems.sortedByDescending { !it.imageUrl.isNullOrBlank() }
     val populatedChannels =
       channelsById.entries.mapNotNull { (chId, name) ->
-        val progs = programsByChannel[chId].orEmpty()
+        val progs = programsByChannel[chId].orEmpty().sortedByDescending { !it.imageUrl.isNullOrBlank() }
         if (progs.isEmpty()) null else TvAppChannelInfo(chId, name, progs)
       }
-    return TvQueryResult(populatedChannels, watchNextItems, accessDenied)
+    return TvQueryResult(populatedChannels, sortedWatchNext, accessDenied)
   }
 
   private fun collectPreviewProgramsFromCursor(
@@ -1314,19 +1349,36 @@ class TvAppRepository(private val context: Context) {
     val vidIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_PREVIEW_VIDEO_URI)
     val intentIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
     val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
+    val endTimeIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_END_TIME_UTC_MILLIS)
+    val availIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AVAILABILITY)
+    val browsableIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_BROWSABLE)
+    val nowMs = System.currentTimeMillis()
 
     while (cursor.moveToNext()) {
+      if (browsableIdx >= 0 && !cursor.isNull(browsableIdx) && cursor.getInt(browsableIdx) == 0) continue
+      if (availIdx >= 0 && !cursor.isNull(availIdx) && cursor.getInt(availIdx) == 3) continue
+      if (endTimeIdx >= 0 && !cursor.isNull(endTimeIdx)) {
+        val endMs = cursor.getLong(endTimeIdx)
+        if (endMs > 0L && endMs < nowMs) continue
+      }
       val title = if (titleIdx >= 0) cursor.getString(titleIdx) else null
       if (title.isNullOrBlank()) continue
       val author = if (authorIdx >= 0) cursor.getString(authorIdx) else null
       val desc = if (descIdx >= 0) cursor.getString(descIdx) else null
-      val posterUri = if (posterIdx >= 0) cursor.getString(posterIdx) else null
-      val thumbUri = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+      val posterUri =
+        com.example.ui.components.normalizePreviewImageUrl(
+          if (posterIdx >= 0) cursor.getString(posterIdx) else null
+        )
+      val thumbUri =
+        com.example.ui.components.normalizePreviewImageUrl(
+          if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+        )
       val rawVideo = if (vidIdx >= 0) cursor.getString(vidIdx) else null
       val videoYtId = extractYouTubeVideoId(rawVideo)
       val video = if (videoYtId != null) null else rawVideo
       val intentUri = if (intentIdx >= 0) cursor.getString(intentIdx) else null
       val ytId = videoYtId ?: extractYouTubeVideoId(intentUri) ?: extractYouTubeVideoId(posterUri)
+      if (intentUri.isNullOrBlank() && video.isNullOrBlank() && ytId.isNullOrBlank()) continue
 
       val primaryArt =
         posterUri?.takeIf { it.isNotBlank() }

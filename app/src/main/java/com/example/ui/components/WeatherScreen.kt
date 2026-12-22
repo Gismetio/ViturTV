@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -857,23 +858,46 @@ fun WeatherScreen(
             }
           }
         } else {
-          item(key = "forecast_7_header") {
-            Text(
-              text = "Подробный прогноз на 7 дней",
-              style = MaterialTheme.typography.titleMedium,
-              color = colors.textPrimary,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-
-          itemsIndexed(weeklyList, key = { idx, day -> "day_${idx}_${day.dayName}" }) { idx, day ->
-            WeatherDayRow(
-              day = day,
-              weekMin = weekMin,
-              weekMax = weekMax,
-              onNavigateUp = if (idx == 0) navigateUpToToggle else null,
-              modifier = if (idx == 0) Modifier.focusRequester(firstForecastFocusRequester) else Modifier,
-            )
+          item(key = "forecast_7_days") {
+            val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
+            val cardShape = remember { RoundedCornerShape(20.dp) }
+            val cardBg = if (isMacOs) Color(0x99121622) else colors.surfaceGlass.copy(alpha = 0.72f)
+            val cardBorder = if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(
+                text = "Подробный прогноз на 7 дней",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+              Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = cardShape,
+                color = cardBg,
+                border = BorderStroke(1.dp, cardBorder),
+              ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                  weeklyList.forEachIndexed { idx, day ->
+                    WeatherDayRow(
+                      day = day,
+                      weekMin = weekMin,
+                      weekMax = weekMax,
+                      onNavigateUp = if (idx == 0) navigateUpToToggle else null,
+                      modifier =
+                        if (idx == 0) Modifier.focusRequester(firstForecastFocusRequester)
+                        else Modifier,
+                    )
+                    if (idx < weeklyList.lastIndex) {
+                      HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.06f),
+                        thickness = 1.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                      )
+                    }
+                  }
+                }
+              }
+            }
           }
         }
 
@@ -1231,42 +1255,33 @@ private fun WeatherDayRow(
   val colors = ViturTheme.colors
   val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
   var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
-  val active = isFocused || isHovered
   val visual = weatherConditionVisual(day.condition)
   val latestOnNavigateUp by rememberUpdatedState(onNavigateUp)
-  val focusScale by
-    animateFloatAsState(
-      targetValue = if (active) 1.015f else 1f,
-      animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
-      label = "weather_day_row_scale",
-    )
-  val rowShape = remember { RoundedCornerShape(14.dp) }
+  val rowShape = remember { RoundedCornerShape(12.dp) }
   val bgColor =
-    when {
-      active && isMacOs -> Color(0xCC1E293B)
-      active -> colors.surfaceGlassStrong.copy(alpha = 0.90f)
-      isMacOs -> Color(0x88121622)
-      else -> colors.surfaceGlass.copy(alpha = 0.68f)
+    if (isFocused) {
+      if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.surfaceGlassStrong.copy(alpha = 0.85f)
+    } else {
+      Color.Transparent
     }
-  val borderColor =
-    when {
-      active && isMacOs -> Color.White
-      active -> colors.borderFocus
-      isMacOs -> Color.White.copy(alpha = 0.14f)
-      else -> colors.borderSubtle
+  val borderModifier =
+    if (isFocused) {
+      Modifier.border(
+        width = 1.5.dp,
+        color = if (isMacOs) Color.White.copy(alpha = 0.90f) else colors.borderFocus,
+        shape = rowShape,
+      )
+    } else {
+      Modifier
     }
 
-  Box(
+  Row(
     modifier =
       modifier
         .fillMaxWidth()
-        .graphicsLayer {
-          scaleX = focusScale
-          scaleY = focusScale
-        }
+        .padding(horizontal = 6.dp, vertical = 2.dp)
         .background(color = bgColor, shape = rowShape)
-        .border(width = if (active) 2.5.dp else 1.dp, color = borderColor, shape = rowShape)
+        .then(borderModifier)
         .onFocusChanged { isFocused = it.isFocused }
         .onPreviewKeyEvent { keyEvent ->
           if (keyEvent.type == KeyEventType.KeyDown &&
@@ -1279,125 +1294,110 @@ private fun WeatherDayRow(
             false
           }
         }
-        .pointerInput(day.dayName) {
-          awaitPointerEventScope {
-            while (true) {
-              val event = awaitPointerEvent()
-              when (event.type) {
-                PointerEventType.Enter -> isHovered = true
-                PointerEventType.Exit -> isHovered = false
-                else -> Unit
-              }
-            }
-          }
-        }
         .focusable()
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = {},
-        ),
+        )
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      modifier = Modifier.weight(1f),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+      Column(modifier = Modifier.width(120.dp)) {
+        Text(
+          text = day.dayName,
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = day.date,
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelSmall,
+        )
+      }
+
       Row(
-        modifier = Modifier.weight(1f),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Column(modifier = Modifier.width(126.dp)) {
-          Text(
-            text = day.dayName,
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = day.date,
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelSmall,
+        Box(
+          modifier =
+            Modifier.size(30.dp)
+              .background(visual.glowColor, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = visual.icon,
+            contentDescription = day.condition,
+            tint = visual.tint,
+            modifier = Modifier.size(18.dp),
           )
         }
+        Text(
+          text = day.condition,
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.bodyMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
 
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      if (day.pop > 15) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          Box(
-            modifier =
-              Modifier.size(34.dp)
-                .background(visual.glowColor, CircleShape),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = visual.icon,
-              contentDescription = day.condition,
-              tint = visual.tint,
-              modifier = Modifier.size(20.dp),
-            )
-          }
+          Icon(
+            imageVector = Icons.Rounded.WaterDrop,
+            contentDescription = "Осадки",
+            tint = colors.glowAccent,
+            modifier = Modifier.size(14.dp),
+          )
           Text(
-            text = day.condition,
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            text = "${day.pop}%",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
           )
         }
       }
 
       Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        if (day.pop > 15) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.WaterDrop,
-              contentDescription = "Осадки",
-              tint = colors.glowAccent,
-              modifier = Modifier.size(14.dp),
-            )
-            Text(
-              text = "${day.pop}%",
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
-        }
-
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = formatSignedTemp(day.tempMin),
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.titleSmall,
-          )
-          TemperatureRangeBar(
-            dayMin = day.tempMin,
-            dayMax = day.tempMax,
-            weekMin = weekMin,
-            weekMax = weekMax,
-            modifier = Modifier.width(84.dp).height(6.dp),
-          )
-          Text(
-            text = formatSignedTemp(day.tempMax),
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-        }
+        Text(
+          text = formatSignedTemp(day.tempMin),
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.titleSmall,
+        )
+        TemperatureRangeBar(
+          dayMin = day.tempMin,
+          dayMax = day.tempMax,
+          weekMin = weekMin,
+          weekMax = weekMax,
+          modifier = Modifier.width(84.dp).height(6.dp),
+        )
+        Text(
+          text = formatSignedTemp(day.tempMax),
+          color = colors.textPrimary,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
       }
     }
   }
@@ -1415,28 +1415,27 @@ private fun TemperatureRangeBar(
   val span = (weekMax - weekMin).coerceAtLeast(1).toFloat()
   val startFraction = ((dayMin - weekMin) / span).coerceIn(0f, 0.85f)
   val endFraction = ((dayMax - weekMin) / span).coerceIn(startFraction + 0.15f, 1f)
-  val glowAccent = colors.glowAccent
-  val trackColor = Color.White.copy(alpha = 0.12f)
+  val pillShape = remember { RoundedCornerShape(999.dp) }
+  val fillColor = if (dayMax >= 15) Color(0xFFFBBF24) else colors.glowAccent
 
-  Spacer(
-    modifier =
-      modifier.drawWithCache {
-        val barBrush = Brush.horizontalGradient(listOf(glowAccent, Color(0xFFFBBF24)))
-        val r = size.height * 0.5f
-        val corner = CornerRadius(r, r)
-        val startX = size.width * startFraction
-        val barW = (size.width * (endFraction - startFraction)).coerceAtLeast(size.height)
-        onDrawBehind {
-          drawRoundRect(color = trackColor, cornerRadius = corner)
-          drawRoundRect(
-            brush = barBrush,
-            topLeft = Offset(startX, 0f),
-            size = androidx.compose.ui.geometry.Size(barW.coerceAtMost(size.width - startX), size.height),
-            cornerRadius = corner,
-          )
-        }
+  Box(
+    modifier = modifier.background(Color.White.copy(alpha = 0.14f), pillShape),
+  ) {
+    Row(modifier = Modifier.fillMaxSize()) {
+      if (startFraction > 0f) {
+        Spacer(modifier = Modifier.weight(startFraction))
       }
-  )
+      Box(
+        modifier =
+          Modifier.weight((endFraction - startFraction).coerceAtLeast(0.12f))
+            .fillMaxHeight()
+            .background(fillColor, pillShape)
+      )
+      if (endFraction < 1f) {
+        Spacer(modifier = Modifier.weight(1f - endFraction))
+      }
+    }
+  }
 }
 
 private data class WeatherVisual(
