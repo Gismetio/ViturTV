@@ -52,6 +52,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -136,10 +138,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -2798,112 +2804,6 @@ fun HdmiInputConfigDialog(
     runCatching { initialFocus.requestFocus() }
   }
 
-  ViturDialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
-      modifier =
-        Modifier.widthIn(max = 560.dp)
-          .fillMaxWidth(0.88f)
-          .longPressKeyReleaseShield()
-          .testTag("hdmi_config_dialog"),
-      shape = RoundedCornerShape(24.dp),
-      color = Color(0xFF121722),
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-    ) {
-      Column(
-        modifier =
-          Modifier.fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Настройка входа",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.headlineMedium,
-            )
-            Text(
-              text = "Переименуйте порт или выберите устройство с иконкой",
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.bodySmall,
-            )
-          }
-        }
-
-        SettingClickableItem(
-          title = "Название входа",
-          value = customTitle,
-          hint = "Нажмите OK для ввода названия",
-          icon =
-            when (selectedIconType) {
-              InputIconType.PLAYSTATION -> Icons.Rounded.SportsEsports
-              InputIconType.PC -> Icons.Rounded.Computer
-              InputIconType.SOUNDBAR -> Icons.Rounded.Speaker
-              else -> Icons.Rounded.Input
-            },
-          onClick = { editingName = true },
-          modifier = Modifier.focusRequester(initialFocus).testTag("hdmi_custom_name_row"),
-        )
-
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = colors.surfaceGlass,
-          border = BorderStroke(1.dp, colors.borderSubtle),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Text(
-              text = "Быстрый выбор устройства",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              presets.forEach { preset ->
-                HdmiPresetChip(
-                  preset = preset,
-                  selected = selectedIconType == preset.iconType,
-                  onClick = {
-                    selectedIconType = preset.iconType
-                    customTitle = preset.label
-                    onSave(preset.label, preset.iconType)
-                  },
-                  modifier = Modifier.weight(1f).testTag("hdmi_preset_${preset.iconType.name.lowercase()}"),
-                )
-              }
-            }
-          }
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          DialogPillButton(
-            label = "Сбросить",
-            icon = Icons.Rounded.RestartAlt,
-            onClick = onReset,
-            modifier = Modifier.widthIn(min = 210.dp).testTag("hdmi_reset_button"),
-          )
-        }
-      }
-    }
-  }
-
   if (editingName) {
     TextInputDialog(
       title = "Название входа",
@@ -2916,6 +2816,112 @@ fun HdmiInputConfigDialog(
       },
       onDismiss = { editingName = false },
     )
+  } else {
+    ViturDialog(
+      onDismissRequest = onDismiss,
+      properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+      Surface(
+        modifier =
+          Modifier.widthIn(max = 560.dp)
+            .fillMaxWidth(0.88f)
+            .longPressKeyReleaseShield()
+            .testTag("hdmi_config_dialog"),
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0xFF121722),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+      ) {
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 24.dp, vertical = 22.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Настройка входа",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.headlineMedium,
+              )
+              Text(
+                text = "Переименуйте порт или выберите устройство с иконкой",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
+          }
+
+          SettingClickableItem(
+            title = "Название входа",
+            value = customTitle,
+            hint = "Нажмите OK для ввода названия",
+            icon =
+              when (selectedIconType) {
+                InputIconType.PLAYSTATION -> Icons.Rounded.SportsEsports
+                InputIconType.PC -> Icons.Rounded.Computer
+                InputIconType.SOUNDBAR -> Icons.Rounded.Speaker
+                else -> Icons.Rounded.Input
+              },
+            onClick = { editingName = true },
+            modifier = Modifier.focusRequester(initialFocus).testTag("hdmi_custom_name_row"),
+          )
+
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceGlass,
+            border = BorderStroke(1.dp, colors.borderSubtle),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Text(
+                text = "Быстрый выбор устройства",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                presets.forEach { preset ->
+                  HdmiPresetChip(
+                    preset = preset,
+                    selected = selectedIconType == preset.iconType,
+                    onClick = {
+                      selectedIconType = preset.iconType
+                      customTitle = preset.label
+                      onSave(preset.label, preset.iconType)
+                    },
+                    modifier = Modifier.weight(1f).testTag("hdmi_preset_${preset.iconType.name.lowercase()}"),
+                  )
+                }
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            DialogPillButton(
+              label = "Сбросить",
+              icon = Icons.Rounded.RestartAlt,
+              onClick = onReset,
+              modifier = Modifier.widthIn(min = 210.dp).testTag("hdmi_reset_button"),
+            )
+          }
+        }
+      }
+    }
   }
 }
 
@@ -3790,16 +3796,28 @@ private fun TextInputDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  var text by remember(initialValue) { mutableStateOf(initialValue) }
+  val keyboardController = LocalSoftwareKeyboardController.current
+  var textValue by
+    remember(initialValue) {
+      mutableStateOf(
+        TextFieldValue(text = initialValue, selection = TextRange(initialValue.length))
+      )
+    }
   val focusRequester = remember { FocusRequester() }
+  val confirmFocusRequester = remember { FocusRequester() }
 
   LaunchedEffect(Unit) {
     delay(120L)
     runCatching { focusRequester.requestFocus() }
+    delay(60L)
+    keyboardController?.show()
   }
 
   ViturDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = {
+      keyboardController?.hide()
+      onDismiss()
+    },
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     Surface(
@@ -3820,9 +3838,17 @@ private fun TextInputDialog(
         )
 
         OutlinedTextField(
-          value = text,
-          onValueChange = { text = it },
+          value = textValue,
+          onValueChange = { textValue = it },
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions =
+            KeyboardActions(
+              onDone = {
+                keyboardController?.hide()
+                onConfirm(textValue.text)
+              }
+            ),
           colors =
             OutlinedTextFieldDefaults.colors(
               focusedBorderColor = colors.glowAccent,
@@ -3833,7 +3859,21 @@ private fun TextInputDialog(
               unfocusedLabelColor = colors.textSecondary,
             ),
           shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+          modifier =
+            Modifier.fillMaxWidth()
+              .focusRequester(focusRequester)
+              .onPreviewKeyEvent { keyEvent ->
+                if (
+                  keyEvent.type == KeyEventType.KeyDown &&
+                    keyEvent.key == Key.DirectionDown
+                ) {
+                  runCatching { confirmFocusRequester.requestFocus() }
+                  true
+                } else {
+                  false
+                }
+              }
+              .testTag("text_input_field"),
         )
 
         Row(
@@ -3842,14 +3882,23 @@ private fun TextInputDialog(
         ) {
           DialogPillButton(
             label = "Отмена",
-            onClick = onDismiss,
+            onClick = {
+              keyboardController?.hide()
+              onDismiss()
+            },
             modifier = Modifier.weight(1f),
           )
           DialogPillButton(
             label = "Готово",
             primary = true,
-            onClick = { onConfirm(text) },
-            modifier = Modifier.weight(1f),
+            onClick = {
+              keyboardController?.hide()
+              onConfirm(textValue.text)
+            },
+            modifier =
+              Modifier.weight(1f)
+                .focusRequester(confirmFocusRequester)
+                .testTag("text_input_confirm_button"),
           )
         }
       }
@@ -4083,6 +4132,14 @@ internal fun DialogPillButton(
   }
 }
 
+private enum class FullscreenCameraControl {
+  PREV,
+  NEXT,
+  INFO,
+  RELOAD,
+  CLOSE,
+}
+
 @Composable
 fun FullscreenCameraOverlay(
   resolution: StreamResolution,
@@ -4102,9 +4159,14 @@ fun FullscreenCameraOverlay(
   var controlsInteractionTick by remember { mutableIntStateOf(0) }
 
   val idleFocusRequester = remember { FocusRequester() }
+  val prevFocusRequester = remember { FocusRequester() }
+  val nextFocusRequester = remember { FocusRequester() }
   val infoFocusRequester = remember { FocusRequester() }
+  val reloadFocusRequester = remember { FocusRequester() }
   val closeFocusRequester = remember { FocusRequester() }
   val infoCloseFocusRequester = remember { FocusRequester() }
+  // Remember last focused control so auto-hiding and re-showing controls keeps the cursor where the user left it.
+  var lastFocusedControl by remember { mutableStateOf(FullscreenCameraControl.CLOSE) }
 
   LaunchedEffect(showControls, controlsInteractionTick, showInfoDialog) {
     if (showControls && !showInfoDialog) {
@@ -4117,9 +4179,20 @@ fun FullscreenCameraOverlay(
     delay(80L)
     if (showInfoDialog) {
       runCatching { infoCloseFocusRequester.requestFocus() }
-    } else {
-      val target = if (showControls) closeFocusRequester else idleFocusRequester
+    } else if (showControls) {
+      val target =
+        when (lastFocusedControl) {
+          FullscreenCameraControl.PREV ->
+            if (selectedCameraCount > 1) prevFocusRequester else closeFocusRequester
+          FullscreenCameraControl.NEXT ->
+            if (selectedCameraCount > 1) nextFocusRequester else closeFocusRequester
+          FullscreenCameraControl.INFO -> infoFocusRequester
+          FullscreenCameraControl.RELOAD -> reloadFocusRequester
+          FullscreenCameraControl.CLOSE -> closeFocusRequester
+        }
       runCatching { target.requestFocus() }
+    } else {
+      runCatching { idleFocusRequester.requestFocus() }
     }
   }
 
@@ -4327,7 +4400,12 @@ fun FullscreenCameraOverlay(
                     controlsInteractionTick++
                     onPrevCamera()
                   },
-                  modifier = Modifier.testTag("camera_fullscreen_prev"),
+                  modifier =
+                    Modifier.focusRequester(prevFocusRequester)
+                      .onFocusChanged {
+                        if (it.isFocused) lastFocusedControl = FullscreenCameraControl.PREV
+                      }
+                      .testTag("camera_fullscreen_prev"),
                 )
                 IconPillButton(
                   icon = Icons.Rounded.ChevronRight,
@@ -4336,35 +4414,55 @@ fun FullscreenCameraOverlay(
                     controlsInteractionTick++
                     onNextCamera()
                   },
-                  modifier = Modifier.testTag("camera_fullscreen_next"),
+                  modifier =
+                    Modifier.focusRequester(nextFocusRequester)
+                      .onFocusChanged {
+                        if (it.isFocused) lastFocusedControl = FullscreenCameraControl.NEXT
+                      }
+                      .testTag("camera_fullscreen_next"),
                 )
               }
               IconPillButton(
                 icon = Icons.Rounded.Info,
                 label = "Инфо",
                 onClick = {
+                  lastFocusedControl = FullscreenCameraControl.INFO
                   controlsInteractionTick++
                   showInfoDialog = true
                 },
                 modifier =
-                  Modifier.focusRequester(infoFocusRequester).testTag("camera_fullscreen_info"),
+                  Modifier.focusRequester(infoFocusRequester)
+                    .onFocusChanged {
+                      if (it.isFocused) lastFocusedControl = FullscreenCameraControl.INFO
+                    }
+                    .testTag("camera_fullscreen_info"),
               )
               IconPillButton(
                 icon = Icons.Rounded.Refresh,
                 label = "Обновить",
                 onClick = {
+                  lastFocusedControl = FullscreenCameraControl.RELOAD
                   controlsInteractionTick++
                   reloadNonce++
                   onRetry()
                 },
-                modifier = Modifier.testTag("camera_fullscreen_reload"),
+                modifier =
+                  Modifier.focusRequester(reloadFocusRequester)
+                    .onFocusChanged {
+                      if (it.isFocused) lastFocusedControl = FullscreenCameraControl.RELOAD
+                    }
+                    .testTag("camera_fullscreen_reload"),
               )
               IconPillButton(
                 icon = Icons.Rounded.Close,
                 label = "Закрыть",
                 onClick = onClose,
                 modifier =
-                  Modifier.focusRequester(closeFocusRequester).testTag("camera_fullscreen_close"),
+                  Modifier.focusRequester(closeFocusRequester)
+                    .onFocusChanged {
+                      if (it.isFocused) lastFocusedControl = FullscreenCameraControl.CLOSE
+                    }
+                    .testTag("camera_fullscreen_close"),
               )
             }
           }

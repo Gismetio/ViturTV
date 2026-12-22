@@ -740,6 +740,22 @@ fun InstalledAppTileArt(
     contentAlignment = Alignment.Center,
   ) {
     when {
+      art != null && art.isBanner && !showLabelInside -> {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color(0x660B101B)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            bitmap = art.bitmap,
+            contentDescription = app.title,
+            contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.Medium,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+      }
       art != null && art.isBanner -> {
         Image(
           bitmap = art.bitmap,
@@ -754,8 +770,11 @@ fun InstalledAppTileArt(
           bitmap = art.bitmap,
           contentDescription = app.title,
           contentScale = ContentScale.Fit,
-          filterQuality = FilterQuality.Low,
-          modifier = Modifier.size(56.dp).padding(4.dp),
+          filterQuality = FilterQuality.Medium,
+          modifier =
+            Modifier.fillMaxSize()
+              .padding(6.dp)
+              .clip(RoundedCornerShape(10.dp)),
         )
       }
       art != null -> {

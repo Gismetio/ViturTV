@@ -312,6 +312,7 @@ fun SettingsMenuOverlay(
   var currentSubmenu by remember { mutableStateOf(SettingsSubmenu.ROOT) }
   var selectedIndex by remember { mutableIntStateOf(0) }
   var lastRootIndex by remember { mutableIntStateOf(1) }
+  var pendingEnterTarget by remember { mutableStateOf<SettingsMenuEntry?>(null) }
 
   val openSubmenu: (SettingsSubmenu, Int) -> Unit = { target, parentIdx ->
     lastRootIndex = parentIdx
@@ -420,6 +421,21 @@ fun SettingsMenuOverlay(
             val k = keyEvent.key
             val nativeCode = keyEvent.nativeKeyEvent.keyCode
             if (keyEvent.type != KeyEventType.KeyDown) {
+              val isEnterKey =
+                k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter
+              if (isEnterKey && keyEvent.type == KeyEventType.KeyUp) {
+                val target = pendingEnterTarget
+                pendingEnterTarget = null
+                if (target != null) {
+                  if (target.hasSubmenu) {
+                    target.onClick()
+                  } else {
+                    target.onClick()
+                    latestOnDismiss(false)
+                  }
+                }
+                return@onPreviewKeyEvent true
+              }
               return@onPreviewKeyEvent k == Key.Back ||
                 k == Key.Escape ||
                 nativeCode == android.view.KeyEvent.KEYCODE_BACK
@@ -444,15 +460,7 @@ fun SettingsMenuOverlay(
               }
               k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter -> {
                 if (keyEvent.nativeKeyEvent.repeatCount == 0) {
-                  val target = entries.getOrNull(selectedIndex)
-                  if (target != null) {
-                    if (target.hasSubmenu) {
-                      target.onClick()
-                    } else {
-                      latestOnDismiss(false)
-                      target.onClick()
-                    }
-                  }
+                  pendingEnterTarget = entries.getOrNull(selectedIndex)
                 }
                 true
               }

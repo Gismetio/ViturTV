@@ -678,6 +678,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
               AppsLibraryScreen(
                 apps = state.allApps,
                 homeTabFocusRequester = homeTabFocusRequester,
+                isOverlayOpen = isSettingsMenuOpen || isCarouselSourceMenuOpen || anyDialogOpen,
                 onAppClick = viewModel::onAppActivated,
                 onOpenAppMenu = viewModel::openAppContextMenu,
                 onBackToHome = backToHomeCallback,
@@ -689,6 +690,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                 animatedWeather = state.settings.animatedWeather,
                 weatherDemoActive = state.weatherDemoActive,
                 weatherDemoEffectIndex = state.weatherDemoEffectIndex,
+                isOverlayOpen = isSettingsMenuOpen || isCarouselSourceMenuOpen || anyDialogOpen,
                 onThreeDaysDemoClick = viewModel::startOrAdvanceWeatherDemo,
                 onNextDemoEffect = viewModel::nextWeatherDemoEffect,
                 onStopDemo = viewModel::stopWeatherDemo,

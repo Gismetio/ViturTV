@@ -113,12 +113,13 @@ internal fun computeTargetSlotWhenMovingUpToPreviousPage(
 fun AppsLibraryScreen(
   apps: List<AppItem>,
   homeTabFocusRequester: FocusRequester,
+  isOverlayOpen: Boolean = false,
   onAppClick: (AppItem) -> Unit,
   onOpenAppMenu: (AppItem) -> Unit,
   onBackToHome: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(onBack = onBackToHome)
+  BackHandler(enabled = !isOverlayOpen, onBack = onBackToHome)
 
   val colors = ViturTheme.colors
   val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
@@ -866,7 +867,10 @@ private fun AppLibraryCard(
         AppTileArtwork(
           app = app,
           showLabelInside = false,
-          modifier = Modifier.weight(1f).fillMaxWidth(),
+          modifier =
+            Modifier.weight(1f)
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp)),
         )
 
         Spacer(modifier = Modifier.height(5.dp))

@@ -1866,6 +1866,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun saveHdmiCustomization(input: HdmiInputItem, customTitle: String, iconType: InputIconType) {
     viewModelScope.launch {
       prefsRepo.saveHdmiOverride(input.id, customTitle, iconType)
+      scheduleSnapshotPersist()
     }
   }
 
