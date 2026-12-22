@@ -530,6 +530,51 @@ private object StaticWallpaperBitmapCache {
   val cache = LruCache<String, ImageBitmap>(8)
   val liveBaseCache = LruCache<String, ImageBitmap>(6)
   val liveOrbCache = LruCache<String, ImageBitmap>(18)
+  val randomBakedCache = LruCache<String, ImageBitmap>(3)
+}
+
+private fun bakeRandomWallpaperBitmap(
+  src: Bitmap,
+  outW: Int,
+  outH: Int,
+): ImageBitmap {
+  val w = outW.coerceAtLeast(1)
+  val h = outH.coerceAtLeast(1)
+  val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+  val canvas = AndroidCanvas(out)
+  val srcW = src.width.coerceAtLeast(1)
+  val srcH = src.height.coerceAtLeast(1)
+  val targetAspect = w.toFloat() / h.toFloat()
+  val srcAspect = srcW.toFloat() / srcH.toFloat()
+  val srcRect =
+    if (srcAspect > targetAspect) {
+      val cropW = (srcH * targetAspect).roundToInt().coerceIn(1, srcW)
+      val left = ((srcW - cropW) / 2).coerceAtLeast(0)
+      android.graphics.Rect(left, 0, left + cropW, srcH)
+    } else {
+      val cropH = (srcW / targetAspect).roundToInt().coerceIn(1, srcH)
+      val top = ((srcH - cropH) / 2).coerceAtLeast(0)
+      android.graphics.Rect(0, top, srcW, top + cropH)
+    }
+  val dstRect = android.graphics.Rect(0, 0, w, h)
+  val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+  canvas.drawBitmap(src, srcRect, dstRect, paint)
+
+  // Bake the dark readability gradient scrim directly into the opaque RGB_565 bitmap once on IO,
+  // avoiding a full-screen alpha-blended gradient shader pass on every UI animation frame.
+  val scrimPaint = Paint(Paint.DITHER_FLAG)
+  scrimPaint.shader =
+    android.graphics.LinearGradient(
+      0f,
+      0f,
+      0f,
+      h.toFloat(),
+      intArrayOf(0x7A000000, 0x47000000, 0x8F000000.toInt()),
+      floatArrayOf(0f, 0.45f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+  canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), scrimPaint)
+  return out.asImageBitmap()
 }
 
 private fun blendChannel(c0: Int, c1: Int, t: Float): Float = c0 + (c1 - c0) * t
@@ -721,7 +766,7 @@ fun MacOsWallpaperBackdrop(
               StaticWallpaperBitmapCache.cache.put(preset.id, it)
             }
         }
-      Canvas(modifier = modifier.fillMaxSize()) {
+      Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
         drawImage(
           image = staticBmp,
           dstOffset = IntOffset.Zero,
@@ -855,20 +900,25 @@ private fun RandomWallpaperBackdrop(
     remember(category) {
       Brush.verticalGradient(
         listOf(
-          Color(category.previewTopHex),
-          Color(category.previewMidHex),
-          Color(category.previewBottomHex),
+          Color(category.previewTopHex).copy(alpha = 0.65f),
+          Color(category.previewMidHex).copy(alpha = 0.72f),
+          Color(category.previewBottomHex).copy(alpha = 0.85f),
         )
       )
     }
 
+  // Cap decoded/baked random wallpaper to <= 1080p RGB_565 (720p on low-RAM TVs) so GPU memory
+  // bandwidth stays fast during TopBar & screen transitions while keeping crisp photographic detail.
   val targetSize =
     remember(context, lowRam) {
       val dm = context.resources.displayMetrics
-      val maxW = if (lowRam) 1920 else 3840
-      val maxH = if (lowRam) 1080 else 2160
-      val w = dm.widthPixels.coerceIn(960, maxW)
-      val h = dm.heightPixels.coerceIn(540, maxH)
+      val maxW = if (lowRam) 1280 else 1920
+      val maxH = if (lowRam) 720 else 1080
+      val rawW = dm.widthPixels.coerceAtLeast(1)
+      val rawH = dm.heightPixels.coerceAtLeast(1)
+      val scale = minOf(maxW.toFloat() / rawW, maxH.toFloat() / rawH, 1f)
+      val w = (rawW * scale).roundToInt().coerceIn(960, maxW)
+      val h = (rawH * scale).roundToInt().coerceIn(540, maxH)
       w to h
     }
 
@@ -886,6 +936,8 @@ private fun RandomWallpaperBackdrop(
     }
 
   var currentBitmap by remember(category.id) { mutableStateOf<ImageBitmap?>(null) }
+  var previousBitmap by remember(category.id) { mutableStateOf<ImageBitmap?>(null) }
+  val fadeAlpha = remember(category.id) { Animatable(1f) }
 
   LaunchedEffect(category.id, playlist) {
     if (playlist.isEmpty()) return@LaunchedEffect
@@ -898,36 +950,53 @@ private fun RandomWallpaperBackdrop(
         val url = playlist[index % playlist.size]
         index++
         attempts++
-        val req =
-          ImageRequest.Builder(context.applicationContext)
-            .data(url)
-            .diskCacheKey("random_wp_4k_$url")
-            .memoryCacheKey("random_wp_${targetSize.first}x${targetSize.second}_$url")
-            .size(targetSize.first, targetSize.second)
-            .scale(Scale.FILL)
-            .bitmapConfig(Bitmap.Config.RGB_565)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .allowHardware(false)
-            .crossfade(false)
-            .build()
-        loaded =
-          withContext(Dispatchers.IO) {
-            runCatching {
-              val res = loader.execute(req)
-              if (res is SuccessResult) {
-                (res.drawable as? android.graphics.drawable.BitmapDrawable)
-                  ?.bitmap
-                  ?.takeIf { !it.isRecycled }
-                  ?.asImageBitmap()
-              } else {
-                null
-              }
-            }.getOrNull()
-          }
+        val bakedKey = "${targetSize.first}x${targetSize.second}_$url"
+        loaded = StaticWallpaperBitmapCache.randomBakedCache.get(bakedKey)
+        if (loaded == null) {
+          val req =
+            ImageRequest.Builder(context.applicationContext)
+              .data(url)
+              .diskCacheKey("random_wp_4k_$url")
+              .size(targetSize.first, targetSize.second)
+              .scale(Scale.FILL)
+              .bitmapConfig(Bitmap.Config.RGB_565)
+              .diskCachePolicy(CachePolicy.ENABLED)
+              .memoryCachePolicy(CachePolicy.DISABLED)
+              .allowHardware(false)
+              .crossfade(false)
+              .build()
+          loaded =
+            withContext(Dispatchers.IO) {
+              runCatching {
+                val res = loader.execute(req)
+                if (res is SuccessResult) {
+                  (res.drawable as? android.graphics.drawable.BitmapDrawable)
+                    ?.bitmap
+                    ?.takeIf { !it.isRecycled }
+                    ?.let { src ->
+                      bakeRandomWallpaperBitmap(src, targetSize.first, targetSize.second).also { baked ->
+                        StaticWallpaperBitmapCache.randomBakedCache.put(bakedKey, baked)
+                      }
+                    }
+                } else {
+                  null
+                }
+              }.getOrNull()
+            }
+        }
       }
       if (loaded != null) {
-        currentBitmap = loaded
+        if (currentBitmap == null) {
+          previousBitmap = null
+          currentBitmap = loaded
+          fadeAlpha.snapTo(1f)
+        } else if (currentBitmap != loaded) {
+          previousBitmap = currentBitmap
+          currentBitmap = loaded
+          fadeAlpha.snapTo(0f)
+          fadeAlpha.animateTo(1f, tween(durationMillis = 1200, easing = FastOutSlowInEasing))
+          previousBitmap = null
+        }
         kotlinx.coroutines.delay(MacOsRandomWallpaperCategory.ROTATION_INTERVAL_MS)
       } else {
         // Offline or all attempted URLs failed; retry after a short interval while showing calm gradient fallback.
@@ -936,34 +1005,42 @@ private fun RandomWallpaperBackdrop(
     }
   }
 
-  Box(modifier = modifier.fillMaxSize().background(fallbackBrush)) {
-    androidx.compose.animation.Crossfade(
-      targetState = currentBitmap,
-      animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-      label = "random_wallpaper_crossfade",
-    ) { bmp ->
-      if (bmp != null) {
-        Image(
-          bitmap = bmp,
-          contentDescription = null,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
+  if (currentBitmap != null) {
+    Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+      val dstSize =
+        IntSize(
+          size.width.roundToInt().coerceAtLeast(1),
+          size.height.roundToInt().coerceAtLeast(1),
         )
-      } else {
-        Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+      val prev = previousBitmap
+      val cur = currentBitmap
+      if (prev != null) {
+        drawImage(
+          image = prev,
+          dstOffset = IntOffset.Zero,
+          dstSize = dstSize,
+          filterQuality = FilterQuality.Low,
+        )
+      }
+      if (cur != null) {
+        val alpha = if (prev != null) fadeAlpha.value.coerceIn(0f, 1f) else 1f
+        drawImage(
+          image = cur,
+          dstOffset = IntOffset.Zero,
+          dstSize = dstSize,
+          alpha = alpha,
+          filterQuality = FilterQuality.Low,
+        )
       }
     }
-    // Gentle dark readability scrim so TV icons, titles, and clock stay crisp over any 4K photo.
+  } else {
     Box(
       modifier =
-        Modifier.fillMaxSize()
-          .background(
-            Brush.verticalGradient(
-              0f to Color.Black.copy(alpha = 0.48f),
-              0.45f to Color.Black.copy(alpha = 0.28f),
-              1f to Color.Black.copy(alpha = 0.56f),
-            )
-          )
+        modifier
+          .fillMaxSize()
+          .graphicsLayer {}
+          .background(Color(0xFF0A0F1A))
+          .background(fallbackBrush)
     )
   }
 }

@@ -530,13 +530,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             selectedUrlsByCategory = state.settings.macOsRandomWallpaperSelectedUrls,
             controller = ambientBackdropController,
             animateLiveOrbs = animateLiveOrbs,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {},
           )
         }
         state.activeTab == LauncherTab.HOME && activeLayoutTheme.isPlayStationStyle -> {
           PlayStatoonHeroBackdrop(
             controller = ambientBackdropController,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {},
           )
         }
         else -> {
@@ -602,6 +602,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             isCarouselSourceMenuOpen = false
             isSettingsMenuOpen = !isSettingsMenuOpen
           },
+          modifier = Modifier.graphicsLayer {},
         )
 
         BackHandler(
@@ -614,7 +615,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           viewModel.resetHomeToFirstFavorite()
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp)) {
+        Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp).graphicsLayer {}) {
           when (state.activeTab) {
             LauncherTab.HOME -> {
               HomeDashboardContent(

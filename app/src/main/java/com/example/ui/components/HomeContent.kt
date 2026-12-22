@@ -843,7 +843,7 @@ private fun TopPillTab(
       text = label,
       color = textColor,
       style = MaterialTheme.typography.titleMedium,
-      fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
       modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
     )
   }
@@ -879,7 +879,6 @@ private fun TopActionTextButton(
           scaleX = s
           scaleY = s
         }
-        .clip(btnShape)
         .then(
           if (isMacOsStyle) {
             Modifier.background(Color(0x66121622), btnShape)
@@ -925,7 +924,7 @@ private fun TopActionTextButton(
       text = label,
       color = if (active) Color.White else colors.textSecondary,
       style = MaterialTheme.typography.titleMedium,
-      fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+      fontWeight = FontWeight.SemiBold,
       modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
     )
   }

@@ -449,7 +449,7 @@ fun WeatherScreen(
     val isCompact = maxWidth < 680.dp
 
     Column(
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.fillMaxSize().graphicsLayer {},
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       // Pinned Header & Range Toggle: always composed & visible so Up/Down focus never fights LazyColumn recycling
@@ -566,8 +566,7 @@ fun WeatherScreen(
           Box(
             modifier =
               Modifier.fillMaxWidth()
-                .clip(heroShape)
-                .background(heroGradient)
+                .background(heroGradient, heroShape)
                 .border(
                   width = 1.dp,
                   color = if (isMacOs) Color.White.copy(alpha = 0.16f) else colors.borderSubtle,
@@ -585,8 +584,7 @@ fun WeatherScreen(
               ) {
                 Box(
                   modifier =
-                    Modifier.clip(CircleShape)
-                      .background(colors.glowAccent.copy(alpha = 0.22f))
+                    Modifier.background(colors.glowAccent.copy(alpha = 0.22f), CircleShape)
                       .padding(horizontal = 12.dp, vertical = 3.dp),
                 ) {
                   Text(
@@ -640,8 +638,7 @@ fun WeatherScreen(
               Box(
                 modifier =
                   Modifier.size(88.dp)
-                    .clip(CircleShape)
-                    .background(visual.glowColor),
+                    .background(visual.glowColor, CircleShape),
                 contentAlignment = Alignment.Center,
               ) {
                 Icon(
@@ -706,8 +703,7 @@ fun WeatherScreen(
                     Box(
                       modifier =
                         Modifier.size(34.dp)
-                          .clip(CircleShape)
-                          .background(visual.glowColor),
+                          .background(visual.glowColor, CircleShape),
                       contentAlignment = Alignment.Center,
                     ) {
                       Icon(
@@ -846,8 +842,7 @@ fun WeatherScreen(
           Box(
             modifier =
               Modifier
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.15f))
+                .background(Color.White.copy(alpha = 0.15f), CircleShape)
                 .clickable { onStopDemo() }
                 .padding(4.dp)
           ) {
@@ -972,8 +967,7 @@ private fun WeatherRangeButton(
         Box(
           modifier =
             Modifier.size(7.dp)
-              .clip(CircleShape)
-              .background(if (active) Color(0xFF0E7490) else Color(0xFF5EEAD4))
+              .background(if (active) Color(0xFF0E7490) else Color(0xFF5EEAD4), CircleShape)
         )
       }
     }
@@ -1146,8 +1140,7 @@ private fun ThreeDayForecastCard(
         Box(
           modifier =
             Modifier.size(46.dp)
-              .clip(CircleShape)
-              .background(visual.glowColor),
+              .background(visual.glowColor, CircleShape),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
@@ -1312,8 +1305,7 @@ private fun WeatherDayRow(
           Box(
             modifier =
               Modifier.size(34.dp)
-                .clip(CircleShape)
-                .background(visual.glowColor),
+                .background(visual.glowColor, CircleShape),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
@@ -1397,30 +1389,28 @@ private fun TemperatureRangeBar(
   val span = (weekMax - weekMin).coerceAtLeast(1).toFloat()
   val startFraction = ((dayMin - weekMin) / span).coerceIn(0f, 0.85f)
   val endFraction = ((dayMax - weekMin) / span).coerceIn(startFraction + 0.15f, 1f)
-  val barBrush = remember(colors.glowAccent) {
-    Brush.horizontalGradient(listOf(colors.glowAccent, Color(0xFFFBBF24)))
-  }
+  val glowAccent = colors.glowAccent
+  val trackColor = Color.White.copy(alpha = 0.12f)
 
-  Box(
-    modifier = modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
-  ) {
-    Row(modifier = Modifier.fillMaxSize()) {
-      if (startFraction > 0.001f) {
-        Spacer(modifier = Modifier.weight(startFraction))
+  Spacer(
+    modifier =
+      modifier.drawWithCache {
+        val barBrush = Brush.horizontalGradient(listOf(glowAccent, Color(0xFFFBBF24)))
+        val r = size.height * 0.5f
+        val corner = CornerRadius(r, r)
+        val startX = size.width * startFraction
+        val barW = (size.width * (endFraction - startFraction)).coerceAtLeast(size.height)
+        onDrawBehind {
+          drawRoundRect(color = trackColor, cornerRadius = corner)
+          drawRoundRect(
+            brush = barBrush,
+            topLeft = Offset(startX, 0f),
+            size = androidx.compose.ui.geometry.Size(barW.coerceAtMost(size.width - startX), size.height),
+            cornerRadius = corner,
+          )
+        }
       }
-      Box(
-        modifier =
-          Modifier.weight((endFraction - startFraction).coerceAtLeast(0.15f))
-            .fillMaxHeight()
-            .clip(CircleShape)
-            .background(barBrush)
-      )
-      val tail = 1f - endFraction
-      if (tail > 0.001f) {
-        Spacer(modifier = Modifier.weight(tail))
-      }
-    }
-  }
+  )
 }
 
 private data class WeatherVisual(
@@ -1527,7 +1517,7 @@ private fun createSoftRadialSprite(colors: IntArray, stops: FloatArray, sizePx: 
 private class WeatherOverlayParticles {
   val snowflakes = run {
     val rand = Random(42)
-    List(32) { idx ->
+    List(24) { idx ->
       val isNear = idx % 5 == 0
       val alpha = if (isNear) 0.50f + rand.nextFloat() * 0.34f else 0.28f + rand.nextFloat() * 0.42f
       SnowflakeParticle(
@@ -1544,7 +1534,7 @@ private class WeatherOverlayParticles {
 
   val raindrops = run {
     val rand = Random(101)
-    List(42) {
+    List(30) {
       val alpha = 0.26f + rand.nextFloat() * 0.42f
       RainParticle(
         xRatio = rand.nextFloat(),
@@ -1559,14 +1549,14 @@ private class WeatherOverlayParticles {
 
   val clouds = run {
     val rand = Random(777)
-    List(4) {
+    List(3) {
       CloudParticle(
         initialX = rand.nextFloat(),
-        yRatio = 0.12f + rand.nextFloat() * 0.72f,
-        scaleX = 0.95f + rand.nextFloat() * 1.05f,
-        scaleY = 0.48f + rand.nextFloat() * 0.48f,
-        speed = 0.010f + rand.nextFloat() * 0.016f,
-        alpha = 0.16f + rand.nextFloat() * 0.14f,
+        yRatio = 0.14f + it * 0.26f + rand.nextFloat() * 0.08f,
+        scaleX = 0.90f + rand.nextFloat() * 0.85f,
+        scaleY = 0.46f + rand.nextFloat() * 0.36f,
+        speed = 0.010f + rand.nextFloat() * 0.015f,
+        alpha = 0.16f + rand.nextFloat() * 0.12f,
         seed = rand.nextFloat() * 100f,
       )
     }
@@ -1574,14 +1564,14 @@ private class WeatherOverlayParticles {
 
   val fogBanks = run {
     val rand = Random(515)
-    List(4) {
+    List(3) {
       CloudParticle(
         initialX = rand.nextFloat(),
-        yRatio = 0.30f + rand.nextFloat() * 0.62f,
-        scaleX = 1.25f + rand.nextFloat() * 1.15f,
-        scaleY = 0.40f + rand.nextFloat() * 0.36f,
-        speed = 0.015f + rand.nextFloat() * 0.022f,
-        alpha = 0.20f + rand.nextFloat() * 0.16f,
+        yRatio = 0.32f + it * 0.22f + rand.nextFloat() * 0.06f,
+        scaleX = 1.15f + rand.nextFloat() * 0.85f,
+        scaleY = 0.38f + rand.nextFloat() * 0.30f,
+        speed = 0.015f + rand.nextFloat() * 0.020f,
+        alpha = 0.18f + rand.nextFloat() * 0.14f,
         seed = rand.nextFloat() * 100f,
       )
     }
@@ -1589,12 +1579,12 @@ private class WeatherOverlayParticles {
 
   val sunMotes = run {
     val rand = Random(999)
-    List(12) {
+    List(10) {
       val alpha = 0.25f + rand.nextFloat() * 0.42f
       SunMoteParticle(
         xRatio = rand.nextFloat(),
         speed = 0.03f + rand.nextFloat() * 0.06f,
-        radius = 2.0f + rand.nextFloat() * 3.4f,
+        radius = 2.0f + rand.nextFloat() * 3.2f,
         color = Color(0xFFFDE047).copy(alpha = alpha),
         seed = rand.nextFloat() * 100f,
       )
@@ -1828,29 +1818,22 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.FOG -> {
-        for (layer in 0 until 2) {
-          val baseY = height * (0.38f + layer * 0.28f)
-          val speed = (layer + 1) * 0.32f
-          val amp = 16f + layer * 8f
-          val bandHeight = height * (0.20f + layer * 0.05f)
-          val layerColor = if (layer == 0) Color(0x12E2E8F0) else Color(0x18E2E8F0)
-
-          particles.fogPath.reset()
-          particles.fogPath.moveTo(0f, baseY)
-          val steps = 8
-          for (i in 0..steps) {
-            val x = (i.toFloat() / steps) * width
-            val wave = sin((i * 0.9 + timeSec * speed + layer * 1.7)).toFloat() * amp
-            particles.fogPath.lineTo(x, baseY + wave)
-          }
-          particles.fogPath.lineTo(width, baseY + bandHeight)
-          particles.fogPath.lineTo(0f, baseY + bandHeight)
-          particles.fogPath.close()
-
-          drawPath(path = particles.fogPath, color = layerColor)
+        val baseY = height * 0.56f
+        val bandHeight = height * 0.22f
+        particles.fogPath.reset()
+        particles.fogPath.moveTo(0f, baseY)
+        val steps = 6
+        for (i in 0..steps) {
+          val x = (i.toFloat() / steps) * width
+          val wave = sin((i * 1.1 + timeSec * 0.40f)).toFloat() * 18f
+          particles.fogPath.lineTo(x, baseY + wave)
         }
+        particles.fogPath.lineTo(width, baseY + bandHeight)
+        particles.fogPath.lineTo(0f, baseY + bandHeight)
+        particles.fogPath.close()
+        drawPath(path = particles.fogPath, color = Color(0x14E2E8F0))
 
-        val baseSize = width.coerceAtLeast(height) * 0.34f
+        val baseSize = width.coerceAtLeast(height) * 0.26f
         particles.fogBanks.forEach { bank ->
           val cx = ((timeSec * bank.speed + bank.seed) % 1.45f - 0.22f) * width
           val cy = bank.yRatio * height + sin((timeSec * 0.35f + bank.seed).toDouble()).toFloat() * 12f
@@ -1867,7 +1850,7 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.CLOUDS -> {
-        val baseSize = width.coerceAtLeast(height) * 0.32f
+        val baseSize = width.coerceAtLeast(height) * 0.25f
         particles.clouds.forEach { cloud ->
           val cx = ((timeSec * cloud.speed + cloud.seed) % 1.42f - 0.20f) * width
           val cy = cloud.yRatio * height + sin((timeSec * 0.4f + cloud.seed).toDouble()).toFloat() * 10f
@@ -1885,8 +1868,8 @@ fun WeatherAnimatedOverlay(
 
       WeatherEffectType.SUNNY -> {
         val sunCenter = Offset(width * 0.86f, height * 0.16f)
-        val pulse = sin((timeSec * 1.1f).toDouble()).toFloat() * 0.07f + 1f
-        val sunSize = (width.coerceAtLeast(height) * 0.40f * pulse).roundToInt().coerceAtLeast(1)
+        val pulse = sin((timeSec * 1.1f).toDouble()).toFloat() * 0.06f + 1f
+        val sunSize = (width.coerceAtLeast(height) * 0.30f * pulse).roundToInt().coerceAtLeast(1)
 
         drawImage(
           image = particles.sunSprite,
@@ -1899,13 +1882,13 @@ fun WeatherAnimatedOverlay(
         rotate(rayAngle, sunCenter) {
           for (i in 0 until 6) {
             val angleRad = (i * 60.0 * PI / 180.0)
-            val endX = sunCenter.x + cos(angleRad).toFloat() * width * 0.48f
-            val endY = sunCenter.y + sin(angleRad).toFloat() * width * 0.48f
+            val endX = sunCenter.x + cos(angleRad).toFloat() * width * 0.30f
+            val endY = sunCenter.y + sin(angleRad).toFloat() * width * 0.30f
             drawLine(
               color = Color(0x0EFEF08A),
               start = sunCenter,
               end = Offset(endX, endY),
-              strokeWidth = 20f,
+              strokeWidth = 10f,
             )
           }
         }
