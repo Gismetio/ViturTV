@@ -61,6 +61,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -1146,26 +1147,18 @@ fun SettingsDialog(
   onOpenHomeSettings: () -> Unit,
   onPreviewNavSound: (Int) -> Unit = {},
   onSave: (
-    autoplayPreviews: Boolean,
-    showTrailers: Boolean,
-    randomCarouselVideos: Boolean,
     showFpsCounter: Boolean,
     muteNavSound: Boolean,
     navSoundVolume: Int,
-    maxPreviews: Int,
   ) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
   val activeLayoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
   val isMacOs = activeLayoutTheme.isMacOsStyle
-  var autoplay by remember(settings.autoplayVideoPreviews) { mutableStateOf(settings.autoplayVideoPreviews) }
-  var showTrailers by remember(settings.showTrailers) { mutableStateOf(settings.showTrailers) }
-  var randomVideos by remember(settings.randomCarouselVideos) { mutableStateOf(settings.randomCarouselVideos) }
   var showFpsCounter by remember(settings.showFpsCounter) { mutableStateOf(settings.showFpsCounter) }
   var muteNavSound by remember(settings.muteNavSound) { mutableStateOf(settings.muteNavSound) }
   var navSoundVolume by remember(settings.navSoundVolume) { mutableIntStateOf(settings.navSoundVolume) }
-  var maxPreviews by remember(settings.maxPreviews) { mutableIntStateOf(settings.maxPreviews) }
 
   ViturDialog(
     onDismissRequest = onDismiss,
@@ -1182,11 +1175,14 @@ fun SettingsDialog(
       border = BorderStroke(1.dp, Color.White.copy(alpha = if (isMacOs) 0.18f else 0.16f)),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1206,67 +1202,6 @@ fun SettingsDialog(
             modifier = Modifier.testTag("settings_close_button"),
           )
         }
-
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = colors.surfaceGlass,
-          border = BorderStroke(1.dp, colors.borderSubtle),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              text = "Количество превью в карусели",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = "Число карточек для листания (от 10 до 25 с шагом 5)",
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.labelSmall,
-            )
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              listOf(10, 15, 20, 25).forEach { count ->
-                PreviewCountChip(
-                  count = count,
-                  selected = maxPreviews == count,
-                  onClick = { maxPreviews = count },
-                  modifier = Modifier.weight(1f).testTag("preview_count_$count"),
-                )
-              }
-            }
-          }
-        }
-
-        SettingToggleRow(
-          title = "Автовоспроизведение видео-предпросмотра",
-          subtitle = "Проигрывать видео в окне «Для тебя» при наведении",
-          checked = autoplay,
-          onCheckedChange = { autoplay = it },
-          modifier = Modifier.testTag("settings_autoplay_switch"),
-        )
-
-        SettingToggleRow(
-          title = "Показ трейлеров",
-          subtitle = "Искать трейлеры для Lampa и КиноПоиск в карусели",
-          checked = showTrailers,
-          onCheckedChange = { showTrailers = it },
-          modifier = Modifier.testTag("settings_show_trailers_switch"),
-        )
-
-        SettingToggleRow(
-          title = "Случайные видео в карусели",
-          subtitle = "Перемешивать и подгружать случайные видео при открытии, беря готовые из кэша",
-          checked = randomVideos,
-          onCheckedChange = { randomVideos = it },
-          modifier = Modifier.testTag("settings_random_videos_switch"),
-        )
 
         SettingToggleRow(
           title = "Счётчик кадров",
@@ -1403,14 +1338,14 @@ fun SettingsDialog(
         }
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
           horizontalArrangement = Arrangement.Center,
         ) {
           DialogPillButton(
             label = "Сохранить",
             primary = true,
             onClick = {
-              onSave(autoplay, showTrailers, randomVideos, showFpsCounter, muteNavSound, navSoundVolume, maxPreviews)
+              onSave(showFpsCounter, muteNavSound, navSoundVolume)
             },
             modifier = Modifier.widthIn(min = 210.dp).testTag("settings_save_button"),
           )
@@ -1462,11 +1397,14 @@ fun WeatherSettingsDialog(
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1524,6 +1462,7 @@ fun WeatherSettingsDialog(
           subtitle = "Полноэкранные эффекты дождя, грозы, снега, тумана, облаков и солнца",
           checked = animated,
           onCheckedChange = { animated = it },
+          icon = Icons.Rounded.AutoAwesome,
           modifier = Modifier.testTag("weather_settings_animated_switch"),
         )
 
@@ -1537,7 +1476,7 @@ fun WeatherSettingsDialog(
         )
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
           horizontalArrangement = Arrangement.Center,
         ) {
           DialogPillButton(
@@ -1609,11 +1548,14 @@ fun CameraSettingsDialog(
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1688,7 +1630,7 @@ fun CameraSettingsDialog(
         )
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
           horizontalArrangement = Arrangement.Center,
         ) {
           DialogPillButton(
@@ -2924,11 +2866,14 @@ fun HdmiInputConfigDialog(
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2999,7 +2944,7 @@ fun HdmiInputConfigDialog(
         }
 
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           DialogPillButton(
@@ -3792,7 +3737,7 @@ private fun SettingClickableItem(
 }
 
 @Composable
-private fun PreviewCountChip(
+internal fun PreviewCountChip(
   count: Int,
   selected: Boolean,
   onClick: () -> Unit,
@@ -4068,7 +4013,7 @@ private fun PermissionStatusPillButton(
 }
 
 @Composable
-private fun DialogPillButton(
+internal fun DialogPillButton(
   label: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -5007,7 +4952,7 @@ internal fun IconPillButton(
 }
 
 @Composable
-private fun SettingToggleRow(
+internal fun SettingToggleRow(
   title: String,
   subtitle: String,
   checked: Boolean,
@@ -5174,11 +5119,14 @@ fun AppearanceDialog(
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {

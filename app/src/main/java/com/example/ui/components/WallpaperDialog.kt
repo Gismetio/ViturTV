@@ -26,8 +26,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.MacOsLiveWallpaper
+import com.example.model.MacOsRandomWallpaperCategory
 import com.example.model.MacOsStaticWallpaper
 import com.example.model.MacOsWallpaperMode
 import com.example.ui.theme.ViturTheme
@@ -66,15 +71,21 @@ fun WallpaperDialog(
   currentModeId: String,
   currentStaticId: String,
   currentLiveId: String = "aurora",
+  currentRandomCategoryId: String = "auto",
   onSelectMode: (String) -> Unit,
   onSelectStaticPreset: (String) -> Unit,
   onSelectLivePreset: (String) -> Unit = {},
+  onSelectRandomCategory: (String) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
   val activeMode = remember(currentModeId) { MacOsWallpaperMode.fromId(currentModeId) }
   val activeStatic = remember(currentStaticId) { MacOsStaticWallpaper.fromId(currentStaticId) }
   val activeLive = remember(currentLiveId) { MacOsLiveWallpaper.fromId(currentLiveId) }
+  val activeRandomCategory =
+    remember(currentRandomCategoryId) {
+      MacOsRandomWallpaperCategory.fromId(currentRandomCategoryId)
+    }
   val initialFocus = remember { FocusRequester() }
 
   LaunchedEffect(Unit) {
@@ -96,12 +107,16 @@ fun WallpaperDialog(
       color = Color(0xFF121722),
       border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
+      // verticalScroll BEFORE padding ensures scaled white focus ring on Закрыть never clips.
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -124,19 +139,12 @@ fun WallpaperDialog(
                 modifier = Modifier.size(22.dp),
               )
             }
-            Column {
-              Text(
-                text = "Обои экрана",
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "Фоновый режим экрана (по умолчанию — статические для 60 FPS)",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.bodySmall,
-              )
-            }
+            Text(
+              text = "Обои экрана",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.Bold,
+            )
           }
           Spacer(modifier = Modifier.width(12.dp))
           IconPillButton(
@@ -154,7 +162,7 @@ fun WallpaperDialog(
             val icon =
               when (mode) {
                 MacOsWallpaperMode.STATIC -> Icons.Rounded.Wallpaper
-                MacOsWallpaperMode.AMBIENT -> Icons.Rounded.Gradient
+                MacOsWallpaperMode.AMBIENT -> Icons.Rounded.Collections
                 MacOsWallpaperMode.LIVE -> Icons.Rounded.AutoAwesome
               }
             WallpaperModeRow(
@@ -170,46 +178,74 @@ fun WallpaperDialog(
           }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text(
-            text = "Стиль живых обоев",
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            MacOsLiveWallpaper.entries.forEach { preset ->
-              LiveWallpaperPresetCard(
-                preset = preset,
-                selected = activeMode == MacOsWallpaperMode.LIVE && preset == activeLive,
-                onClick = { onSelectLivePreset(preset.id) },
-                modifier = Modifier.weight(1f).testTag("wallpaper_live_preset_${preset.id}"),
+        when (activeMode) {
+          MacOsWallpaperMode.STATIC -> {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(
+                text = "Цвет статических обоев",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
               )
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                MacOsStaticWallpaper.entries.forEach { preset ->
+                  StaticWallpaperPresetCard(
+                    preset = preset,
+                    selected = preset == activeStatic,
+                    onClick = { onSelectStaticPreset(preset.id) },
+                    modifier = Modifier.weight(1f).testTag("wallpaper_preset_${preset.id}"),
+                  )
+                }
+              }
             }
           }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text(
-            text = "Цвет статических обоев",
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            MacOsStaticWallpaper.entries.forEach { preset ->
-              StaticWallpaperPresetCard(
-                preset = preset,
-                selected = activeMode == MacOsWallpaperMode.STATIC && preset == activeStatic,
-                onClick = { onSelectStaticPreset(preset.id) },
-                modifier = Modifier.weight(1f).testTag("wallpaper_preset_${preset.id}"),
+          MacOsWallpaperMode.LIVE -> {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(
+                text = "Стиль живых обоев",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
               )
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                MacOsLiveWallpaper.entries.forEach { preset ->
+                  LiveWallpaperPresetCard(
+                    preset = preset,
+                    selected = preset == activeLive,
+                    onClick = { onSelectLivePreset(preset.id) },
+                    modifier = Modifier.weight(1f).testTag("wallpaper_live_preset_${preset.id}"),
+                  )
+                }
+              }
+            }
+          }
+          MacOsWallpaperMode.AMBIENT -> {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(
+                text = "Категория рандомных обоев",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                MacOsRandomWallpaperCategory.entries.forEach { category ->
+                  RandomWallpaperCategoryCard(
+                    category = category,
+                    selected = category == activeRandomCategory,
+                    onClick = { onSelectRandomCategory(category.id) },
+                    modifier = Modifier.weight(1f).testTag("wallpaper_random_category_${category.id}"),
+                  )
+                }
+              }
             }
           }
         }
@@ -468,6 +504,93 @@ private fun LiveWallpaperPresetCard(
     Spacer(modifier = Modifier.height(6.dp))
     Text(
       text = preset.label,
+      color = if (active) Color(0xFF0F172A) else Color.White,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (active || selected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun RandomWallpaperCategoryCard(
+  category: MacOsRandomWallpaperCategory,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  var isFocused by remember { mutableStateOf(false) }
+  var isHovered by remember { mutableStateOf(false) }
+  val active = isFocused || isHovered
+  val shape = remember { RoundedCornerShape(14.dp) }
+  val previewBrush =
+    remember(category) {
+      Brush.linearGradient(
+        listOf(
+          Color(category.previewTopHex),
+          Color(category.previewMidHex),
+          Color(category.previewBottomHex),
+        )
+      )
+    }
+  val icon =
+    when (category) {
+      MacOsRandomWallpaperCategory.NATURE -> Icons.Rounded.Terrain
+      MacOsRandomWallpaperCategory.SPACE -> Icons.Rounded.RocketLaunch
+      MacOsRandomWallpaperCategory.MINIMAL -> Icons.Rounded.ViewQuilt
+      MacOsRandomWallpaperCategory.AUTO -> Icons.Rounded.Shuffle
+    }
+
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 48.dp)
+        .background(if (active) Color(0xFFEEF2F7) else Color(0xFF1A2130), shape)
+        .border(
+          width = if (active || selected) 2.dp else 1.dp,
+          color = if (active) Color.White else if (selected) colors.glowAccent else Color.White.copy(alpha = 0.12f),
+          shape = shape,
+        )
+        .onFocusChanged { isFocused = it.isFocused }
+        .pointerInput(category.id) {
+          awaitPointerEventScope {
+            while (true) {
+              when (awaitPointerEvent().type) {
+                PointerEventType.Enter -> isHovered = true
+                PointerEventType.Exit -> isHovered = false
+                else -> Unit
+              }
+            }
+          }
+        }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onClick,
+        )
+        .padding(8.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(42.dp)
+          .clip(RoundedCornerShape(8.dp))
+          .background(previewBrush),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = if (selected) Icons.Rounded.Check else icon,
+        contentDescription = category.label,
+        tint = Color.White,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = category.label,
       color = if (active) Color(0xFF0F172A) else Color.White,
       style = MaterialTheme.typography.labelMedium,
       fontWeight = if (active || selected) FontWeight.Bold else FontWeight.Medium,

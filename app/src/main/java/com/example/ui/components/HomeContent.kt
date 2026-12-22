@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbCloudy
@@ -280,6 +281,7 @@ fun SettingsMenuOverlay(
   onOpenSettings: () -> Unit,
   onOpenCameraSettings: () -> Unit,
   onOpenWeatherSettings: () -> Unit,
+  onOpenCarouselSettings: () -> Unit,
   onOpenThemes: () -> Unit,
   onOpenWallpaper: () -> Unit,
   onOpenNetworkDiagnostics: () -> Unit,
@@ -319,6 +321,7 @@ fun SettingsMenuOverlay(
       onOpenSettings,
       onOpenCameraSettings,
       onOpenWeatherSettings,
+      onOpenCarouselSettings,
       onOpenThemes,
       onOpenWallpaper,
       onOpenSystemMonitor,
@@ -340,6 +343,7 @@ fun SettingsMenuOverlay(
           listOf(
             SettingsMenuEntry("menu_camera_settings", Icons.Rounded.Videocam, "Камера", onClick = onOpenCameraSettings),
             SettingsMenuEntry("menu_weather_settings", Icons.Rounded.WbSunny, "Погода", onClick = onOpenWeatherSettings),
+            SettingsMenuEntry("menu_carousel_settings", Icons.Rounded.ViewCarousel, "Карусель", onClick = onOpenCarouselSettings),
             SettingsMenuEntry("menu_system_monitor", Icons.Rounded.Memory, "Чистка ТВ", onClick = onOpenSystemMonitor),
             SettingsMenuEntry("menu_yandex_smart_home", Icons.Rounded.Home, "Умный дом Яндекс", onClick = onOpenYandexSmartHome),
           )
@@ -810,6 +814,7 @@ fun HomeDashboardContent(
       state.configuringHdmiInput != null ||
       state.isSettingsOpen ||
       state.isWeatherSettingsOpen ||
+      state.isCarouselSettingsOpen ||
       state.isCameraSettingsOpen ||
       state.isCameraSelectionOpen ||
       state.isCameraReorderOpen ||

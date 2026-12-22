@@ -1167,16 +1167,10 @@ fun CameraPreviewHero(
 
       // Bottom remote-control hint shown only in active camera control mode (replaces arrow/fullscreen overlay icons)
       if (!noCamerasSelected && innerActive) {
-        val hintText =
-          when {
-            isSplitCompact && isCompact -> "← → камеры  •  OK экран  •  Назад"
-            canSwitchCameras -> "Управление с пульта: ← → камеры  •  OK — весь экран  •  Назад — выход"
-            else -> "Управление с пульта: OK — весь экран  •  Назад — выход"
-          }
         Surface(
           shape = RoundedCornerShape(10.dp),
-          color = Color.Black.copy(alpha = 0.68f),
-          border = BorderStroke(1.dp, colors.cameraAccent.copy(alpha = 0.55f)),
+          color = Color(0xFF4B5563).copy(alpha = 0.58f),
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
           modifier =
             Modifier.align(Alignment.BottomCenter)
               .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -1184,7 +1178,7 @@ fun CameraPreviewHero(
               .testTag("camera_remote_hint"),
         ) {
           Text(
-            text = hintText,
+            text = "Управление с пульта",
             color = Color.White.copy(alpha = 0.94f),
             style = MaterialTheme.typography.labelSmall.copy(
               fontSize = if (isSplitCompact) 10.5.sp else 11.5.sp,

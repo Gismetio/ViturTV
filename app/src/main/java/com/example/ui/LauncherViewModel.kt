@@ -131,6 +131,7 @@ data class LauncherUiState(
   val contextMenuApp: AppItem? = null,
   val isSettingsOpen: Boolean = false,
   val isWeatherSettingsOpen: Boolean = false,
+  val isCarouselSettingsOpen: Boolean = false,
   val isCameraSettingsOpen: Boolean = false,
   val isCameraSelectionOpen: Boolean = false,
   val isCameraReorderOpen: Boolean = false,
@@ -227,6 +228,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val contextMenuApp = MutableStateFlow<AppItem?>(null)
   private val isSettingsOpen = MutableStateFlow(false)
   private val isWeatherSettingsOpen = MutableStateFlow(false)
+  private val isCarouselSettingsOpen = MutableStateFlow(false)
   private val isCameraSettingsOpen = MutableStateFlow(false)
   private val isCameraSelectionOpen = MutableStateFlow(false)
   private val isCameraReorderOpen = MutableStateFlow(false)
@@ -589,6 +591,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
       .combine(isThemesOpen) { state, themesOpen -> state.copy(isThemesOpen = themesOpen) }
       .combine(isWallpaperOpen) { state, wallpaperOpen -> state.copy(isWallpaperOpen = wallpaperOpen) }
+      .combine(isCarouselSettingsOpen) { state, carouselOpen -> state.copy(isCarouselSettingsOpen = carouselOpen) }
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
       .combine(yandexSmartHomeState) { state, yh -> state.copy(yandexSmartHome = yh) }
@@ -1060,6 +1063,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             macOsWallpaperMode = s.macOsWallpaperMode,
             macOsStaticWallpaperId = s.macOsStaticWallpaperId,
             macOsLiveWallpaperId = s.macOsLiveWallpaperId,
+            macOsRandomWallpaperCategory = s.macOsRandomWallpaperCategory,
             weatherCity = s.weatherCity,
             autoplayVideoPreviews = s.autoplayVideoPreviews,
             showTrailers = s.showTrailers,
@@ -1456,6 +1460,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     contextMenuApp.value = null
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
+    isCarouselSettingsOpen.value = false
     isCameraSettingsOpen.value = false
     isCameraSelectionOpen.value = false
     isCameraReorderOpen.value = false
@@ -1953,6 +1958,74 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isWeatherSettingsOpen.value = false
   }
 
+  fun openCarouselSettings() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    isWallpaperOpen.value = false
+    isCarouselSettingsOpen.value = true
+  }
+
+  fun closeCarouselSettings() {
+    isCarouselSettingsOpen.value = false
+  }
+
+  fun saveCarouselSettings(
+    autoplayPreviews: Boolean,
+    showTrailers: Boolean,
+    randomCarouselVideos: Boolean,
+    maxPreviews: Int,
+  ) {
+    viewModelScope.launch {
+      val prevSettings = settingsFlow.value
+      val trailersChanged = prevSettings.showTrailers != showTrailers
+      val countChanged = prevSettings.maxPreviews != maxPreviews
+      val randomChanged = prevSettings.randomCarouselVideos != randomCarouselVideos
+      prefsRepo.updateAutoplayPreviews(autoplayPreviews)
+      prefsRepo.updateShowTrailers(showTrailers)
+      prefsRepo.updateRandomCarouselVideos(randomCarouselVideos)
+      prefsRepo.updateMaxPreviews(maxPreviews)
+      if (trailersChanged) {
+        appRepo.clearPreviewCache()
+      }
+      isCarouselSettingsOpen.value = false
+      scheduleSnapshotPersist()
+      if (trailersChanged || countChanged || randomChanged) {
+        val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+        if (currentApp != null && !currentApp.isCamera) {
+          isCarouselLoading.value = true
+          activePreviews.value = emptyList()
+          val requested = settingsFlow.value.appPreviewSources[currentApp.id]
+          val loaded =
+            try {
+              appRepo.loadPreviewsForApp(
+                app = currentApp,
+                requestedSourceId = requested,
+                maxCount = maxPreviews,
+                forceRefresh = trailersChanged,
+                showTrailers = showTrailers,
+                randomVideos = randomCarouselVideos,
+              )
+            } catch (ce: CancellationException) {
+              throw ce
+            } catch (_: Throwable) {
+              null
+            }
+          isCarouselLoading.value = false
+          if (loaded != null && (settledAppId.value == currentApp.id || focusedAppId.value == currentApp.id)) {
+            activePreviewSources.value = loaded.first
+            activePreviewSourceId.value = loaded.second
+            activePreviews.value = loaded.third
+            scheduleCarouselPreload(loaded.third)
+          }
+        }
+      }
+      showBanner("Настройки карусели сохранены")
+    }
+  }
+
   fun saveWeatherSettings(
     weatherCity: String,
     showWeatherTab: Boolean,
@@ -2139,6 +2212,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       scheduleSnapshotPersist()
       val label = com.example.model.MacOsLiveWallpaper.fromId(presetId).label
       showBanner("Живые обои: $label")
+    }
+  }
+
+  fun setMacOsRandomWallpaperCategory(categoryId: String) {
+    viewModelScope.launch {
+      prefsRepo.updateMacOsRandomWallpaperCategory(categoryId)
+      prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.AMBIENT.id)
+      scheduleSnapshotPersist()
+      val label = com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId).label
+      showBanner("Рандомные обои: $label")
     }
   }
 
@@ -2782,60 +2865,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun saveSettings(
-    autoplayPreviews: Boolean,
-    showTrailers: Boolean,
-    randomCarouselVideos: Boolean,
     showFpsCounter: Boolean,
     muteNavSound: Boolean,
     navSoundVolume: Int,
-    maxPreviews: Int,
   ) {
     viewModelScope.launch {
-      val prevSettings = settingsFlow.value
-      val trailersChanged = prevSettings.showTrailers != showTrailers
-      val countChanged = prevSettings.maxPreviews != maxPreviews
-      val randomChanged = prevSettings.randomCarouselVideos != randomCarouselVideos
-      prefsRepo.updateAutoplayPreviews(autoplayPreviews)
-      prefsRepo.updateShowTrailers(showTrailers)
-      prefsRepo.updateRandomCarouselVideos(randomCarouselVideos)
       prefsRepo.updateShowFpsCounter(showFpsCounter)
       prefsRepo.updateMuteNavSound(muteNavSound)
       prefsRepo.updateNavSoundVolume(navSoundVolume)
-      prefsRepo.updateMaxPreviews(maxPreviews)
-      if (trailersChanged) {
-        appRepo.clearPreviewCache()
-      }
       isSettingsOpen.value = false
-      if (trailersChanged || countChanged || randomChanged) {
-        val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
-        if (currentApp != null && !currentApp.isCamera) {
-          isCarouselLoading.value = true
-          activePreviews.value = emptyList()
-          val requested = settingsFlow.value.appPreviewSources[currentApp.id]
-          val loaded =
-            try {
-              appRepo.loadPreviewsForApp(
-                app = currentApp,
-                requestedSourceId = requested,
-                maxCount = maxPreviews,
-                forceRefresh = trailersChanged,
-                showTrailers = showTrailers,
-                randomVideos = randomCarouselVideos,
-              )
-            } catch (ce: CancellationException) {
-              throw ce
-            } catch (_: Throwable) {
-              null
-            }
-          isCarouselLoading.value = false
-          if (loaded != null && (settledAppId.value == currentApp.id || focusedAppId.value == currentApp.id)) {
-            activePreviewSources.value = loaded.first
-            activePreviewSourceId.value = loaded.second
-            activePreviews.value = loaded.third
-            scheduleCarouselPreload(loaded.third)
-          }
-        }
-      }
+      scheduleSnapshotPersist()
       showBanner("Настройки сохранены")
     }
   }
@@ -2889,6 +2928,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       configuringHdmiInput.value != null ||
       isSettingsOpen.value ||
       isWeatherSettingsOpen.value ||
+      isCarouselSettingsOpen.value ||
       isCameraSettingsOpen.value ||
       isCameraSelectionOpen.value ||
       isCameraReorderOpen.value ||

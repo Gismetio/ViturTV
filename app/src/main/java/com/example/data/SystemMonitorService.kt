@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -37,6 +38,7 @@ data class SystemMonitorSnapshot(
   val storageFreeBytes: Long = 0L,
   val storageUsedPercent: Int = 0,
   val network: NetworkConnectionInfo = NetworkConnectionInfo(),
+  val networkRateBytesPerSec: Long? = null,
   val coverCacheBytes: Long = 0L,
   val iconsCacheBytes: Long = 0L,
   val deviceModel: String = "",
@@ -78,6 +80,8 @@ class SystemMonitorService(
 
   @Volatile private var lastCpuTotal: Long = 0L
   @Volatile private var lastCpuIdle: Long = 0L
+  @Volatile private var lastTrafficBytes: Long = -1L
+  @Volatile private var lastTrafficTimeMs: Long = 0L
 
   private val imageCacheDir: File
     get() = File(appContext.cacheDir, "vitur_image_cache")
@@ -118,6 +122,7 @@ class SystemMonitorService(
     val netInfo =
       runCatching { networkDiagnostics.readConnectionInfo() }
         .getOrDefault(NetworkConnectionInfo())
+    val netRateBps = readNetworkRateBytesPerSec()
     val coversBytes = directorySizeBytes(imageCacheDir) + directorySizeBytes(carouselCacheDir)
     val iconsBytes = directorySizeBytes(iconCacheDir)
 
@@ -146,12 +151,31 @@ class SystemMonitorService(
       storageFreeBytes = stFree,
       storageUsedPercent = stPct,
       network = netInfo,
+      networkRateBytesPerSec = netRateBps,
       coverCacheBytes = coversBytes,
       iconsCacheBytes = iconsBytes,
       deviceModel = deviceModel,
       androidVersion = Build.VERSION.RELEASE.orEmpty(),
       uptimeMillis = SystemClock.elapsedRealtime().coerceAtLeast(0L),
     )
+  }
+
+  private fun readNetworkRateBytesPerSec(): Long? {
+    val rx = TrafficStats.getTotalRxBytes()
+    val tx = TrafficStats.getTotalTxBytes()
+    if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+      return null
+    }
+    val total = (rx + tx).coerceAtLeast(0L)
+    val nowMs = SystemClock.elapsedRealtime()
+    val prevBytes = lastTrafficBytes
+    val prevTimeMs = lastTrafficTimeMs
+    lastTrafficBytes = total
+    lastTrafficTimeMs = nowMs
+    if (prevBytes < 0L || prevTimeMs <= 0L) return 0L
+    val dtMs = (nowMs - prevTimeMs).coerceAtLeast(1L)
+    val delta = (total - prevBytes).coerceAtLeast(0L)
+    return (delta * 1000L) / dtMs
   }
 
   private data class StorageTuple(
@@ -448,6 +472,14 @@ class SystemMonitorService(
         days > 0 -> "${days} д ${hours} ч"
         hours > 0 -> "${hours} ч ${mins} мин"
         else -> "${mins} мин"
+      }
+    }
+    fun formatRate(bytesPerSec: Long): String {
+      val safe = bytesPerSec.coerceAtLeast(0L).toDouble()
+      return when {
+        safe >= BYTES_PER_MB -> String.format(Locale.US, "%.1f МБ/с", safe / BYTES_PER_MB)
+        safe >= 1024.0 -> String.format(Locale.US, "%.0f КБ/с", safe / 1024.0)
+        else -> "0 КБ/с"
       }
     }
   }

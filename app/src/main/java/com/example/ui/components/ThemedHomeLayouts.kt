@@ -123,15 +123,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Scale
 import com.example.data.AppIconDiskCache
 import com.example.data.YandexScenario
 import com.example.data.YandexSmartDevice
 import com.example.model.AppItem
 import com.example.model.MacOsLiveWallpaper
+import com.example.model.MacOsRandomWallpaperCategory
 import com.example.model.MacOsStaticWallpaper
 import com.example.model.MacOsWallpaperMode
 import com.example.model.PreviewItem
+import com.example.model.RandomWallpaperCatalog
 import com.example.model.WeatherInfo
 import com.example.ui.LauncherUiState
 import java.text.SimpleDateFormat
@@ -523,28 +528,19 @@ fun MacOsStreakBackdrop(
 private object StaticWallpaperBitmapCache {
   val cache = LruCache<String, ImageBitmap>(8)
   val liveBaseCache = LruCache<String, ImageBitmap>(6)
-  val liveRibbonCache = LruCache<String, ImageBitmap>(6)
+  val liveOrbCache = LruCache<String, ImageBitmap>(18)
 }
-
-private val BAYER_4X4 =
-  intArrayOf(
-    0, 8, 2, 10,
-    12, 4, 14, 6,
-    3, 11, 1, 9,
-    15, 7, 13, 5,
-  )
 
 private fun blendChannel(c0: Int, c1: Int, t: Float): Float = c0 + (c1 - c0) * t
 
 /**
- * Bakes a 2x-wide seamless horizontal aurora base strip as opaque RGB_565 (50% GPU bandwidth,
- * zero alpha blending, Bayer-dithered to eliminate banding on 4K TVs).
+ * Smooth, block-free, opaque RGB_565 base backdrop for LIVE wallpapers (zero dithering stripes,
+ * ~24 KB total RAM, drawn once with zero per-frame redraws).
  */
 private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): ImageBitmap {
-  val tileW = 160
-  val h = 90
-  val fullW = tileW * 2
-  val pixels = IntArray(fullW * h)
+  val w = 128
+  val h = 72
+  val pixels = IntArray(w * h)
   val baseR = (preset.baseHex.toInt() ushr 16) and 0xFF
   val baseG = (preset.baseHex.toInt() ushr 8) and 0xFF
   val baseB = preset.baseHex.toInt() and 0xFF
@@ -557,50 +553,37 @@ private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): ImageBitmap {
   val w2G = (preset.wave2Hex.toInt() ushr 8) and 0xFF
   val w2B = preset.wave2Hex.toInt() and 0xFF
 
-  val ribR = (preset.ribbonHex.toInt() ushr 16) and 0xFF
-  val ribG = (preset.ribbonHex.toInt() ushr 8) and 0xFF
-  val ribB = preset.ribbonHex.toInt() and 0xFF
-
-  val twoPi = Math.PI * 2.0
-  val hDenom = (h - 1).coerceAtLeast(1).toFloat()
-
+  val wm = (w - 1).coerceAtLeast(1).toFloat()
+  val hm = (h - 1).coerceAtLeast(1).toFloat()
   for (y in 0 until h) {
-    val v = y / hDenom
-    val envY = sin(Math.PI * v).toFloat().coerceIn(0f, 1f)
-    val smoothY = envY * envY * (3f - 2f * envY)
-    val rowOffset = y * fullW
-    val bayerRow = (y and 3) * 4
-    for (x in 0 until tileW) {
-      val angle = twoPi * x / tileW
-      val wave1 = (0.5 + 0.5 * sin(angle + 2.1 * v + 0.55 * cos(angle * 2.0 - 1.8 * v))).toFloat()
-      val wave2 = (0.5 + 0.5 * cos(angle * 2.0 - 2.4 * v + 0.65 * sin(angle + 1.5 * v))).toFloat()
+    val v = y / hm
+    val row = y * w
+    for (x in 0 until w) {
+      val u = x / wm
+      // Gentle smooth diagonal ambient bed (no harsh bands or stripes).
+      val dx1 = u - 0.18f
+      val dy1 = v - 0.25f
+      val g1 = kotlin.math.exp(-(dx1 * dx1 * 1.4f + dy1 * dy1 * 2.1f)) * 0.26f
 
-      val t1 = (0.54f * wave1 * (0.30f + 0.70f * smoothY)).coerceIn(0f, 1f)
-      val t2 = (0.44f * wave2 * (0.25f + 0.75f * smoothY)).coerceIn(0f, 1f)
-      val tRib = (0.14f * wave1 * wave2 * smoothY).coerceIn(0f, 1f)
+      val dx2 = u - 0.84f
+      val dy2 = v - 0.78f
+      val g2 = kotlin.math.exp(-(dx2 * dx2 * 1.3f + dy2 * dy2 * 1.9f)) * 0.24f
 
-      var r = blendChannel(baseR, w1R, t1)
-      var g = blendChannel(baseG, w1G, t1)
-      var b = blendChannel(baseB, w1B, t1)
+      var r = blendChannel(baseR, w1R, g1)
+      var g = blendChannel(baseG, w1G, g1)
+      var b = blendChannel(baseB, w1B, g1)
 
-      r += (w2R - r) * t2
-      g += (w2G - g) * t2
-      b += (w2B - b) * t2
+      r += (w2R - r) * g2
+      g += (w2G - g) * g2
+      b += (w2B - b) * g2
 
-      r += (ribR - r) * tRib
-      g += (ribG - g) * tRib
-      b += (ribB - b) * tRib
-
-      val dither = (BAYER_4X4[bayerRow + (x and 3)] / 16f - 0.5f) * 3.4f
-      val ir = (r + dither).roundToInt().coerceIn(0, 255)
-      val ig = (g + dither).roundToInt().coerceIn(0, 255)
-      val ib = (b + dither).roundToInt().coerceIn(0, 255)
-      val color = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
-      pixels[rowOffset + x] = color
-      pixels[rowOffset + tileW + x] = color
+      val ir = r.roundToInt().coerceIn(0, 255)
+      val ig = g.roundToInt().coerceIn(0, 255)
+      val ib = b.roundToInt().coerceIn(0, 255)
+      pixels[row + x] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
     }
   }
-  val argb = Bitmap.createBitmap(pixels, fullW, h, Bitmap.Config.ARGB_8888)
+  val argb = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
   val rgb565 = argb.copy(Bitmap.Config.RGB_565, false)
   return if (rgb565 != null) {
     argb.recycle()
@@ -611,46 +594,50 @@ private fun buildLiveBaseTexture(preset: MacOsLiveWallpaper): ImageBitmap {
 }
 
 /**
- * Bakes a 2x-wide seamless horizontal aurora ribbon overlay at compact resolution for
- * ultra-fast RenderThread GPU translation without BitmapShader or per-frame redraws.
+ * Generates a silky 96×96 Gaussian-falloff radial glow sprite whose edge alpha reaches exact 0.0,
+ * making visible seams, borders, or stripes mathematically impossible when translated on GPU.
  */
-private fun buildLiveRibbonTexture(preset: MacOsLiveWallpaper): ImageBitmap {
-  val tileW = 128
-  val h = 72
-  val fullW = tileW * 2
-  val pixels = IntArray(fullW * h)
-  val w1R = (preset.wave1Hex.toInt() ushr 16) and 0xFF
-  val w1G = (preset.wave1Hex.toInt() ushr 8) and 0xFF
-  val w1B = preset.wave1Hex.toInt() and 0xFF
+private fun buildLiveGlowOrbTexture(
+  outerColorHex: Long,
+  coreColorHex: Long,
+  peakAlpha: Float,
+): ImageBitmap {
+  val size = 96
+  val pixels = IntArray(size * size)
+  val oR = (outerColorHex.toInt() ushr 16) and 0xFF
+  val oG = (outerColorHex.toInt() ushr 8) and 0xFF
+  val oB = outerColorHex.toInt() and 0xFF
 
-  val ribR = (preset.ribbonHex.toInt() ushr 16) and 0xFF
-  val ribG = (preset.ribbonHex.toInt() ushr 8) and 0xFF
-  val ribB = preset.ribbonHex.toInt() and 0xFF
+  val cR = (coreColorHex.toInt() ushr 16) and 0xFF
+  val cG = (coreColorHex.toInt() ushr 8) and 0xFF
+  val cB = coreColorHex.toInt() and 0xFF
 
-  val twoPi = Math.PI * 2.0
-  val hDenom = (h - 1).coerceAtLeast(1).toFloat()
+  val center = (size - 1) * 0.5f
+  val invRadius = 1f / center
 
-  for (y in 0 until h) {
-    val v = y / hDenom
-    val envY = sin(Math.PI * v).pow(1.6).toFloat().coerceIn(0f, 1f)
-    val rowOffset = y * fullW
-    for (x in 0 until tileW) {
-      val angle = twoPi * x / tileW
-      val band1 = sin(angle * 2.0 + 3.2 * v + 0.7 * sin(angle - 2.0 * v)).toFloat()
-      val band2 = cos(angle + 2.2 * v - 0.6 * cos(angle * 2.0 + v)).toFloat()
-      val ridge = ((band1 * 0.55f + band2 * 0.45f + 1f) * 0.5f).coerceIn(0f, 1f)
-      val smoothRidge = ridge * ridge * (3f - 2f * ridge)
-      val intensity = (smoothRidge * smoothRidge * envY).coerceIn(0f, 1f)
-      val alpha = (92f * intensity).roundToInt().coerceIn(0, 255)
-      val r = blendChannel(w1R, ribR, smoothRidge).roundToInt().coerceIn(0, 255)
-      val g = blendChannel(w1G, ribG, smoothRidge).roundToInt().coerceIn(0, 255)
-      val b = blendChannel(w1B, ribB, smoothRidge).roundToInt().coerceIn(0, 255)
-      val color = (alpha shl 24) or (r shl 16) or (g shl 8) or b
-      pixels[rowOffset + x] = color
-      pixels[rowOffset + tileW + x] = color
+  for (y in 0 until size) {
+    val ny = (y - center) * invRadius
+    val ny2 = ny * ny
+    val row = y * size
+    for (x in 0 until size) {
+      val nx = (x - center) * invRadius
+      val r2 = nx * nx + ny2
+      if (r2 >= 1f) {
+        pixels[row + x] = 0
+      } else {
+        // Smooth Gaussian multiplied by smooth edge fade to guarantee exact 0 at r = 1.
+        val edge = (1f - r2)
+        val gauss = kotlin.math.exp(-r2 * 4.2f) * edge * edge
+        val coreMix = kotlin.math.exp(-r2 * 5.2f).coerceIn(0f, 1f) * 0.45f
+        val a = (peakAlpha * gauss * 255f).roundToInt().coerceIn(0, 255)
+        val r = blendChannel(oR, cR, coreMix).roundToInt().coerceIn(0, 255)
+        val g = blendChannel(oG, cG, coreMix).roundToInt().coerceIn(0, 255)
+        val b = blendChannel(oB, cB, coreMix).roundToInt().coerceIn(0, 255)
+        pixels[row + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+      }
     }
   }
-  return Bitmap.createBitmap(pixels, fullW, h, Bitmap.Config.ARGB_8888).asImageBitmap()
+  return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 private val MacOsSpotlightCardShape = RoundedCornerShape(16.dp)
@@ -701,7 +688,7 @@ private fun buildStaticWallpaperBitmap(preset: MacOsStaticWallpaper): ImageBitma
 /**
  * Unified MacOS wallpaper renderer supporting:
  * - STATIC: single opaque 96×54 ImageBitmap (locked 60 FPS, zero alpha blending, calm static look)
- * - AMBIENT: vertical color streaks extracted from the focused preview cover
+ * - AMBIENT ("Рандомные обои"): curated 4K internet photos by category rotating smoothly every 5 minutes
  * - LIVE: seamless edge-free periodic aurora/nebula Shader layers panning continuously at 60 FPS
  */
 @Composable
@@ -709,6 +696,7 @@ fun MacOsWallpaperBackdrop(
   modeId: String,
   staticPresetId: String,
   livePresetId: String = "aurora",
+  randomCategoryId: String = "auto",
   controller: AmbientBackdropController,
   animateLiveOrbs: Boolean,
   modifier: Modifier = Modifier,
@@ -716,7 +704,10 @@ fun MacOsWallpaperBackdrop(
   val mode = remember(modeId) { MacOsWallpaperMode.fromId(modeId) }
   when (mode) {
     MacOsWallpaperMode.AMBIENT -> {
-      MacOsStreakBackdrop(controller = controller, modifier = modifier)
+      RandomWallpaperBackdrop(
+        categoryId = randomCategoryId,
+        modifier = modifier,
+      )
     }
     MacOsWallpaperMode.STATIC -> {
       val preset = remember(staticPresetId) { MacOsStaticWallpaper.fromId(staticPresetId) }
@@ -745,11 +736,28 @@ fun MacOsWallpaperBackdrop(
               StaticWallpaperBitmapCache.liveBaseCache.put(preset.id, it)
             }
         }
-      val ribbonBmp =
+      val orb1Bmp =
         remember(preset.id) {
-          StaticWallpaperBitmapCache.liveRibbonCache.get(preset.id)
-            ?: buildLiveRibbonTexture(preset).also {
-              StaticWallpaperBitmapCache.liveRibbonCache.put(preset.id, it)
+          val k = "${preset.id}_orb1"
+          StaticWallpaperBitmapCache.liveOrbCache.get(k)
+            ?: buildLiveGlowOrbTexture(preset.wave1Hex, preset.ribbonHex, peakAlpha = 0.72f).also {
+              StaticWallpaperBitmapCache.liveOrbCache.put(k, it)
+            }
+        }
+      val orb2Bmp =
+        remember(preset.id) {
+          val k = "${preset.id}_orb2"
+          StaticWallpaperBitmapCache.liveOrbCache.get(k)
+            ?: buildLiveGlowOrbTexture(preset.wave2Hex, preset.wave1Hex, peakAlpha = 0.66f).also {
+              StaticWallpaperBitmapCache.liveOrbCache.put(k, it)
+            }
+        }
+      val orb3Bmp =
+        remember(preset.id) {
+          val k = "${preset.id}_orb3"
+          StaticWallpaperBitmapCache.liveOrbCache.get(k)
+            ?: buildLiveGlowOrbTexture(preset.ribbonHex, preset.wave2Hex, peakAlpha = 0.42f).also {
+              StaticWallpaperBitmapCache.liveOrbCache.put(k, it)
             }
         }
       val phaseState: androidx.compose.runtime.State<Float>? =
@@ -758,58 +766,193 @@ fun MacOsWallpaperBackdrop(
           transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Restart),
             label = "macos_live_phase",
           )
         } else {
           null
         }
-      // Pure RenderThread GPU matrix translation on pre-baked seamless 2x strips:
-      // ZERO Compose recompositions, ZERO Canvas redraws, ZERO BitmapShader matrix uploads per frame.
+      // Static opaque RGB_565 base + 3 tiny (96x96) Gaussian orbs (~126 KB total in GPU L1 cache):
+      // Smooth periodic Lissajous orbits via pure RenderThread graphicsLayer translation.
+      // Zero seams, zero stripes, zero recompositions, low fillrate for locked high FPS on 4K TVs.
       BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
         val density = LocalDensity.current
         val widthDp = maxWidth
         val heightDp = maxHeight
         val widthPx = with(density) { widthDp.toPx() }.coerceAtLeast(1f)
         val heightPx = with(density) { heightDp.toPx() }.coerceAtLeast(1f)
+        val twoPi = (Math.PI * 2.0).toFloat()
 
-        Canvas(
-          modifier =
-            Modifier.align(Alignment.CenterStart)
-              .requiredWidth(widthDp * 2f)
-              .requiredHeight(heightDp)
-              .graphicsLayer {
-                translationX = -(phaseState?.value ?: 0f) * widthPx
-              }
-        ) {
-          drawImage(
-            image = baseBmp,
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-            filterQuality = FilterQuality.Low,
-          )
-        }
+        Image(
+          bitmap = baseBmp,
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
+          modifier = Modifier.fillMaxSize(),
+        )
 
-        Canvas(
+        Image(
+          bitmap = orb1Bmp,
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
           modifier =
-            Modifier.align(Alignment.CenterStart)
-              .requiredWidth(widthDp * 2f)
-              .requiredHeight(heightDp * 0.84f)
+            Modifier.align(Alignment.Center)
+              .size(width = widthDp * 0.68f, height = heightDp * 0.96f)
               .graphicsLayer {
-                val p = phaseState?.value ?: 0f
-                translationX = -(1f - p) * widthPx
-                translationY = sin(p * Math.PI * 2.0).toFloat() * (heightPx * 0.025f)
-              }
-        ) {
-          drawImage(
-            image = ribbonBmp,
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-            filterQuality = FilterQuality.Low,
-          )
-        }
+                val angle = (phaseState?.value ?: 0.08f) * twoPi
+                translationX = (-0.20f + 0.24f * cos(angle)) * widthPx
+                translationY = (-0.16f + 0.14f * sin(angle * 2f)) * heightPx
+                alpha = 0.78f + 0.14f * sin(angle)
+              },
+        )
+
+        Image(
+          bitmap = orb2Bmp,
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
+          modifier =
+            Modifier.align(Alignment.Center)
+              .size(width = widthDp * 0.64f, height = heightDp * 0.90f)
+              .graphicsLayer {
+                val angle = (phaseState?.value ?: 0.35f) * twoPi + Math.PI.toFloat()
+                translationX = (0.20f + 0.22f * sin(angle)) * widthPx
+                translationY = (0.14f + 0.15f * cos(angle)) * heightPx
+                alpha = 0.72f + 0.16f * cos(angle)
+              },
+        )
+
+        Image(
+          bitmap = orb3Bmp,
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
+          modifier =
+            Modifier.align(Alignment.Center)
+              .size(width = widthDp * 0.50f, height = heightDp * 0.72f)
+              .graphicsLayer {
+                val angle = (phaseState?.value ?: 0.62f) * twoPi + 1.1f
+                translationX = (0.04f + 0.28f * sin(angle)) * widthPx
+                translationY = (0.02f + 0.22f * cos(angle * 2f)) * heightPx
+                alpha = 0.60f + 0.22f * sin(angle + 0.8f)
+              },
+        )
       }
     }
+  }
+}
+
+@Composable
+private fun RandomWallpaperBackdrop(
+  categoryId: String,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val category = remember(categoryId) { MacOsRandomWallpaperCategory.fromId(categoryId) }
+  val lowRam = remember(context) { AppIconDiskCache.isLowRamDevice(context) }
+  val fallbackBrush =
+    remember(category) {
+      Brush.verticalGradient(
+        listOf(
+          Color(category.previewTopHex),
+          Color(category.previewMidHex),
+          Color(category.previewBottomHex),
+        )
+      )
+    }
+
+  val targetSize =
+    remember(context, lowRam) {
+      val dm = context.resources.displayMetrics
+      val maxW = if (lowRam) 1920 else 2560
+      val maxH = if (lowRam) 1080 else 1440
+      val w = dm.widthPixels.coerceIn(960, maxW)
+      val h = dm.heightPixels.coerceIn(540, maxH)
+      w to h
+    }
+
+  val playlist =
+    remember(category) {
+      RandomWallpaperCatalog.urlsForCategory(category).shuffled()
+    }
+
+  var currentBitmap by remember(category.id) { mutableStateOf<ImageBitmap?>(null) }
+
+  LaunchedEffect(category.id, playlist) {
+    if (playlist.isEmpty()) return@LaunchedEffect
+    var index = 0
+    val loader = ViturImageLoader.get(context)
+    while (true) {
+      var loaded: ImageBitmap? = null
+      var attempts = 0
+      while (loaded == null && attempts < playlist.size.coerceAtMost(4)) {
+        val url = playlist[index % playlist.size]
+        index++
+        attempts++
+        val req =
+          ImageRequest.Builder(context.applicationContext)
+            .data(url)
+            .diskCacheKey("random_wp_4k_$url")
+            .memoryCacheKey("random_wp_${targetSize.first}x${targetSize.second}_$url")
+            .size(targetSize.first, targetSize.second)
+            .scale(Scale.FILL)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .allowHardware(false)
+            .crossfade(false)
+            .build()
+        loaded =
+          withContext(Dispatchers.IO) {
+            runCatching {
+              val res = loader.execute(req)
+              if (res is SuccessResult) {
+                (res.drawable as? android.graphics.drawable.BitmapDrawable)
+                  ?.bitmap
+                  ?.takeIf { !it.isRecycled }
+                  ?.asImageBitmap()
+              } else {
+                null
+              }
+            }.getOrNull()
+          }
+      }
+      if (loaded != null) {
+        currentBitmap = loaded
+        kotlinx.coroutines.delay(MacOsRandomWallpaperCategory.ROTATION_INTERVAL_MS)
+      } else {
+        // Offline or all attempted URLs failed; retry after a short interval while showing calm gradient fallback.
+        kotlinx.coroutines.delay(30_000L)
+      }
+    }
+  }
+
+  Box(modifier = modifier.fillMaxSize().background(fallbackBrush)) {
+    androidx.compose.animation.Crossfade(
+      targetState = currentBitmap,
+      animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+      label = "random_wallpaper_crossfade",
+    ) { bmp ->
+      if (bmp != null) {
+        Image(
+          bitmap = bmp,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
+        )
+      } else {
+        Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+      }
+    }
+    // Gentle dark readability scrim so TV icons, titles, and clock stay crisp over any 4K photo.
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              0f to Color.Black.copy(alpha = 0.48f),
+              0.45f to Color.Black.copy(alpha = 0.28f),
+              1f to Color.Black.copy(alpha = 0.56f),
+            )
+          )
+    )
   }
 }
 

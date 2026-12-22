@@ -266,8 +266,8 @@ enum class MacOsWallpaperMode(
   ),
   AMBIENT(
     id = "ambient",
-    label = "Под цвет видео",
-    description = "Вертикальные цветовые полосы в тон текущей обложке",
+    label = "Рандомные обои",
+    description = "4K-фото из интернета по категориям со сменой каждые 5 минут",
   ),
   LIVE(
     id = "live",

@@ -71,6 +71,7 @@ data class LauncherSettings(
   val macOsWallpaperMode: String = "static",
   val macOsStaticWallpaperId: String = "midnight",
   val macOsLiveWallpaperId: String = "aurora",
+  val macOsRandomWallpaperCategory: String = "auto",
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
   val navSoundVolume: Int = 75,
@@ -102,6 +103,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     val MACOS_WALLPAPER_MODE = stringPreferencesKey("macos_wallpaper_mode")
     val MACOS_STATIC_WALLPAPER_ID = stringPreferencesKey("macos_static_wallpaper_id")
     val MACOS_LIVE_WALLPAPER_ID = stringPreferencesKey("macos_live_wallpaper_id")
+    val MACOS_RANDOM_WALLPAPER_CATEGORY = stringPreferencesKey("macos_random_wallpaper_category")
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
     val NAV_SOUND_VOLUME = intPreferencesKey("nav_sound_volume")
@@ -154,6 +156,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         macOsWallpaperMode = prefs[Keys.MACOS_WALLPAPER_MODE]?.takeIf { it.isNotBlank() } ?: "static",
         macOsStaticWallpaperId = prefs[Keys.MACOS_STATIC_WALLPAPER_ID]?.takeIf { it.isNotBlank() } ?: "midnight",
         macOsLiveWallpaperId = prefs[Keys.MACOS_LIVE_WALLPAPER_ID]?.takeIf { it.isNotBlank() } ?: "aurora",
+        macOsRandomWallpaperCategory = prefs[Keys.MACOS_RANDOM_WALLPAPER_CATEGORY]?.takeIf { it.isNotBlank() } ?: "auto",
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
         navSoundVolume = (prefs[Keys.NAV_SOUND_VOLUME] ?: 75).coerceIn(0, 100),
@@ -338,6 +341,11 @@ class LauncherPreferencesRepository(private val context: Context) {
   suspend fun updateMacOsLiveWallpaperId(presetId: String) {
     val cleanId = presetId.trim().ifEmpty { "aurora" }
     context.launcherDataStore.edit { prefs -> prefs[Keys.MACOS_LIVE_WALLPAPER_ID] = cleanId }
+  }
+
+  suspend fun updateMacOsRandomWallpaperCategory(categoryId: String) {
+    val cleanId = categoryId.trim().ifEmpty { "auto" }
+    context.launcherDataStore.edit { prefs -> prefs[Keys.MACOS_RANDOM_WALLPAPER_CATEGORY] = cleanId }
   }
 
   suspend fun updateShowFpsCounter(enabled: Boolean) {

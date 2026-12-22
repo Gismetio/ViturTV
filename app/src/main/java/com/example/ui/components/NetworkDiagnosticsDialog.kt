@@ -129,7 +129,10 @@ fun NetworkDiagnosticsDialog(
       border = BorderStroke(1.dp, borderColor),
     ) {
       Column(
-        modifier = Modifier.padding(24.dp).verticalScroll(rememberScrollState()),
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         // Header

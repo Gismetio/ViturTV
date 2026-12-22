@@ -35,12 +35,14 @@ import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -219,9 +221,26 @@ fun HomeSystemStatsBoostPanel(
     if (snapshot.storageTotalBytes > 0L) "из ${SystemMonitorService.formatBytesGb(snapshot.storageTotalBytes)}"
     else ""
   val cacheText = SystemMonitorService.formatBytesAsMb(snapshot.coverCacheBytes)
-  val cpuText =
-    snapshot.cpuPercent?.let { "$it%" }
-      ?: "${snapshot.cpuCores} яд."
+  val firstPillIcon: ImageVector
+  val firstPillLabel: String
+  val firstPillValue: String
+  when {
+    snapshot.cpuPercent != null -> {
+      firstPillIcon = Icons.Rounded.Speed
+      firstPillLabel = "CPU"
+      firstPillValue = "${snapshot.cpuPercent}%"
+    }
+    snapshot.networkRateBytesPerSec != null -> {
+      firstPillIcon = Icons.Rounded.SwapVert
+      firstPillLabel = "Трафик"
+      firstPillValue = SystemMonitorService.formatRate(snapshot.networkRateBytesPerSec)
+    }
+    else -> {
+      firstPillIcon = Icons.Rounded.Speed
+      firstPillLabel = "Нагр."
+      firstPillValue = "${snapshot.usedPercent}%"
+    }
+  }
   val tempOrNetLabel =
     snapshot.cpuTempCelsius?.let { String.format("%.0f°C", it) }
       ?: if (snapshot.network.isConnected) {
@@ -354,9 +373,9 @@ fun HomeSystemStatsBoostPanel(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         CompactTelemetryPill(
-          icon = Icons.Rounded.Speed,
-          label = if (snapshot.cpuPercent != null) "CPU" else "Ядра",
-          value = cpuText,
+          icon = firstPillIcon,
+          label = firstPillLabel,
+          value = firstPillValue,
           cardColor = cardColor,
           modifier = Modifier.weight(1f),
         )
@@ -388,17 +407,18 @@ fun HomeSystemStatsBoostPanel(
       Box(
         modifier =
           Modifier.fillMaxWidth()
-            .height(48.dp)
+            .minimumInteractiveComponentSize()
+            .height(if (isCompact) 36.dp else 40.dp)
             .graphicsLayer {
               scaleX = btnScale
               scaleY = btnScale
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(btnBg)
             .border(
               width = if (isButtonFocused) 2.5.dp else 1.dp,
               color = if (isButtonFocused) Color.White else Color.White.copy(alpha = 0.28f),
-              shape = RoundedCornerShape(12.dp),
+              shape = RoundedCornerShape(11.dp),
             )
             .focusRequester(boostBtnFocusRequester)
             .onFocusChanged { isButtonFocused = it.isFocused }
@@ -585,10 +605,11 @@ private fun CompactStatMeter(
   Column(
     modifier =
       Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
+        .clip(RoundedCornerShape(12.dp))
         .background(cardColor)
-        .padding(horizontal = 10.dp, vertical = if (isCompact) 5.dp else 7.dp),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
+        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+        .padding(horizontal = 12.dp, vertical = if (isCompact) 7.dp else 9.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -596,35 +617,46 @@ private fun CompactStatMeter(
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Row(
+        modifier = Modifier.weight(1f).padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = barColor,
-          modifier = Modifier.size(15.dp),
-        )
+        Box(
+          modifier =
+            Modifier.size(if (isCompact) 22.dp else 26.dp)
+              .clip(RoundedCornerShape(7.dp))
+              .background(barColor.copy(alpha = 0.18f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = barColor,
+            modifier = Modifier.size(if (isCompact) 14.dp else 16.dp),
+          )
+        }
         Text(
           text = title,
-          color = colors.textSecondary,
-          style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = if (isCompact) 10.sp else 11.sp,
+          color = colors.textPrimary.copy(alpha = 0.9f),
+          style = MaterialTheme.typography.labelMedium.copy(
+            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+            fontWeight = FontWeight.Medium,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
           ),
           maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
       Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
       ) {
         Text(
           text = value,
           color = colors.textPrimary,
-          style = MaterialTheme.typography.bodySmall.copy(
+          style = MaterialTheme.typography.bodyMedium.copy(
             fontWeight = FontWeight.Bold,
-            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+            fontSize = if (isCompact) 13.5.sp else 15.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
           ),
           maxLines = 1,
@@ -632,9 +664,9 @@ private fun CompactStatMeter(
         if (subtitle.isNotEmpty()) {
           Text(
             text = subtitle,
-            color = colors.textSecondary.copy(alpha = 0.8f),
+            color = colors.textSecondary.copy(alpha = 0.85f),
             style = MaterialTheme.typography.labelSmall.copy(
-              fontSize = 10.sp,
+              fontSize = if (isCompact) 10.sp else 11.sp,
               platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
@@ -645,16 +677,20 @@ private fun CompactStatMeter(
     Box(
       modifier =
         Modifier.fillMaxWidth()
-          .height(5.dp)
-          .clip(RoundedCornerShape(3.dp))
+          .height(if (isCompact) 6.dp else 7.dp)
+          .clip(RoundedCornerShape(4.dp))
           .background(Color.White.copy(alpha = 0.12f)),
     ) {
       Box(
         modifier =
-          Modifier.fillMaxWidth(animatedFraction.coerceAtLeast(0.03f))
+          Modifier.fillMaxWidth(animatedFraction.coerceAtLeast(0.04f))
             .fillMaxHeight()
-            .clip(RoundedCornerShape(3.dp))
-            .background(barColor),
+            .clip(RoundedCornerShape(4.dp))
+            .background(
+              Brush.horizontalGradient(
+                listOf(barColor.copy(alpha = 0.82f), barColor)
+              )
+            ),
       )
     }
   }

@@ -110,6 +110,7 @@ import com.example.ui.components.CameraSelectionDialog
 import com.example.ui.components.MacOsWallpaperBackdrop
 import com.example.ui.components.PlayStatoonHeroBackdrop
 import com.example.ui.components.CameraSettingsDialog
+import com.example.ui.components.CarouselSettingsDialog
 import com.example.ui.components.FullscreenCameraOverlay
 import com.example.ui.components.FullscreenPreviewOverlay
 import com.example.ui.components.HdmiInputConfigDialog
@@ -322,6 +323,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.isCameraSelectionOpen ||
       state.isCameraReorderOpen ||
       state.isWeatherSettingsOpen ||
+      state.isCarouselSettingsOpen ||
       state.isThemesOpen ||
       state.isWallpaperOpen ||
       state.isAppearanceOpen ||
@@ -499,6 +501,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
               !isSettingsMenuOpen &&
               !state.isSettingsOpen &&
               !state.isWeatherSettingsOpen &&
+              !state.isCarouselSettingsOpen &&
               !state.isCameraSettingsOpen &&
               !state.isCameraSelectionOpen &&
               !state.isCameraReorderOpen &&
@@ -514,6 +517,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             modeId = state.settings.macOsWallpaperMode,
             staticPresetId = state.settings.macOsStaticWallpaperId,
             livePresetId = state.settings.macOsLiveWallpaperId,
+            randomCategoryId = state.settings.macOsRandomWallpaperCategory,
             controller = ambientBackdropController,
             animateLiveOrbs = animateLiveOrbs,
             modifier = Modifier.fillMaxSize(),
@@ -799,6 +803,17 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
       }
 
+      if (state.isCarouselSettingsOpen) {
+        CarouselSettingsDialog(
+          autoplayVideoPreviews = state.settings.autoplayVideoPreviews,
+          showTrailers = state.settings.showTrailers,
+          randomCarouselVideos = state.settings.randomCarouselVideos,
+          maxPreviews = state.settings.maxPreviews,
+          onSave = viewModel::saveCarouselSettings,
+          onDismiss = viewModel::closeCarouselSettings,
+        )
+      }
+
       if (state.isCameraSettingsOpen) {
         CameraSettingsDialog(
           disableCamera = state.settings.disableCamera,
@@ -889,9 +904,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           currentModeId = state.settings.macOsWallpaperMode,
           currentStaticId = state.settings.macOsStaticWallpaperId,
           currentLiveId = state.settings.macOsLiveWallpaperId,
+          currentRandomCategoryId = state.settings.macOsRandomWallpaperCategory,
           onSelectMode = viewModel::setMacOsWallpaperMode,
           onSelectStaticPreset = viewModel::setMacOsStaticWallpaperId,
           onSelectLivePreset = viewModel::setMacOsLiveWallpaperId,
+          onSelectRandomCategory = viewModel::setMacOsRandomWallpaperCategory,
           onDismiss = viewModel::closeWallpaperSettings,
         )
       }
@@ -901,6 +918,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenSettings = viewModel::openSettings,
           onOpenCameraSettings = viewModel::openCameraSettings,
           onOpenWeatherSettings = viewModel::openWeatherSettings,
+          onOpenCarouselSettings = viewModel::openCarouselSettings,
           onOpenThemes = viewModel::openThemes,
           onOpenWallpaper = viewModel::openWallpaperSettings,
           onOpenNetworkDiagnostics = viewModel::openNetworkDiagnostics,
