@@ -88,22 +88,37 @@ class YandexSmartHomeService(context: Context) {
       .writeTimeout(10, TimeUnit.SECONDS)
       .build()
 
-  fun hasToken(): Boolean = !readToken().isNullOrBlank()
+  @Volatile private var cachedToken: String? = null
+  @Volatile private var tokenCacheLoaded: Boolean = false
+
+  fun hasToken(): Boolean {
+    if (tokenCacheLoaded) return !cachedToken.isNullOrBlank()
+    return prefs.contains(KEY_TOKEN_ENC) || !prefs.getString(KEY_TOKEN_FALLBACK, null).isNullOrBlank()
+  }
 
   fun readToken(): String? {
+    if (tokenCacheLoaded) return cachedToken
     val encrypted = prefs.getString(KEY_TOKEN_ENC, null)
     if (!encrypted.isNullOrBlank()) {
       val decrypted = decryptFromStorage(encrypted)
-      if (!decrypted.isNullOrBlank()) return decrypted
+      if (!decrypted.isNullOrBlank()) {
+        cachedToken = decrypted
+        tokenCacheLoaded = true
+        return decrypted
+      }
     }
-    val fallback = prefs.getString(KEY_TOKEN_FALLBACK, null)
-    return fallback?.takeIf { it.isNotBlank() }
+    val fallback = prefs.getString(KEY_TOKEN_FALLBACK, null)?.takeIf { it.isNotBlank() }
+    cachedToken = fallback
+    tokenCacheLoaded = true
+    return fallback
   }
 
   fun saveToken(rawToken: String): Boolean {
     val cleaned = sanitizeToken(rawToken)
     if (cleaned.isBlank()) return false
     val encoded = encryptForStorage(cleaned)
+    cachedToken = cleaned
+    tokenCacheLoaded = true
     return if (!encoded.isNullOrBlank()) {
       prefs.edit().putString(KEY_TOKEN_ENC, encoded).remove(KEY_TOKEN_FALLBACK).apply()
       true
@@ -115,6 +130,8 @@ class YandexSmartHomeService(context: Context) {
   }
 
   fun clearToken() {
+    cachedToken = null
+    tokenCacheLoaded = true
     prefs.edit().remove(KEY_TOKEN_ENC).remove(KEY_TOKEN_FALLBACK).apply()
   }
 

@@ -246,7 +246,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val weatherDemoActive = MutableStateFlow(false)
   private val weatherDemoEffectIndex = MutableStateFlow(0)
   private val diagnosticsState = MutableStateFlow(DiagnosticsState())
-  private val systemMonitorState = MutableStateFlow(SystemMonitorState())
+  private val systemMonitorState =
+    MutableStateFlow(
+      SystemMonitorState(
+        snapshot =
+          initialSnapshot?.let { snap ->
+            com.example.data.SystemMonitorSnapshot(
+              totalRamMb = snap.lastTotalRamMb,
+              availRamMb = snap.lastAvailRamMb,
+              usedRamMb = (snap.lastTotalRamMb - snap.lastAvailRamMb).coerceAtLeast(0L),
+              usedPercent = snap.lastRamUsedPercent,
+              storageTotalBytes = snap.lastStorageTotalBytes,
+              storageFreeBytes = snap.lastStorageFreeBytes,
+              storageUsedBytes = (snap.lastStorageTotalBytes - snap.lastStorageFreeBytes).coerceAtLeast(0L),
+              storageUsedPercent = snap.lastStorageUsedPercent,
+            )
+          } ?: com.example.data.SystemMonitorSnapshot()
+      )
+    )
   private val yandexSmartHomeState = MutableStateFlow(YandexSmartHomeState())
 
   private var probeJob: Job? = null
@@ -615,8 +632,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // Hydrate cached carousel previews immediately on IO so frame 1 is ready with zero network stall
     hydrateCarouselFromDiskCache()
     // ViturApplication already loaded the active theme's favorite atlas synchronously on Frame 0;
-    // only touch disk/PM asynchronously if any favorite icon is still missing from RAM.
+    // only touch disk asynchronously for the active theme format, deferring heavy preload until after boot frames.
     if (initialFavoriteApps.isNotEmpty()) {
+      val usesSquareDock =
+        initialSettings.layoutThemeId == "cinema" || initialSettings.layoutThemeId == "prism"
       viewModelScope.launch(Dispatchers.IO) {
         val appCtx = getApplication<Application>()
         val favPkgs = initialFavoriteApps.mapNotNull { it.packageName }
@@ -625,10 +644,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           favoritePackages = favPkgs,
           layoutThemeId = initialSettings.layoutThemeId,
         )
-        hydrateFavoriteSquareIconsFromDisk(appCtx, favPkgs)
-        hydrateFavoriteTileArtworksFromDisk(appCtx, favPkgs)
-        preloadFavoriteSquareIcons(appCtx, initialFavoriteApps)
-        preloadAppArtworks(appCtx, initialFavoriteApps)
+        if (usesSquareDock) {
+          hydrateFavoriteSquareIconsFromDisk(appCtx, favPkgs)
+        } else {
+          hydrateFavoriteTileArtworksFromDisk(appCtx, favPkgs)
+        }
+        delay(1_200L)
+        if (usesSquareDock) {
+          preloadFavoriteSquareIcons(appCtx, initialFavoriteApps)
+        } else {
+          preloadAppArtworks(appCtx, initialFavoriteApps)
+        }
       }
     }
     refreshAppsAndInputs(deferHeavyScan = initialSnapshot != null)
@@ -1076,6 +1102,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             lastSettledAppId = settledAppId.value ?: focusedAppId.value,
             weather = weather.value.takeIf { it.isLive },
             cachedGithubBuild = cachedGithubBuild.value ?: s.cachedGithubBuild,
+            lastTotalRamMb = systemMonitorState.value.snapshot.totalRamMb,
+            lastAvailRamMb = systemMonitorState.value.snapshot.availRamMb,
+            lastRamUsedPercent = systemMonitorState.value.snapshot.usedPercent,
+            lastStorageTotalBytes = systemMonitorState.value.snapshot.storageTotalBytes,
+            lastStorageFreeBytes = systemMonitorState.value.snapshot.storageFreeBytes,
+            lastStorageUsedPercent = systemMonitorState.value.snapshot.storageUsedPercent,
           )
         )
         val appMap = apps.associateBy { it.id }
@@ -1290,6 +1322,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private fun observeCameraPreferences() {
     viewModelScope.launch {
+      var isInitialColdEmission = true
       settingsFlow
         .map {
           Triple(
@@ -1300,6 +1333,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         .distinctUntilChanged()
         .collect { (disableCamera, cameraInsteadOfCarousel, _) ->
+          if (isInitialColdEmission) {
+            isInitialColdEmission = false
+            if (initialSnapshot != null) {
+              delay(700L)
+            }
+          }
           prefsRepo.syncCameraFavoritePosition()
           if (disableCamera) {
             isCameraFullscreen.value = false
@@ -1338,10 +1377,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private fun observeYandexPreferences() {
     viewModelScope.launch {
+      var isInitialColdEmission = true
       settingsFlow
         .map { it.yandexInsteadOfCarousel }
         .distinctUntilChanged()
         .collect { enabled ->
+          if (isInitialColdEmission) {
+            isInitialColdEmission = false
+            if (initialSnapshot != null) {
+              delay(800L)
+            }
+          }
           val hasToken = yandexSmartHomeService.hasToken()
           if (yandexSmartHomeState.value.hasToken != hasToken) {
             yandexSmartHomeState.value =
@@ -2330,14 +2376,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       current.copy(isCleaningRam = true, lastResultMessage = null, lastResultIsWarning = false)
     systemMonitorJob =
       viewModelScope.launch {
-        val result = systemMonitorService.freeBackgroundRam()
-        val freedLabel = SystemMonitorService.formatBytesAsMb(result.freedBytes)
+        val result = systemMonitorService.freeBackgroundRam(includeCacheSizesInResult = true)
+        val totalFreed = result.freedBytes + result.cleanedTempBytes
+        val freedLabel = SystemMonitorService.formatBytesAsMb(totalFreed)
         val availAfter = SystemMonitorService.formatMbSmart(result.snapshot.availRamMb)
-        val message =
-          if (result.freedBytes > 0L) {
-            "Освобождено $freedLabel • свободно $availAfter (выгружено прил.: ${result.killedTargetsCount})"
+        val detailSuffix =
+          if (result.usedUsageStats && result.recentActiveCount > 0) {
+            " • активных фоновых: ${result.recentActiveCount}"
           } else {
-            "Память оптимизирована (${result.killedTargetsCount} прил.) • свободно $availAfter"
+            " • выгружено прил.: ${result.killedTargetsCount}"
+          }
+        val message =
+          if (totalFreed > 0L) {
+            "Освобождено $freedLabel • свободно $availAfter$detailSuffix"
+          } else {
+            "Память оптимизирована • свободно $availAfter$detailSuffix"
           }
         systemMonitorState.value =
           systemMonitorState.value.copy(
@@ -2347,7 +2400,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             lastResultIsWarning = false,
             lastUpdatedLabel = systemMonitorService.currentTimeLabel(),
           )
+        scheduleSnapshotPersist()
       }
+  }
+
+  fun openUsageAccessSettings() {
+    if (!systemMonitorService.openUsageAccessSettings()) {
+      showBanner("Откройте настройки Android TV → Приложения → Специальный доступ → Доступ к данным об использовании")
+    }
   }
 
   fun clearCoverCacheKeepIcons() {
@@ -2386,7 +2446,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (systemMonitorJob?.isActive == true) return
     systemMonitorJob =
       viewModelScope.launch {
-        val snap = withContext(Dispatchers.IO) { systemMonitorService.readSnapshot() }
+        val snap =
+          withContext(Dispatchers.IO) {
+            systemMonitorService.readSnapshot(includeCacheSizes = false)
+          }
         systemMonitorState.value =
           systemMonitorState.value.copy(
             snapshot = snap,
@@ -2403,14 +2466,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       current.copy(isCleaningRam = true, lastResultMessage = null, lastResultIsWarning = false)
     systemMonitorJob =
       viewModelScope.launch {
-        val cacheResult =
-          runCatching {
-            systemMonitorService.clearCoverCacheKeepIcons {
-              appRepo.clearPreviewCache()
-            }
-          }.getOrNull()
-        val ramResult = systemMonitorService.freeBackgroundRam()
-        val totalFreed = ramResult.freedBytes + (cacheResult?.freedBytes ?: 0L)
+        val ramResult = systemMonitorService.freeBackgroundRam(includeCacheSizesInResult = false)
+        val totalFreed = ramResult.freedBytes + ramResult.cleanedTempBytes
         systemMonitorState.value =
           systemMonitorState.value.copy(
             snapshot = ramResult.snapshot,
@@ -2420,6 +2477,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             homeBoostCompleteTick = systemMonitorState.value.homeBoostCompleteTick + 1,
             lastHomeBoostFreedBytes = totalFreed,
           )
+        scheduleSnapshotPersist()
       }
   }
 

@@ -30,13 +30,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -151,7 +147,12 @@ fun HomeSystemStatsBoostPanel(
 
   // Periodically refresh real device stats while this panel is displayed
   LaunchedEffect(Unit) {
-    latestOnRefresh()
+    if (snapshot.totalRamMb > 0L) {
+      delay(900L)
+    }
+    if (!latestIsBoosting) {
+      latestOnRefresh()
+    }
     while (isActive) {
       delay(4_500L)
       if (!latestIsBoosting) {
@@ -220,36 +221,6 @@ fun HomeSystemStatsBoostPanel(
   val storageTotalText =
     if (snapshot.storageTotalBytes > 0L) "из ${SystemMonitorService.formatBytesGb(snapshot.storageTotalBytes)}"
     else ""
-  val cacheText = SystemMonitorService.formatBytesAsMb(snapshot.coverCacheBytes)
-  val firstPillIcon: ImageVector
-  val firstPillLabel: String
-  val firstPillValue: String
-  when {
-    snapshot.cpuPercent != null -> {
-      firstPillIcon = Icons.Rounded.Speed
-      firstPillLabel = "CPU"
-      firstPillValue = "${snapshot.cpuPercent}%"
-    }
-    snapshot.networkRateBytesPerSec != null -> {
-      firstPillIcon = Icons.Rounded.SwapVert
-      firstPillLabel = "Трафик"
-      firstPillValue = SystemMonitorService.formatRate(snapshot.networkRateBytesPerSec)
-    }
-    else -> {
-      firstPillIcon = Icons.Rounded.Speed
-      firstPillLabel = "Нагр."
-      firstPillValue = "${snapshot.usedPercent}%"
-    }
-  }
-  val tempOrNetLabel =
-    snapshot.cpuTempCelsius?.let { String.format("%.0f°C", it) }
-      ?: if (snapshot.network.isConnected) {
-        if (snapshot.network.isEthernet) "LAN" else if (snapshot.network.isWifi) "Wi-Fi" else snapshot.network.transportLabel
-      } else {
-        "Офлайн"
-      }
-  val tempOrNetIcon =
-    if (snapshot.cpuTempCelsius != null) Icons.Rounded.DeviceThermostat else Icons.Rounded.Wifi
   val uptimeShort =
     if (snapshot.uptimeMillis > 0L) SystemMonitorService.formatUptime(snapshot.uptimeMillis)
     else ""
@@ -281,7 +252,7 @@ fun HomeSystemStatsBoostPanel(
     Column(
       modifier =
         Modifier.fillMaxSize()
-          .padding(horizontal = if (isCompact) 10.dp else 14.dp, vertical = if (isCompact) 8.dp else 11.dp),
+          .padding(horizontal = if (isCompact) 11.dp else 15.dp, vertical = if (isCompact) 10.dp else 13.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
       // Compact header
@@ -292,12 +263,12 @@ fun HomeSystemStatsBoostPanel(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(7.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.weight(1f),
         ) {
           Box(
             modifier =
-              Modifier.size(26.dp)
+              Modifier.size(28.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(accentColor.copy(alpha = 0.22f)),
             contentAlignment = Alignment.Center,
@@ -325,7 +296,7 @@ fun HomeSystemStatsBoostPanel(
             text = uptimeShort,
             color = colors.textSecondary,
             style = MaterialTheme.typography.labelSmall.copy(
-              fontSize = 10.sp,
+              fontSize = 10.5.sp,
               platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
@@ -333,8 +304,8 @@ fun HomeSystemStatsBoostPanel(
         }
       }
 
-      // RAM & Storage bars
-      Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 7.dp)) {
+      // RAM & Storage meters
+      Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)) {
         CompactStatMeter(
           icon = Icons.Rounded.Memory,
           title = "ОЗУ свободно",
@@ -367,58 +338,31 @@ fun HomeSystemStatsBoostPanel(
         )
       }
 
-      // Compact extra telemetry chips row
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        CompactTelemetryPill(
-          icon = firstPillIcon,
-          label = firstPillLabel,
-          value = firstPillValue,
-          cardColor = cardColor,
-          modifier = Modifier.weight(1f),
-        )
-        CompactTelemetryPill(
-          icon = Icons.Rounded.CleaningServices,
-          label = "Кэш",
-          value = cacheText,
-          cardColor = cardColor,
-          modifier = Modifier.weight(1f),
-        )
-        CompactTelemetryPill(
-          icon = tempOrNetIcon,
-          label = if (snapshot.cpuTempCelsius != null) "Темп." else "Сеть",
-          value = tempOrNetLabel,
-          cardColor = cardColor,
-          modifier = Modifier.weight(1f),
-        )
-      }
-
-      // Prominent Boost button
+      // Clean, prominent Boost button replacing the bottom telemetry pills row
       val btnBg =
         Brush.horizontalGradient(
           if (isButtonFocused) {
             listOf(BoostSuccessGreen, Color(0xFF059669))
           } else {
-            listOf(accentColor.copy(alpha = 0.85f), accentColor.copy(alpha = 0.62f))
+            listOf(accentColor.copy(alpha = 0.90f), accentColor.copy(alpha = 0.68f))
           }
         )
       Box(
         modifier =
           Modifier.fillMaxWidth()
+            .padding(vertical = 2.dp)
             .minimumInteractiveComponentSize()
-            .height(if (isCompact) 36.dp else 40.dp)
+            .height(if (isCompact) 42.dp else 46.dp)
             .graphicsLayer {
               scaleX = btnScale
               scaleY = btnScale
             }
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(btnBg)
             .border(
-              width = if (isButtonFocused) 2.5.dp else 1.dp,
-              color = if (isButtonFocused) Color.White else Color.White.copy(alpha = 0.28f),
-              shape = RoundedCornerShape(11.dp),
+              width = if (isButtonFocused) 2.5.dp else 1.2.dp,
+              color = if (isButtonFocused) Color.White else Color.White.copy(alpha = 0.30f),
+              shape = RoundedCornerShape(13.dp),
             )
             .focusRequester(boostBtnFocusRequester)
             .onFocusChanged { isButtonFocused = it.isFocused }
@@ -691,55 +635,6 @@ private fun CompactStatMeter(
                 listOf(barColor.copy(alpha = 0.82f), barColor)
               )
             ),
-      )
-    }
-  }
-}
-
-@Composable
-private fun CompactTelemetryPill(
-  icon: ImageVector,
-  label: String,
-  value: String,
-  cardColor: Color,
-  modifier: Modifier = Modifier,
-) {
-  val colors = ViturTheme.colors
-  Row(
-    modifier =
-      modifier
-        .clip(RoundedCornerShape(9.dp))
-        .background(cardColor)
-        .padding(horizontal = 7.dp, vertical = 5.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(5.dp),
-  ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = colors.textSecondary,
-      modifier = Modifier.size(13.dp),
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-      Text(
-        text = label,
-        color = colors.textSecondary.copy(alpha = 0.85f),
-        style = MaterialTheme.typography.labelSmall.copy(
-          fontSize = 9.sp,
-          platformStyle = PlatformTextStyle(includeFontPadding = false),
-        ),
-        maxLines = 1,
-      )
-      Text(
-        text = value,
-        color = colors.textPrimary,
-        style = MaterialTheme.typography.labelSmall.copy(
-          fontSize = 10.5.sp,
-          fontWeight = FontWeight.Bold,
-          platformStyle = PlatformTextStyle(includeFontPadding = false),
-        ),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
       )
     }
   }

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
@@ -82,6 +83,7 @@ fun SystemMonitorDialog(
   onRefresh: () -> Unit,
   onFreeRam: () -> Unit,
   onClearCovers: () -> Unit,
+  onOpenUsageAccess: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -404,11 +406,20 @@ fun SystemMonitorDialog(
                 strokeCap = StrokeCap.Round,
               )
 
+              val ramHelperText =
+                when {
+                  snap.hasUsageStatsAccess && snap.activeBgAppsCount > 0 ->
+                    "Умный поиск фоновых: активно ${snap.activeBgAppsCount} прил."
+                  snap.hasUsageStatsAccess ->
+                    "Умный поиск фоновых приложений включён"
+                  snap.isLowMemory ->
+                    "Нехватка памяти — рекомендуется очистить ОЗУ"
+                  else ->
+                    "Выгружает фоновые приложения и временные файлы"
+                }
               Text(
-                text =
-                  if (snap.isLowMemory) "Нехватка памяти — рекомендуется очистить ОЗУ"
-                  else "Очистка выгружает фоновые приложения и освобождает буферы",
-                color = colors.textSecondary,
+                text = ramHelperText,
+                color = if (snap.hasUsageStatsAccess) Color(0xFF4ADE80) else colors.textSecondary,
                 style =
                   MaterialTheme.typography.labelMedium.copy(
                     fontSize = 12.sp,
@@ -735,13 +746,23 @@ fun SystemMonitorDialog(
             onClick = onClearCovers,
             modifier = Modifier.weight(1.25f).testTag("monitor_clear_covers_button"),
           )
+          if (!snap.hasUsageStatsAccess) {
+            CleanerActionButton(
+              icon = Icons.Rounded.Security,
+              label = "Доступ",
+              enabled = true,
+              accentColor = Color(0xFFF59E0B),
+              onClick = onOpenUsageAccess,
+              modifier = Modifier.weight(0.9f).testTag("monitor_usage_access_button"),
+            )
+          }
           CleanerActionButton(
             icon = Icons.Rounded.Refresh,
             label = "Обновить",
             enabled = !busy,
             accentColor = accentColor,
             onClick = onRefresh,
-            modifier = Modifier.weight(0.95f).testTag("monitor_refresh_button"),
+            modifier = Modifier.weight(0.9f).testTag("monitor_refresh_button"),
           )
           CleanerActionButton(
             icon = Icons.Rounded.Close,
@@ -749,7 +770,7 @@ fun SystemMonitorDialog(
             enabled = true,
             accentColor = accentColor,
             onClick = onDismiss,
-            modifier = Modifier.weight(0.95f).testTag("monitor_close_button"),
+            modifier = Modifier.weight(0.9f).testTag("monitor_close_button"),
           )
         }
       }

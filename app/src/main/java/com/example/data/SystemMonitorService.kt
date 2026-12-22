@@ -1,16 +1,24 @@
 package com.example.data
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.net.TrafficStats
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.Immutable
 import com.example.ui.components.ViturImageLoader
 import java.io.File
@@ -44,6 +52,8 @@ data class SystemMonitorSnapshot(
   val deviceModel: String = "",
   val androidVersion: String = "",
   val uptimeMillis: Long = 0L,
+  val hasUsageStatsAccess: Boolean = false,
+  val activeBgAppsCount: Int = 0,
 )
 
 @Immutable
@@ -62,7 +72,10 @@ data class SystemMonitorState(
 data class RamCleanupResult(
   val snapshot: SystemMonitorSnapshot,
   val freedBytes: Long,
+  val cleanedTempBytes: Long,
   val killedTargetsCount: Int,
+  val recentActiveCount: Int,
+  val usedUsageStats: Boolean,
 )
 
 data class CoverCacheCleanupResult(
@@ -96,8 +109,109 @@ class SystemMonitorService(
   private fun readFrozenPackages(): Set<String> =
     frozenPrefs.getStringSet(KEY_FROZEN_SET, emptySet()).orEmpty().toSet()
 
+  fun hasUsageStatsAccess(): Boolean =
+    runCatching {
+      val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return@runCatching false
+      val mode =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            appContext.packageName,
+          )
+        } else {
+          @Suppress("DEPRECATION")
+          appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            appContext.packageName,
+          )
+        }
+      when (mode) {
+        AppOpsManager.MODE_ALLOWED -> true
+        AppOpsManager.MODE_DEFAULT -> {
+          val usm = appContext.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+          val now = System.currentTimeMillis()
+          !usm?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 60_000L * 60L, now).isNullOrEmpty()
+        }
+        else -> false
+      }
+    }.getOrDefault(false)
+
+  fun openUsageAccessSettings(): Boolean {
+    val pkgUri = Uri.parse("package:${appContext.packageName}")
+    val candidates =
+      listOf(
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkgUri),
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri),
+        Intent(Settings.ACTION_SETTINGS),
+      )
+    for (intent in candidates) {
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      val launched = runCatching { appContext.startActivity(intent); true }.getOrDefault(false)
+      if (launched) return true
+    }
+    return false
+  }
+
+  private fun queryRecentBackgroundPackages(protectedSet: Set<String>): List<String> {
+    if (!hasUsageStatsAccess()) return emptyList()
+    return runCatching {
+      val usm =
+        appContext.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+          ?: return@runCatching emptyList()
+      val now = System.currentTimeMillis()
+      val windowMs = 4L * 60L * 60L * 1000L
+      val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - windowMs, now)
+        .orEmpty()
+      val selfPkg = appContext.packageName
+      val pm = appContext.packageManager
+      stats
+        .filter { it.lastTimeUsed >= now - windowMs && it.totalTimeInForeground > 0L }
+        .sortedByDescending { it.lastTimeUsed }
+        .map { it.packageName }
+        .distinct()
+        .filter { pkg ->
+          if (pkg.isBlank() || pkg == selfPkg || pkg in protectedSet || isProtectedPackage(pkg)) {
+            false
+          } else {
+            val ai = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+            if (ai == null) {
+              false
+            } else {
+              val isSystem =
+                (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                  (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+              !isSystem
+            }
+          }
+        }
+    }.getOrDefault(emptyList())
+  }
+
+  private fun collectProtectedPackages(): Set<String> {
+    val protected = LinkedHashSet<String>()
+    protected.add(appContext.packageName)
+    runCatching {
+      val imm = appContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+      imm?.enabledInputMethodList?.forEach { info ->
+        info.packageName?.takeIf { it.isNotBlank() }?.let(protected::add)
+      }
+    }
+    runCatching {
+      val acc = appContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+      acc?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        ?.forEach { info ->
+          info.resolveInfo?.serviceInfo?.packageName?.takeIf { it.isNotBlank() }?.let(protected::add)
+        }
+    }
+    return protected
+  }
+
   fun readSnapshot(
     preReadMemInfo: ActivityManager.MemoryInfo? = null,
+    includeCacheSizes: Boolean = true,
   ): SystemMonitorSnapshot {
     val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     val memInfo =
@@ -116,15 +230,31 @@ class SystemMonitorService(
     val cpuPct = readCpuUsagePercent()
     val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     val cpuAbi = Build.SUPPORTED_ABIS?.firstOrNull().orEmpty()
-    val (tempC, tempLabel) = readRealTemperature()
+    val (tempC, tempLabel) = if (includeCacheSizes) readRealTemperature() else (null to "Недоступно")
 
     val (stTotal, stUsed, stFree, stPct) = readInternalStorageStats()
     val netInfo =
-      runCatching { networkDiagnostics.readConnectionInfo() }
-        .getOrDefault(NetworkConnectionInfo())
-    val netRateBps = readNetworkRateBytesPerSec()
-    val coversBytes = directorySizeBytes(imageCacheDir) + directorySizeBytes(carouselCacheDir)
-    val iconsBytes = directorySizeBytes(iconCacheDir)
+      if (includeCacheSizes) {
+        runCatching { networkDiagnostics.readConnectionInfo() }
+          .getOrDefault(NetworkConnectionInfo())
+      } else {
+        NetworkConnectionInfo()
+      }
+    val netRateBps = if (includeCacheSizes) readNetworkRateBytesPerSec() else null
+    val coversBytes =
+      if (includeCacheSizes) {
+        directorySizeBytes(imageCacheDir) + directorySizeBytes(carouselCacheDir)
+      } else {
+        0L
+      }
+    val iconsBytes = if (includeCacheSizes) directorySizeBytes(iconCacheDir) else 0L
+    val usageAccess = hasUsageStatsAccess()
+    val activeBgCount =
+      if (includeCacheSizes && usageAccess) {
+        queryRecentBackgroundPackages(collectProtectedPackages()).size
+      } else {
+        0
+      }
 
     val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
     val model = Build.MODEL?.trim().orEmpty()
@@ -157,6 +287,8 @@ class SystemMonitorService(
       deviceModel = deviceModel,
       androidVersion = Build.VERSION.RELEASE.orEmpty(),
       uptimeMillis = SystemClock.elapsedRealtime().coerceAtLeast(0L),
+      hasUsageStatsAccess = usageAccess,
+      activeBgAppsCount = activeBgCount,
     )
   }
 
@@ -195,7 +327,30 @@ class SystemMonitorService(
       StorageTuple(total = total, used = used, free = free, usedPct = pct)
     }.getOrDefault(StorageTuple(0L, 0L, 0L, 0))
 
-  suspend fun freeBackgroundRam(): RamCleanupResult =
+  private fun cleanStaleTempFiles(): Long {
+    var freed = 0L
+    val now = System.currentTimeMillis()
+    val maxTempAgeMs = 24L * 60L * 60L * 1000L
+    val cacheRoot = appContext.cacheDir ?: return 0L
+    runCatching {
+      cacheRoot.listFiles()?.forEach { child ->
+        val name = child.name
+        // Preserve active Coil image cache & carousel cache so 4K wallpapers and covers remain instant.
+        if (name == "vitur_image_cache" || name == "vitur_carousel_cache") return@forEach
+        val isApkLeftover = name.endsWith(".apk", ignoreCase = true) || name == "updates"
+        val isOld = now - child.lastModified() > maxTempAgeMs
+        if (isApkLeftover || isOld) {
+          val sz = if (child.isFile) child.length().coerceAtLeast(0L) else directorySizeBytes(child)
+          if (child.deleteRecursively()) {
+            freed += sz
+          }
+        }
+      }
+    }
+    return freed
+  }
+
+  suspend fun freeBackgroundRam(includeCacheSizesInResult: Boolean = true): RamCleanupResult =
     withContext(Dispatchers.IO) {
       val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
       val beforeInfo = ActivityManager.MemoryInfo()
@@ -203,20 +358,34 @@ class SystemMonitorService(
       val availBefore = beforeInfo.availMem.coerceAtLeast(0L)
 
       val selfPkg = appContext.packageName
-      val targets = LinkedHashSet<String>()
+      val protectedSet = collectProtectedPackages()
+      val priorityTargets = LinkedHashSet<String>()
+      val allTargets = LinkedHashSet<String>()
 
-      targets.addAll(
-        readFrozenPackages().filter {
-          it.isNotBlank() && it != selfPkg && !isProtectedPackage(it)
+      // 1. User-frozen apps (highest priority)
+      readFrozenPackages()
+        .filter { it.isNotBlank() && it != selfPkg && it !in protectedSet && !isProtectedPackage(it) }
+        .forEach {
+          priorityTargets.add(it)
+          allTargets.add(it)
         }
-      )
+
+      // 2. Recently active background apps via UsageStatsManager (when user granted Usage Access)
+      val usedUsageStats = hasUsageStatsAccess()
+      val recentActive = if (usedUsageStats) queryRecentBackgroundPackages(protectedSet) else emptyList()
+      recentActive.forEach {
+        priorityTargets.add(it)
+        allTargets.add(it)
+      }
 
       if (am != null) {
+        // 3. Running processes / services (for older TV firmwares where accessible)
         runCatching {
           am.runningAppProcesses?.forEach { proc ->
             proc.pkgList?.forEach { pkg ->
-              if (pkg.isNotBlank() && pkg != selfPkg && !isProtectedPackage(pkg)) {
-                targets.add(pkg)
+              if (pkg.isNotBlank() && pkg != selfPkg && pkg !in protectedSet && !isProtectedPackage(pkg)) {
+                priorityTargets.add(pkg)
+                allTargets.add(pkg)
               }
             }
           }
@@ -226,12 +395,14 @@ class SystemMonitorService(
         runCatching {
           am.getRunningServices(120)?.forEach { svc ->
             val pkg = svc.service?.packageName
-            if (!pkg.isNullOrBlank() && pkg != selfPkg && !isProtectedPackage(pkg)) {
-              targets.add(pkg)
+            if (!pkg.isNullOrBlank() && pkg != selfPkg && pkg !in protectedSet && !isProtectedPackage(pkg)) {
+              priorityTargets.add(pkg)
+              allTargets.add(pkg)
             }
           }
         }
 
+        // 4. All installed non-system user apps (excluding protected IMEs, accessibility, GMS, etc.)
         runCatching {
           val pm = appContext.packageManager
           @Suppress("DEPRECATION")
@@ -241,36 +412,51 @@ class SystemMonitorService(
               (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
                 (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
             val pkg = app.packageName
-            if (!isSystem && pkg != selfPkg && !isProtectedPackage(pkg)) {
-              targets.add(pkg)
+            if (!isSystem && pkg != selfPkg && pkg !in protectedSet && !isProtectedPackage(pkg)) {
+              allTargets.add(pkg)
             }
           }
         }
 
-        for (pkg in targets) {
-          runCatching { am.killBackgroundProcesses(pkg) }
-        }
-        runCatching { ViturImageLoader.clearMemoryCacheIfInitialized() }
-        runCatching { System.gc() }
-
-        delay(220L)
-        for (pkg in targets) {
+        // Pass 1: Kill all background targets
+        for (pkg in allTargets) {
           runCatching { am.killBackgroundProcesses(pkg) }
         }
       }
 
-      delay(650L)
+      // Trim transient RAM bitmaps (dock icon atlas stays intact!) & clean stale temp/APK leftovers
+      runCatching { ViturImageLoader.clearMemoryCacheIfInitialized() }
+      val cleanedTempBytes = cleanStaleTempFiles()
+      runCatching { Runtime.getRuntime().gc() }
+
+      // Pass 2: Re-kill priority targets that attempted to respawn right after pass 1
+      if (am != null) {
+        delay(200L)
+        val secondPass = if (priorityTargets.isNotEmpty()) priorityTargets else allTargets
+        for (pkg in secondPass) {
+          runCatching { am.killBackgroundProcesses(pkg) }
+        }
+      }
+
+      delay(480L)
 
       val afterInfo = ActivityManager.MemoryInfo()
       am?.getMemoryInfo(afterInfo)
       val availAfter = afterInfo.availMem.coerceAtLeast(0L)
       val freedBytes = (availAfter - availBefore).coerceAtLeast(0L)
-      val afterSnapshot = readSnapshot(preReadMemInfo = afterInfo)
+      val afterSnapshot =
+        readSnapshot(
+          preReadMemInfo = afterInfo,
+          includeCacheSizes = includeCacheSizesInResult,
+        )
 
       RamCleanupResult(
         snapshot = afterSnapshot,
         freedBytes = freedBytes,
-        killedTargetsCount = targets.size,
+        cleanedTempBytes = cleanedTempBytes,
+        killedTargetsCount = allTargets.size,
+        recentActiveCount = recentActive.size,
+        usedUsageStats = usedUsageStats,
       )
     }
 
@@ -421,7 +607,12 @@ class SystemMonitorService(
         pkg.startsWith("com.android.systemui") ||
         pkg.startsWith("com.android.inputmethod") ||
         pkg.startsWith("com.google.android.inputmethod") ||
-        pkg.startsWith("com.android.providers.")
+        pkg.startsWith("com.android.providers.") ||
+        pkg == "com.android.tv.settings" ||
+        pkg == "com.android.settings" ||
+        pkg == "com.android.bluetooth" ||
+        pkg == "com.google.android.gms" ||
+        pkg == "com.android.vending"
 
     fun enforceFrozenPackages(context: Context): Int {
       val appCtx = context.applicationContext

@@ -37,6 +37,12 @@ data class StartupSnapshot(
   val lastSettledAppId: String? = null,
   val weather: WeatherInfo? = null,
   val cachedGithubBuild: Int? = null,
+  val lastTotalRamMb: Long = 0L,
+  val lastAvailRamMb: Long = 0L,
+  val lastRamUsedPercent: Int = 0,
+  val lastStorageTotalBytes: Long = 0L,
+  val lastStorageFreeBytes: Long = 0L,
+  val lastStorageUsedPercent: Int = 0,
 ) {
   fun toInitialLauncherSettings(): LauncherSettings =
     LauncherSettings(
@@ -245,6 +251,12 @@ class StartupSnapshotCache(context: Context) {
           lastSettledAppId = root.optString("lastSettledAppId").takeIf { it.isNotBlank() },
           weather = weather,
           cachedGithubBuild = ghBuild,
+          lastTotalRamMb = root.optLong("lastTotalRamMb", 0L).coerceAtLeast(0L),
+          lastAvailRamMb = root.optLong("lastAvailRamMb", 0L).coerceAtLeast(0L),
+          lastRamUsedPercent = root.optInt("lastRamUsedPercent", 0).coerceIn(0, 100),
+          lastStorageTotalBytes = root.optLong("lastStorageTotalBytes", 0L).coerceAtLeast(0L),
+          lastStorageFreeBytes = root.optLong("lastStorageFreeBytes", 0L).coerceAtLeast(0L),
+          lastStorageUsedPercent = root.optInt("lastStorageUsedPercent", 0).coerceIn(0, 100),
         )
       }
       .getOrNull()
@@ -387,6 +399,16 @@ class StartupSnapshotCache(context: Context) {
           }
           if (snapshot.cachedGithubBuild != null && snapshot.cachedGithubBuild > 0) {
             put("cachedGithubBuild", snapshot.cachedGithubBuild)
+          }
+          if (snapshot.lastTotalRamMb > 0L) {
+            put("lastTotalRamMb", snapshot.lastTotalRamMb)
+            put("lastAvailRamMb", snapshot.lastAvailRamMb)
+            put("lastRamUsedPercent", snapshot.lastRamUsedPercent)
+          }
+          if (snapshot.lastStorageTotalBytes > 0L) {
+            put("lastStorageTotalBytes", snapshot.lastStorageTotalBytes)
+            put("lastStorageFreeBytes", snapshot.lastStorageFreeBytes)
+            put("lastStorageUsedPercent", snapshot.lastStorageUsedPercent)
           }
         }
       val encoded = root.toString()

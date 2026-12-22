@@ -12,7 +12,18 @@ class FrozenAppsBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-      runCatching { SystemMonitorService.enforceFrozenPackages(context) }
+      val appCtx = context.applicationContext
+      val pendingResult = goAsync()
+      Thread(
+        {
+          try {
+            runCatching { SystemMonitorService.enforceFrozenPackages(appCtx) }
+          } finally {
+            runCatching { pendingResult.finish() }
+          }
+        },
+        "vitur-boot-freeze",
+      ).start()
     }
   }
 }

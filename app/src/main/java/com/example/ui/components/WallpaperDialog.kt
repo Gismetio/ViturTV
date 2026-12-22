@@ -24,14 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -539,8 +539,8 @@ private fun RandomWallpaperCategoryCard(
     when (category) {
       MacOsRandomWallpaperCategory.NATURE -> Icons.Rounded.Terrain
       MacOsRandomWallpaperCategory.SPACE -> Icons.Rounded.RocketLaunch
-      MacOsRandomWallpaperCategory.MINIMAL -> Icons.Rounded.ViewQuilt
-      MacOsRandomWallpaperCategory.AUTO -> Icons.Rounded.Shuffle
+      MacOsRandomWallpaperCategory.ABSTRACT -> Icons.Rounded.BlurOn
+      MacOsRandomWallpaperCategory.CARS -> Icons.Rounded.DirectionsCar
     }
 
   Column(

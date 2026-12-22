@@ -300,7 +300,12 @@ fun TileConfigDialog(
       color = colors.surfaceElevated,
       border = BorderStroke(1.dp, colors.borderSubtle),
     ) {
-      Column(modifier = Modifier.padding(24.dp)) {
+      Column(
+        modifier =
+          Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 22.dp),
+      ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -312,19 +317,14 @@ fun TileConfigDialog(
           ) {
             Box(
               modifier =
-                Modifier.size(width = 88.dp, height = 50.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .border(1.dp, colors.glowAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                Modifier.size(width = 76.dp, height = 44.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .border(1.dp, colors.glowAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
             ) {
               AppTileArtwork(app = tileApp, showLabelInside = false, modifier = Modifier.fillMaxSize())
             }
             Spacer(modifier = Modifier.width(14.dp))
-            Column {
-              Text(
-                text = "Настроить плитку",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelMedium,
-              )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Text(
                 text = tileApp.title,
                 color = colors.textPrimary,
@@ -336,8 +336,8 @@ fun TileConfigDialog(
               if (idx >= 0) {
                 Text(
                   text = "Позиция ${idx + 1} из ${favoriteIds.size}  •  ${tileApp.categoryLabel}",
-                  color = colors.glowAccent,
-                  style = MaterialTheme.typography.labelSmall,
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.labelMedium,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -352,20 +352,21 @@ fun TileConfigDialog(
           )
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
-        HorizontalDivider(color = colors.borderSubtle)
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.65f))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
           text = "Расположение на панели",
           color = colors.textSecondary,
-          style = MaterialTheme.typography.titleMedium,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
         )
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           TileActionChip(
             icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -404,27 +405,38 @@ fun TileConfigDialog(
         }
 
         if (!tileApp.isCamera && availableSources.isNotEmpty()) {
-          Spacer(modifier = Modifier.height(20.dp))
-          HorizontalDivider(color = colors.borderSubtle)
+          Spacer(modifier = Modifier.height(18.dp))
+          HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.65f))
           Spacer(modifier = Modifier.height(16.dp))
           Text(
             text = "Источник ленты предпросмотра",
             color = colors.textSecondary,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
           )
-          Spacer(modifier = Modifier.height(8.dp))
-          LazyRow(
+          Spacer(modifier = Modifier.height(10.dp))
+          val sourceRows = remember(availableSources) { availableSources.chunked(2) }
+          Column(
             modifier = Modifier.fillMaxWidth().testTag("tile_feed_modes_row"),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            items(availableSources, key = { it.id }) { source ->
-              FeedModeChip(
-                label = source.label,
-                selected = source.id == currentSourceId,
-                onClick = { onSelectSource(source) },
-                modifier = Modifier.testTag("feed_source_${source.id}"),
-              )
+            sourceRows.forEach { rowItems ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                rowItems.forEach { source ->
+                  FeedModeChip(
+                    label = source.label,
+                    selected = source.id == currentSourceId,
+                    onClick = { onSelectSource(source) },
+                    modifier = Modifier.weight(1f).testTag("feed_source_${source.id}"),
+                  )
+                }
+                if (rowItems.size == 1 && sourceRows.size > 1) {
+                  Spacer(modifier = Modifier.weight(1f))
+                }
+              }
             }
           }
         }
@@ -444,37 +456,43 @@ private fun FeedModeChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
+  val focusScale by
     animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
-      label = "feed_chip_focus",
+      targetValue = if (active) 1.03f else 1f,
+      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+      label = "feed_chip_scale",
     )
-  val bgBrush =
-    remember(
-      selected,
-      colors.pillGradientStart,
-      colors.pillGradientEnd,
-      colors.cardGradientStart,
-      colors.cardGradientEnd,
-      colors.surfaceGlass,
-    ) {
-      if (selected) {
-        Brush.horizontalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
-      } else {
-        Brush.horizontalGradient(listOf(colors.surfaceGlass, colors.surfaceGlass))
-      }
-    }
-  val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle
+  val borderColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active -> Color.White
+          selected -> colors.glowAccent.copy(alpha = 0.9f)
+          else -> colors.borderSubtle.copy(alpha = 0.85f)
+        },
+      animationSpec = tween(durationMillis = 100),
+      label = "feed_chip_border",
+    )
+  val bgColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          active && selected -> colors.glowAccent.copy(alpha = 0.42f)
+          active -> Color.White.copy(alpha = 0.16f)
+          selected -> colors.glowAccent.copy(alpha = 0.22f)
+          else -> colors.surfaceGlass.copy(alpha = 0.65f)
+        },
+      animationSpec = tween(durationMillis = 100),
+      label = "feed_chip_bg",
+    )
 
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 48.dp)
+        .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgressState.value
-          scaleX = s
-          scaleY = s
+          scaleX = focusScale
+          scaleY = focusScale
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -495,57 +513,56 @@ private fun FeedModeChip(
           onClick = onClick,
         ),
     shape = RoundedCornerShape(14.dp),
-    color = Color.Transparent,
-    border = BorderStroke(width = if (selected) 1.6.dp else 1.dp, color = baseBorder),
+    color = bgColor,
+    border =
+      BorderStroke(
+        width =
+          when {
+            active -> 2.2.dp
+            selected -> 1.6.dp
+            else -> 1.dp
+          },
+        color = borderColor,
+      ),
   ) {
-    Box {
-      FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
-        cornerRadius = 14.dp,
-        accentColor = colors.glowAccent,
-        borderColor = colors.borderFocus,
-        borderWidth = 2.5.dp,
-        focusFillColor = colors.pillGradientStart.copy(alpha = 0.48f),
-        modifier = Modifier.matchParentSize(),
+    Box(
+      modifier = Modifier.fillMaxSize(),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        color =
+          when {
+            active || selected -> Color.White
+            else -> colors.textSecondary
+          },
+        style =
+          MaterialTheme.typography.labelLarge.copy(
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+          ),
+        fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = if (selected) 32.dp else 14.dp),
       )
-      Row(
-        modifier =
-          Modifier.background(bgBrush)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (active || selected) {
-          Box(
-            modifier =
-              Modifier.width(3.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(if (active) Color.White else colors.glowAccent)
+      if (selected) {
+        Box(
+          modifier =
+            Modifier.align(Alignment.CenterEnd)
+              .padding(end = 10.dp)
+              .size(18.dp)
+              .clip(CircleShape)
+              .background(if (active) Color.White else colors.glowAccent),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = "Выбрано",
+            tint = if (active) Color(0xFF0F172A) else Color.White,
+            modifier = Modifier.size(12.dp),
           )
         }
-        if (selected) {
-          Box(
-            modifier =
-              Modifier.size(18.dp)
-                .clip(CircleShape)
-                .background(if (active) Color.White.copy(alpha = 0.28f) else colors.glowAccent.copy(alpha = 0.24f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Check,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(12.dp),
-            )
-          }
-        }
-        Text(
-          text = label,
-          color = if (selected || active) Color.White else colors.textSecondary,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
-        )
       }
     }
   }
@@ -1005,42 +1022,48 @@ private fun TileActionChip(
   val active = (isFocused || isHovered) && enabled
   val scale by
     animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
-      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      targetValue = if (active) 1.03f else 1f,
+      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
       label = "tile_action_scale",
     )
   val borderColor by
     animateColorAsState(
       targetValue =
         when {
-          !enabled -> colors.borderSubtle.copy(alpha = 0.24f)
+          !enabled -> colors.borderSubtle.copy(alpha = 0.28f)
           active && destructive -> Color(0xFFFCA5A5)
-          active -> colors.borderFocus
-          destructive -> colors.liveRed.copy(alpha = 0.42f)
-          else -> colors.borderSubtle
+          active -> Color.White
+          destructive -> colors.liveRed.copy(alpha = 0.45f)
+          else -> colors.borderSubtle.copy(alpha = 0.85f)
         },
+      animationSpec = tween(durationMillis = 100),
       label = "tile_action_border",
     )
-  val bgBrush =
+  val bgColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          !enabled -> colors.surfaceGlass.copy(alpha = 0.28f)
+          active && destructive -> Color(0xFFDC2626)
+          active -> colors.glowAccent.copy(alpha = 0.34f)
+          destructive -> Color(0x2AEF4444)
+          else -> colors.surfaceGlass.copy(alpha = 0.72f)
+        },
+      animationSpec = tween(durationMillis = 100),
+      label = "tile_action_bg",
+    )
+  val contentTint =
     when {
-      !enabled ->
-        Brush.verticalGradient(
-          listOf(colors.surfaceGlass.copy(alpha = 0.22f), colors.surfaceGlass.copy(alpha = 0.16f))
-        )
-      active && destructive ->
-        Brush.verticalGradient(listOf(Color(0xFFEF4444), Color(0xFF991B1B)))
-      active ->
-        Brush.verticalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-      destructive ->
-        Brush.verticalGradient(listOf(Color(0x33EF4444), Color(0x1FEF4444)))
-      else ->
-        Brush.verticalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
+      !enabled -> colors.textMuted.copy(alpha = 0.45f)
+      active -> Color.White
+      destructive -> Color(0xFFF87171)
+      else -> colors.textPrimary
     }
 
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 82.dp)
+        .height(48.dp)
         .graphicsLayer {
           scaleX = scale
           scaleY = scale
@@ -1064,75 +1087,35 @@ private fun TileActionChip(
           indication = null,
           onClick = onClick,
         ),
-    shape = RoundedCornerShape(16.dp),
-    color = Color.Transparent,
+    shape = RoundedCornerShape(14.dp),
+    color = bgColor,
     border =
       BorderStroke(
-        width = if (active) 2.5.dp else 1.dp,
+        width = if (active) 2.2.dp else 1.dp,
         color = borderColor,
       ),
   ) {
-    Column(
-      modifier =
-        Modifier.background(bgBrush)
-          .padding(horizontal = 12.dp, vertical = 12.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.Center,
+    Row(
+      modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
-      Box(
-        modifier =
-          Modifier.size(38.dp)
-            .clip(CircleShape)
-            .background(
-              when {
-                !enabled -> Color.White.copy(alpha = 0.04f)
-                active -> Color.White.copy(alpha = 0.26f)
-                destructive -> colors.liveRed.copy(alpha = 0.18f)
-                else -> colors.glowAccent.copy(alpha = 0.16f)
-              }
-            ),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = label,
-          tint =
-            when {
-              !enabled -> colors.textMuted.copy(alpha = 0.5f)
-              active -> Color.White
-              destructive -> colors.liveRed
-              else -> colors.glowAccent
-            },
-          modifier = Modifier.size(21.dp),
-        )
-      }
-      Spacer(modifier = Modifier.height(7.dp))
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = if (!enabled || active || destructive) contentTint else colors.glowAccent,
+        modifier = Modifier.size(18.dp),
+      )
       Text(
         text = label,
-        color =
-          when {
-            !enabled -> colors.textMuted.copy(alpha = 0.5f)
-            active -> Color.White
-            destructive -> colors.liveRed
-            else -> colors.textPrimary
-          },
-        style = MaterialTheme.typography.labelMedium,
+        color = contentTint,
+        style =
+          MaterialTheme.typography.labelLarge.copy(
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+          ),
         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-      )
-      Spacer(modifier = Modifier.height(5.dp))
-      Box(
-        modifier =
-          Modifier.width(if (active) 28.dp else 14.dp)
-            .height(3.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(
-              when {
-                !enabled -> Color.Transparent
-                active -> Color.White
-                destructive -> colors.liveRed.copy(alpha = 0.45f)
-                else -> colors.glowAccent.copy(alpha = 0.35f)
-              }
-            )
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -5136,13 +5119,6 @@ fun AppearanceDialog(
               color = colors.textPrimary,
               style = MaterialTheme.typography.headlineMedium,
               fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = "Выберите визуальную тему оформления Vitur TV",
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.bodyMedium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )

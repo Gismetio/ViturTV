@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -219,6 +220,10 @@ class MainActivity : ComponentActivity() {
           }
           .collectAsStateWithLifecycle(initialValue = vm.uiState.value.settings.themeId)
       AeroTvTheme(themeId = themeId) {
+        LaunchedEffect(Unit) {
+          withFrameNanos {}
+          runCatching { reportFullyDrawn() }
+        }
         AeroTvLauncherScreen(viewModel = vm)
       }
     }
@@ -419,7 +424,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     remember(colors, isPsStyle) {
       val bw = 192
       val bh = 108
-      val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+      val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565)
       val canvas = AndroidCanvas(bmp)
       val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
 
@@ -951,6 +956,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onRefresh = viewModel::refreshSystemMonitor,
           onFreeRam = viewModel::freeBackgroundRam,
           onClearCovers = viewModel::clearCoverCacheKeepIcons,
+          onOpenUsageAccess = viewModel::openUsageAccessSettings,
           onDismiss = viewModel::closeSystemMonitor,
         )
       }

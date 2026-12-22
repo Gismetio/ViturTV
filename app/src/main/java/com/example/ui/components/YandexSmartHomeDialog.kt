@@ -1,8 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +42,8 @@ import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Power
@@ -292,30 +297,123 @@ fun YandexSmartHomeDialog(
             onCheckedChange = onToggleShowOnHome,
           )
 
-          // Scenarios row
+          // Collapsible scenarios spoiler
           if (state.scenarios.isNotEmpty()) {
+            var scenariosExpanded by remember { mutableStateOf(false) }
+            var spoilerFocused by remember { mutableStateOf(false) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text(
-                text = "Сценарии",
-                color = colors.textSecondary,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-              )
-              LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (scenariosExpanded) accentColor.copy(alpha = 0.14f) else cardColor,
+                border =
+                  BorderStroke(
+                    width = if (spoilerFocused) 2.dp else 1.dp,
+                    color =
+                      when {
+                        spoilerFocused -> Color.White
+                        scenariosExpanded -> accentColor.copy(alpha = 0.5f)
+                        else -> borderColor
+                      },
+                  ),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(48.dp)
+                    .onFocusChanged { spoilerFocused = it.isFocused }
+                    .onPreviewKeyEvent { keyEvent ->
+                      val k = keyEvent.key
+                      val isSelect =
+                        k == Key.DirectionCenter ||
+                          k == Key.Enter ||
+                          k == Key.NumPadEnter ||
+                          keyEvent.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                      if (isSelect) {
+                        if (
+                          keyEvent.type == KeyEventType.KeyDown &&
+                            keyEvent.nativeKeyEvent.repeatCount == 0
+                        ) {
+                          scenariosExpanded = !scenariosExpanded
+                        }
+                        // Consume KeyUp so clickable does not immediately toggle back.
+                        true
+                      } else {
+                        false
+                      }
+                    }
+                    .clickable(
+                      interactionSource = remember { MutableInteractionSource() },
+                      indication = null,
+                      onClick = { scenariosExpanded = !scenariosExpanded },
+                    )
+                    .testTag("yandex_scenarios_toggle"),
               ) {
-                items(state.scenarios, key = { it.id }) { scenario ->
-                  val running = state.runningScenarioId == scenario.id
-                  SmartHomePillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    label = if (running) "Запуск…" else scenario.name,
-                    enabled = state.runningScenarioId == null,
-                    accentColor = accentColor,
-                    isMacOs = isMacOs,
-                    onClick = { onRunScenario(scenario) },
-                    modifier = Modifier.testTag("yandex_scenario_${scenario.id}"),
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.PlayArrow,
+                      contentDescription = null,
+                      tint = if (scenariosExpanded || spoilerFocused) accentColor else colors.textSecondary,
+                      modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                      text = "Сценарии",
+                      color = colors.textPrimary,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    Surface(
+                      shape = RoundedCornerShape(8.dp),
+                      color = accentColor.copy(alpha = 0.2f),
+                    ) {
+                      Text(
+                        text = state.scenarios.size.toString(),
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                      )
+                    }
+                  }
+                  Icon(
+                    imageVector =
+                      if (scenariosExpanded) Icons.Rounded.KeyboardArrowUp
+                      else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription =
+                      if (scenariosExpanded) "Свернуть сценарии" else "Развернуть сценарии",
+                    tint = if (spoilerFocused) Color.White else colors.textSecondary,
+                    modifier = Modifier.size(22.dp),
                   )
+                }
+              }
+
+              AnimatedVisibility(
+                visible = scenariosExpanded,
+                enter = expandVertically(animationSpec = tween(180)),
+                exit = shrinkVertically(animationSpec = tween(150)),
+              ) {
+                LazyRow(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                  items(state.scenarios, key = { it.id }) { scenario ->
+                    val running = state.runningScenarioId == scenario.id
+                    SmartHomePillButton(
+                      icon = Icons.Rounded.PlayArrow,
+                      label = if (running) "Запуск…" else scenario.name,
+                      enabled = state.runningScenarioId == null,
+                      accentColor = accentColor,
+                      isMacOs = isMacOs,
+                      onClick = { onRunScenario(scenario) },
+                      modifier = Modifier.testTag("yandex_scenario_${scenario.id}"),
+                    )
+                  }
                 }
               }
             }

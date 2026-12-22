@@ -861,8 +861,8 @@ private fun RandomWallpaperBackdrop(
   val targetSize =
     remember(context, lowRam) {
       val dm = context.resources.displayMetrics
-      val maxW = if (lowRam) 1920 else 2560
-      val maxH = if (lowRam) 1080 else 1440
+      val maxW = if (lowRam) 1920 else 3840
+      val maxH = if (lowRam) 1080 else 2160
       val w = dm.widthPixels.coerceIn(960, maxW)
       val h = dm.heightPixels.coerceIn(540, maxH)
       w to h
