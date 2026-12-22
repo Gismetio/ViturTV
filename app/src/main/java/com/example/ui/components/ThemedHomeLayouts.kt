@@ -12,6 +12,7 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.util.LruCache
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
@@ -1265,7 +1266,7 @@ fun MacOsHomeContent(
   onRetryCamera: () -> Unit,
   onPrevCamera: () -> Unit,
   onNextCamera: () -> Unit,
-  quickInputsSlot: @Composable (onNavigateUp: () -> Unit, dockRequesters: List<FocusRequester>, targetIdx: Int) -> Unit,
+  quickInputsSlot: @Composable (onNavigateUp: () -> Unit, dockRequesters: List<FocusRequester>, targetIdx: Int, canFocusInputs: Boolean) -> Unit,
   quickInputFocusRequesters: List<FocusRequester>,
   quickInputCount: Int,
   onAmbientArtworkChanged: (String?, AppItem?) -> Unit,
@@ -1299,9 +1300,24 @@ fun MacOsHomeContent(
     val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
-    val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
-    val forceYandexHero = state.settings.yandexInsteadOfCarousel
-    val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
+    val hasPinnedCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
+    val hasPinnedYandexHero = state.settings.yandexInsteadOfCarousel
+    val hasPinnedSpecialHeroInit = hasPinnedCameraHero || hasPinnedYandexHero
+    var heroGroupState by remember { mutableStateOf(HeroGroupState.CAMERA_FOCUSED) }
+    var rightHeroPage by remember { mutableIntStateOf(0) }
+    var rightCardFocusTick by remember { mutableIntStateOf(0) }
+    var enterRightInnerTick by remember { mutableIntStateOf(0) }
+    var holdingGroupBridgeFocus by remember { mutableStateOf(false) }
+    var rightCardFocused by remember { mutableStateOf(false) }
+    val rightCardFocusRequester = remember { FocusRequester() }
+
+    val showSpecialHeroNow =
+      hasPinnedSpecialHeroInit && heroGroupState != HeroGroupState.APP_PREVIEW
+    val forceCameraHero = hasPinnedCameraHero
+    val forceYandexHero = showSpecialHeroNow && hasPinnedYandexHero
+    val isCameraMode =
+      if (showSpecialHeroNow) forceCameraHero
+      else !state.settings.disableCamera && settledApp?.isCamera == true
     val isYandexSplitMode = forceYandexHero && isCameraMode
     val previews = state.activePreviews
     val hasPreviewArea = forceYandexHero || isCameraMode || previews.isNotEmpty() || state.isCarouselLoading
@@ -1321,6 +1337,12 @@ fun MacOsHomeContent(
       List(maxDockPerPage) { dockFocusRequester }
     }
     val spotlightFocusRequester = remember { FocusRequester() }
+    val spotlightBridgeFocusRequester = remember { FocusRequester() }
+    var allowSpotlightBridgeFocus by remember { mutableStateOf(false) }
+    var pendingSpotlightFocusAfterLoad by remember { mutableStateOf(false) }
+    var pendingSourceMenuFocus by remember { mutableStateOf(false) }
+    var spotlightEnterTick by remember { mutableIntStateOf(0) }
+
     val cameraRestoreTick = remember { mutableIntStateOf(0) }
     val cameraEnterTick = remember { mutableIntStateOf(0) }
     val statsEnterTick = remember { mutableIntStateOf(0) }
@@ -1328,43 +1350,214 @@ fun MacOsHomeContent(
     val yandexEnterTick = remember { mutableIntStateOf(0) }
     val yandexRestoreTick = remember { mutableIntStateOf(0) }
 
-    // Ambient wallpaper update ONLY when user explicitly selects AMBIENT mode
-    val ambientEnabled =
-      remember(state.settings.macOsWallpaperMode) {
-        MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode) == MacOsWallpaperMode.AMBIENT
-      }
+    val latestHasPinnedCameraHero by rememberUpdatedState(hasPinnedCameraHero)
+    val latestHasPinnedYandexHero by rememberUpdatedState(hasPinnedYandexHero)
+    val latestHasPinnedSpecialHero by rememberUpdatedState(hasPinnedSpecialHeroInit)
+    val latestHeroGroupState by rememberUpdatedState(heroGroupState)
+    val latestRightHeroPage by rememberUpdatedState(rightHeroPage)
+    val latestRightCardFocused by rememberUpdatedState(rightCardFocused)
+    val latestHoldingGroupBridge by rememberUpdatedState(holdingGroupBridgeFocus)
+    val latestAllowSpotlightBridge by rememberUpdatedState(allowSpotlightBridgeFocus)
+    val latestPendingSpotlight by rememberUpdatedState(pendingSpotlightFocusAfterLoad)
+    val latestPreviews by rememberUpdatedState(previews)
+    val latestIsCarouselLoading by rememberUpdatedState(state.isCarouselLoading)
     val latestSettledApp by rememberUpdatedState(settledApp)
-    LaunchedEffect(ambientEnabled, isCameraMode, settledApp?.id, previews.firstOrNull()?.id, focusedZone) {
-      if (!ambientEnabled || isCameraMode || focusedZone == ThemedZone.PREVIEW) return@LaunchedEffect
-      delay(320L)
-      val firstPreview = previews.firstOrNull()
-      val url =
-        firstPreview?.imageUrl?.takeIf { it.isNotBlank() }
-          ?: firstPreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
-      onAmbientArtworkChanged(url, settledApp)
-    }
+    val latestCanEnterAppPreview by rememberUpdatedState(
+      previews.isNotEmpty() ||
+        state.isCarouselLoading ||
+        (!state.settings.disableCamera && settledApp?.isCamera == true)
+    )
 
-    val focusDock = {
-      focusedZone = ThemedZone.DOCK
-      runCatching { dockFocusRequester.requestFocus() }
-      Unit
-    }
+    val lockDockAndQuickInputs =
+      hasPinnedSpecialHeroInit &&
+        (heroGroupState == HeroGroupState.INNER_CONTROL ||
+          heroGroupState == HeroGroupState.RIGHT_CARD_INNER ||
+          holdingGroupBridgeFocus)
 
-    val focusPreviewArea = {
-      if (isYandexSplitMode || isCameraMode) {
-        focusedZone = ThemedZone.PREVIEW
-        onCarouselEntered()
-        cameraEnterTick.intValue++
-      } else if (forceYandexHero) {
-        focusedZone = ThemedZone.PREVIEW
-        onCarouselEntered()
-        yandexEnterTick.intValue++
-      } else if (previews.isNotEmpty()) {
-        focusedZone = ThemedZone.PREVIEW
-        onCarouselEntered()
-        runCatching { spotlightFocusRequester.requestFocus() }
+    suspend fun requestRightCardOutlineFocus() {
+      repeat(5) { attempt ->
+        withFrameNanos {}
+        if (attempt == 0) withFrameNanos {}
+        if (!latestHasPinnedSpecialHero ||
+          latestHeroGroupState != HeroGroupState.RIGHT_CARD_OUTLINE
+        ) {
+          holdingGroupBridgeFocus = false
+          return
+        }
+        val requested = runCatching { rightCardFocusRequester.requestFocus() }.isSuccess
+        if (requested && latestRightCardFocused) {
+          withFrameNanos {}
+          holdingGroupBridgeFocus = false
+          return
+        }
+        delay(40L)
       }
-      Unit
+      holdingGroupBridgeFocus = false
+    }
+
+    val exitRightInnerToOutline = remember {
+      {
+        holdingGroupBridgeFocus = true
+        heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+        focusedZone = ThemedZone.PREVIEW
+        rightCardFocusTick++
+      }
+    }
+
+    val focusDock = remember {
+      {
+        allowSpotlightBridgeFocus = false
+        pendingSpotlightFocusAfterLoad = false
+        pendingSourceMenuFocus = false
+        focusedZone = ThemedZone.DOCK
+        runCatching { dockFocusRequester.requestFocus() }
+        Unit
+      }
+    }
+
+    val focusInitialPinnedHero = remember {
+      {
+        holdingGroupBridgeFocus = false
+        allowSpotlightBridgeFocus = false
+        pendingSpotlightFocusAfterLoad = false
+        pendingSourceMenuFocus = false
+        currentPage = 0
+        rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
+        focusedZone = ThemedZone.PREVIEW
+        if (latestHasPinnedCameraHero) {
+          heroGroupState = HeroGroupState.CAMERA_FOCUSED
+          cameraEnterTick.intValue++
+        } else {
+          heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+          rightCardFocusTick++
+        }
+      }
+    }
+
+    val focusAppPreviewFromDock = remember {
+      {
+        focusedZone = ThemedZone.PREVIEW
+        onCarouselEntered()
+        when {
+          !state.settings.disableCamera && latestSettledApp?.isCamera == true -> {
+            cameraEnterTick.intValue++
+          }
+          latestIsCarouselLoading -> {
+            allowSpotlightBridgeFocus = true
+            pendingSpotlightFocusAfterLoad = true
+            runCatching { spotlightBridgeFocusRequester.requestFocus() }
+          }
+          latestPreviews.isNotEmpty() -> {
+            spotlightEnterTick++
+            runCatching { spotlightFocusRequester.requestFocus() }
+          }
+        }
+        Unit
+      }
+    }
+
+    val focusPreviewArea = remember {
+      {
+        if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW) {
+          when (latestHeroGroupState) {
+            HeroGroupState.RIGHT_CARD_OUTLINE -> {
+              focusedZone = ThemedZone.PREVIEW
+              rightCardFocusTick++
+            }
+            HeroGroupState.RIGHT_CARD_INNER -> {
+              focusedZone = ThemedZone.PREVIEW
+              if (latestHasPinnedYandexHero && latestRightHeroPage == 0) yandexRestoreTick.intValue++
+              else statsRestoreTick.intValue++
+            }
+            else -> {
+              focusedZone = ThemedZone.PREVIEW
+              onCarouselEntered()
+              cameraEnterTick.intValue++
+            }
+          }
+        } else {
+          focusAppPreviewFromDock()
+        }
+        Unit
+      }
+    }
+
+    val onNavigateUpFromHero = remember {
+      {
+        if (latestHasPinnedSpecialHero &&
+          (latestHeroGroupState == HeroGroupState.INNER_CONTROL ||
+            latestHeroGroupState == HeroGroupState.RIGHT_CARD_INNER)
+        ) {
+          Unit
+        } else {
+          allowSpotlightBridgeFocus = false
+          pendingSpotlightFocusAfterLoad = false
+          pendingSourceMenuFocus = false
+          runCatching { appsTabFocusRequester.requestFocus() }
+          Unit
+        }
+      }
+    }
+
+    val onReturnToDockFromHero = remember {
+      {
+        if (latestHasPinnedSpecialHero &&
+          (latestHeroGroupState == HeroGroupState.INNER_CONTROL ||
+            latestHeroGroupState == HeroGroupState.RIGHT_CARD_INNER)
+        ) {
+          Unit
+        } else {
+          if (latestHasPinnedSpecialHero) {
+            heroGroupState = HeroGroupState.APP_PREVIEW
+            onCarouselEntered()
+          }
+          focusDock()
+        }
+      }
+    }
+
+    val triggerHomeBackReset = remember {
+      {
+        if (latestHasPinnedSpecialHero) {
+          when (latestHeroGroupState) {
+            HeroGroupState.INNER_CONTROL -> {
+              heroGroupState = HeroGroupState.CAMERA_FOCUSED
+              cameraEnterTick.intValue++
+            }
+            HeroGroupState.RIGHT_CARD_INNER -> {
+              exitRightInnerToOutline()
+            }
+            HeroGroupState.RIGHT_CARD_OUTLINE -> {
+              if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
+                rightHeroPage = 0
+              } else if (latestHasPinnedCameraHero) {
+                heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                cameraEnterTick.intValue++
+              } else {
+                focusInitialPinnedHero()
+                onHomeBack()
+              }
+            }
+            HeroGroupState.CAMERA_FOCUSED -> {
+              onHomeBack()
+            }
+            HeroGroupState.APP_PREVIEW -> {
+              focusInitialPinnedHero()
+              onHomeBack()
+            }
+          }
+        } else {
+          focusedZone = ThemedZone.DOCK
+          dockResetTick++
+          runCatching { dockFocusRequester.requestFocus() }
+          onHomeBack()
+        }
+        Unit
+      }
+    }
+
+    BackHandler(enabled = !isOverlayOpen) {
+      triggerHomeBackReset()
     }
 
     val focusQuickInputsFromDock = { slot: Int ->
@@ -1375,31 +1568,105 @@ fun MacOsHomeContent(
       Unit
     }
 
-    LaunchedEffect(pageItems.isNotEmpty()) {
-      if (!initialFocusDone && pageItems.isNotEmpty()) {
-        initialFocusDone = true
+    // Ambient wallpaper update ONLY when user explicitly selects AMBIENT mode
+    val ambientEnabled =
+      remember(state.settings.macOsWallpaperMode) {
+        MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode) == MacOsWallpaperMode.AMBIENT
+      }
+    LaunchedEffect(ambientEnabled, isCameraMode, settledApp?.id, previews.firstOrNull()?.id, focusedZone) {
+      if (!ambientEnabled || isCameraMode || focusedZone == ThemedZone.PREVIEW) return@LaunchedEffect
+      delay(320L)
+      val firstPreview = previews.firstOrNull()
+      val url =
+        firstPreview?.imageUrl?.takeIf { it.isNotBlank() }
+          ?: firstPreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
+      onAmbientArtworkChanged(url, settledApp)
+    }
+
+    LaunchedEffect(rightCardFocusTick) {
+      if (rightCardFocusTick > 0) {
+        requestRightCardOutlineFocus()
+      }
+    }
+
+    LaunchedEffect(enterRightInnerTick) {
+      if (enterRightInnerTick > 0) {
         withFrameNanos {}
-        runCatching { dockFocusRequester.requestFocus() }
+        withFrameNanos {}
+        if (latestHeroGroupState == HeroGroupState.RIGHT_CARD_INNER) {
+          if (latestHasPinnedYandexHero && latestRightHeroPage == 0) {
+            yandexEnterTick.intValue++
+          } else {
+            statsEnterTick.intValue++
+          }
+        }
+        delay(160L)
+        holdingGroupBridgeFocus = false
+      }
+    }
+
+    LaunchedEffect(hasPinnedSpecialHeroInit, hasPinnedCameraHero, hasPinnedYandexHero) {
+      if (hasPinnedSpecialHeroInit) {
+        focusInitialPinnedHero()
+      }
+    }
+
+    LaunchedEffect(pageItems.isNotEmpty(), hasPinnedSpecialHeroInit) {
+      if (!initialFocusDone && (pageItems.isNotEmpty() || hasPinnedSpecialHeroInit)) {
+        initialFocusDone = true
+        if (hasPinnedSpecialHeroInit) {
+          focusInitialPinnedHero()
+        } else {
+          withFrameNanos {}
+          runCatching { dockFocusRequester.requestFocus() }
+        }
       }
     }
 
     LaunchedEffect(returnFromTopBarTick) {
       if (returnFromTopBarTick > lastTopBarTick) {
         lastTopBarTick = returnFromTopBarTick
-        if (hasPreviewArea) focusPreviewArea() else focusDock()
+        if (latestHasPinnedSpecialHero) {
+          if (latestHeroGroupState == HeroGroupState.APP_PREVIEW) {
+            if (latestCanEnterAppPreview) {
+              focusAppPreviewFromDock()
+            } else {
+              focusDock()
+            }
+          } else if (latestHeroGroupState == HeroGroupState.RIGHT_CARD_OUTLINE) {
+            focusedZone = ThemedZone.PREVIEW
+            requestRightCardOutlineFocus()
+          } else if (latestHasPinnedCameraHero) {
+            heroGroupState = HeroGroupState.CAMERA_FOCUSED
+            focusedZone = ThemedZone.PREVIEW
+            cameraRestoreTick.intValue++
+          } else {
+            heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+            focusedZone = ThemedZone.PREVIEW
+            requestRightCardOutlineFocus()
+          }
+        } else if (hasPreviewArea) {
+          focusPreviewArea()
+        } else {
+          focusDock()
+        }
       }
     }
 
     LaunchedEffect(state.homeResetTick) {
       if (state.homeResetTick > lastHomeResetTick) {
         lastHomeResetTick = state.homeResetTick
-        currentPage = 0
-        lastDockAppIdRef[0] = state.favoriteApps.firstOrNull()?.id
-        lastDockSlotRef[0] = 0
-        dockResetTick++
-        focusedZone = ThemedZone.DOCK
-        withFrameNanos {}
-        runCatching { dockFocusRequester.requestFocus() }
+        if (latestHasPinnedSpecialHero) {
+          focusInitialPinnedHero()
+        } else {
+          currentPage = 0
+          lastDockAppIdRef[0] = state.favoriteApps.firstOrNull()?.id
+          lastDockSlotRef[0] = 0
+          dockResetTick++
+          focusedZone = ThemedZone.DOCK
+          withFrameNanos {}
+          runCatching { dockFocusRequester.requestFocus() }
+        }
       }
     }
 
@@ -1407,9 +1674,43 @@ fun MacOsHomeContent(
       val closed = wasOverlayOpen && !isOverlayOpen
       wasOverlayOpen = isOverlayOpen
       if (closed) {
+        val inAppPreviewMode =
+          !latestHasPinnedSpecialHero || latestHeroGroupState == HeroGroupState.APP_PREVIEW
+        if (focusedZone == ThemedZone.PREVIEW && inAppPreviewMode && latestIsCarouselLoading) {
+          allowSpotlightBridgeFocus = true
+          pendingSpotlightFocusAfterLoad = true
+          runCatching { spotlightBridgeFocusRequester.requestFocus() }
+          return@LaunchedEffect
+        }
         delay(60L)
-        if (focusedZone == ThemedZone.PREVIEW && hasPreviewArea) {
-          focusPreviewArea()
+        if (focusedZone == ThemedZone.PREVIEW) {
+          if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW) {
+            when (latestHeroGroupState) {
+              HeroGroupState.RIGHT_CARD_OUTLINE -> requestRightCardOutlineFocus()
+              HeroGroupState.RIGHT_CARD_INNER ->
+                if (latestHasPinnedYandexHero && latestRightHeroPage == 0) yandexRestoreTick.intValue++
+                else statsRestoreTick.intValue++
+              else -> cameraRestoreTick.intValue++
+            }
+          } else if (latestIsCarouselLoading) {
+            allowSpotlightBridgeFocus = true
+            pendingSpotlightFocusAfterLoad = true
+            runCatching { spotlightBridgeFocusRequester.requestFocus() }
+          } else if (!state.settings.disableCamera && latestSettledApp?.isCamera == true) {
+            cameraRestoreTick.intValue++
+          } else if (latestPreviews.isNotEmpty()) {
+            if (pendingSourceMenuFocus) {
+              pendingSourceMenuFocus = false
+              spotlightEnterTick++
+              withFrameNanos {}
+              allowSpotlightBridgeFocus = false
+            } else {
+              runCatching { spotlightFocusRequester.requestFocus() }
+              allowSpotlightBridgeFocus = false
+            }
+          } else {
+            focusDock()
+          }
         } else {
           focusDock()
         }
@@ -1427,13 +1728,77 @@ fun MacOsHomeContent(
       }
     }
 
+    LaunchedEffect(state.isCarouselLoading, settledApp?.id, previews.size, isOverlayOpen) {
+      if (isOverlayOpen) {
+        if (pendingSourceMenuFocus && state.isCarouselLoading && focusedZone == ThemedZone.PREVIEW) {
+          allowSpotlightBridgeFocus = true
+          pendingSpotlightFocusAfterLoad = true
+        }
+        return@LaunchedEffect
+      }
+      if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW) {
+        allowSpotlightBridgeFocus = false
+        pendingSpotlightFocusAfterLoad = false
+        pendingSourceMenuFocus = false
+        return@LaunchedEffect
+      }
+      if (state.isCarouselLoading) {
+        if (focusedZone == ThemedZone.PREVIEW) {
+          allowSpotlightBridgeFocus = true
+          pendingSpotlightFocusAfterLoad = true
+          withFrameNanos {}
+          runCatching { spotlightBridgeFocusRequester.requestFocus() }
+        }
+      } else if (focusedZone == ThemedZone.PREVIEW) {
+        if (previews.isNotEmpty() || (!state.settings.disableCamera && settledApp?.isCamera == true)) {
+          // Wait 2 frames so MacOsSpotlightRow is mounted before spotlightEnterTick fires
+          withFrameNanos {}
+          withFrameNanos {}
+          if (pendingSpotlightFocusAfterLoad || pendingSourceMenuFocus) {
+            if (!state.settings.disableCamera && settledApp?.isCamera == true) {
+              cameraEnterTick.intValue++
+            } else {
+              spotlightEnterTick++
+            }
+            pendingSpotlightFocusAfterLoad = false
+            pendingSourceMenuFocus = false
+          } else {
+            if (!state.settings.disableCamera && settledApp?.isCamera == true) {
+              cameraRestoreTick.intValue++
+            } else {
+              runCatching { spotlightFocusRequester.requestFocus() }
+            }
+          }
+          withFrameNanos {}
+          withFrameNanos {}
+          allowSpotlightBridgeFocus = false
+        } else {
+          focusDock()
+        }
+      } else {
+        allowSpotlightBridgeFocus = false
+        pendingSpotlightFocusAfterLoad = false
+        pendingSourceMenuFocus = false
+      }
+    }
+
+    val triggerOpenSourceMenu = remember {
+      {
+        focusedZone = ThemedZone.PREVIEW
+        pendingSourceMenuFocus = true
+        pendingSpotlightFocusAfterLoad = true
+        allowSpotlightBridgeFocus = true
+        onOpenSourceMenu()
+      }
+    }
+
     Column(
       modifier = Modifier.fillMaxSize(),
       verticalArrangement = Arrangement.SpaceBetween,
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      // 1. Giant Centered Clock + Date + Weather (slightly more compact in camera/split modes so dock always stays visible)
-      val compactHeroHeader = isCompact || isCameraMode || isYandexSplitMode
+      // 1. Giant Centered Clock + Date + Weather (more compact while camera/split hero is visible so dock always fits)
+      val compactHeroHeader = isCompact || isCameraMode || isYandexSplitMode || forceYandexHero
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
@@ -1473,206 +1838,384 @@ fun MacOsHomeContent(
         }
       }
 
-      // 2. Isolated Spotlight Carousel Row (or Yandex Smart Home / split view with cameras)
-      when {
-        isYandexSplitMode -> {
-          Row(
-            modifier =
-              Modifier.fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = if (isCompact) 4.dp else 8.dp)
-                .testTag("home_yandex_split_container"),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            CameraPreviewHero(
-              cameraResolution = state.cameraResolution,
-              activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-              activeCameraIndex = state.activeCameraIndex,
-              selectedCameraCount = state.selectedCameras.size,
-              hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-              suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
-              enterCarouselTick = cameraEnterTick.intValue,
-              restoreCarouselTick = cameraRestoreTick.intValue,
-              onOpenFullscreen = onOpenCameraFullscreen,
-              onRetry = onRetryCamera,
-              onPrevCamera = onPrevCamera,
-              onNextCamera = onNextCamera,
-              onNavigateUpToTopBar = { runCatching { appsTabFocusRequester.requestFocus() } },
-              onReturnToDock = focusDock,
-              onHomeBack = onHomeBack,
-              onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
-              isCompact = isCompact,
-              isSplitCompact = true,
-              onNavigateRight = { yandexEnterTick.intValue++ },
-              modifier = Modifier.weight(0.47f),
-            )
-            HomeYandexSmartHomePanel(
-              state = state.yandexSmartHome,
-              isSplitMode = true,
-              isCompact = isCompact,
-              enterTick = yandexEnterTick.intValue,
-              restoreTick = yandexRestoreTick.intValue,
-              onOpenDialog = onOpenYandexSmartHome,
-              onRefresh = onRefreshYandex,
-              onSelectRoom = onSelectYandexRoom,
-              onToggleDevice = onToggleYandexDevice,
-              onChangeBrightness = onChangeYandexBrightness,
-              onRunScenario = onRunYandexScenario,
-              onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
-              onNavigateDown = focusDock,
-              onNavigateLeft = { cameraEnterTick.intValue++ },
-              onHomeBack = onHomeBack,
-              onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
-              modifier = Modifier.weight(0.53f),
-            )
-          }
-        }
-        forceYandexHero -> {
-          HomeYandexSmartHomePanel(
-            state = state.yandexSmartHome,
-            isSplitMode = false,
-            isCompact = isCompact,
-            enterTick = yandexEnterTick.intValue,
-            restoreTick = yandexRestoreTick.intValue,
-            onOpenDialog = onOpenYandexSmartHome,
-            onRefresh = onRefreshYandex,
-            onSelectRoom = onSelectYandexRoom,
-            onToggleDevice = onToggleYandexDevice,
-            onChangeBrightness = onChangeYandexBrightness,
-            onRunScenario = onRunYandexScenario,
-            onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
-            onNavigateDown = focusDock,
-            onHomeBack = onHomeBack,
-            onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = if (isCompact) 4.dp else 8.dp),
-          )
-        }
-        isCameraMode -> {
-          Row(
-            modifier =
-              Modifier.fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = if (isCompact) 4.dp else 8.dp)
-                .testTag("macos_camera_stats_split_container"),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
-              CameraPreviewHero(
-                cameraResolution = state.cameraResolution,
-                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-                activeCameraIndex = state.activeCameraIndex,
-                selectedCameraCount = state.selectedCameras.size,
-                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-                suppressStream =
-                  state.isCameraSelectionOpen ||
-                    state.isCameraReorderOpen ||
-                    state.isCameraFullscreen,
-                enterCarouselTick = cameraEnterTick.intValue,
-                restoreCarouselTick = cameraRestoreTick.intValue,
-                onOpenFullscreen = onOpenCameraFullscreen,
-                onRetry = onRetryCamera,
-                onPrevCamera = onPrevCamera,
-                onNextCamera = onNextCamera,
-                onNavigateUpToTopBar = { runCatching { appsTabFocusRequester.requestFocus() } },
-                onReturnToDock = focusDock,
-                onHomeBack = onHomeBack,
-                onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+      // 2. Isolated Spotlight Carousel Row (or Pinned Camera / RightHeroPagerCard with Smart Home & System Stats)
+      Box(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(1.dp)
+              .focusProperties {
+                canFocus =
+                  allowSpotlightBridgeFocus ||
+                    (state.isCarouselLoading && focusedZone == ThemedZone.PREVIEW)
+              }
+              .focusRequester(spotlightBridgeFocusRequester)
+              .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                  when (keyEvent.key) {
+                    Key.DirectionUp -> {
+                      onNavigateUpFromHero()
+                      true
+                    }
+                    Key.DirectionDown -> {
+                      onReturnToDockFromHero()
+                      true
+                    }
+                    Key.Back -> {
+                      allowSpotlightBridgeFocus = false
+                      pendingSpotlightFocusAfterLoad = false
+                      pendingSourceMenuFocus = false
+                      triggerHomeBackReset()
+                      true
+                    }
+                    Key.DirectionLeft, Key.DirectionRight -> true
+                    else -> false
+                  }
+                } else {
+                  false
+                }
+              }
+              .focusable()
+        )
+
+        val renderMacOsRightHeroPagerCard: @Composable (Boolean, Modifier) -> Unit = { hasYandexPage, cardMod ->
+          RightHeroPagerCard(
+            hasYandexPage = hasYandexPage,
+            rightHeroPage = if (hasYandexPage) rightHeroPage else 1,
+            isOutlineMode = heroGroupState == HeroGroupState.RIGHT_CARD_OUTLINE,
+            isInnerMode = heroGroupState == HeroGroupState.RIGHT_CARD_INNER,
+            holdingBridgeFocus = holdingGroupBridgeFocus,
+            focusRequester = rightCardFocusRequester,
+            onOutlineFocusChanged = { focused ->
+              rightCardFocused = focused
+              if (focused) {
+                focusedZone = ThemedZone.PREVIEW
+              }
+            },
+            onPageChange = { newPage -> rightHeroPage = newPage },
+            onEnterInner = {
+              holdingGroupBridgeFocus = true
+              focusedZone = ThemedZone.PREVIEW
+              heroGroupState = HeroGroupState.RIGHT_CARD_INNER
+              enterRightInnerTick++
+            },
+            onNavigateLeftToCamera =
+              if (isCameraMode) {
+                {
+                  heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                  focusedZone = ThemedZone.PREVIEW
+                  cameraEnterTick.intValue++
+                }
+              } else {
+                null
+              },
+            onNavigateUp = onNavigateUpFromHero,
+            onNavigateDown = onReturnToDockFromHero,
+            onBackFromOutline = {
+              if (hasYandexPage && rightHeroPage == 1) {
+                rightHeroPage = 0
+              } else if (isCameraMode) {
+                heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                focusedZone = ThemedZone.PREVIEW
+                cameraEnterTick.intValue++
+              } else {
+                triggerHomeBackReset()
+              }
+            },
+            modifier = cardMod,
+            yandexContent = {
+              HomeYandexSmartHomePanel(
+                state = state.yandexSmartHome,
+                isSplitMode = isCameraMode,
                 isCompact = isCompact,
-                isSplitCompact = true,
-                onNavigateRight = { statsEnterTick.intValue++ },
+                enterTick = yandexEnterTick.intValue,
+                restoreTick = yandexRestoreTick.intValue,
+                onOpenDialog = onOpenYandexSmartHome,
+                onRefresh = onRefreshYandex,
+                onSelectRoom = onSelectYandexRoom,
+                onToggleDevice = onToggleYandexDevice,
+                onChangeBrightness = onChangeYandexBrightness,
+                onRunScenario = onRunYandexScenario,
+                onNavigateUp = onNavigateUpFromHero,
+                onNavigateDown = onReturnToDockFromHero,
+                onNavigateLeft = null,
+                onHomeBack = { exitRightInnerToOutline() },
+                onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                showPageIndicator = true,
+                activePageIndex = 0,
+                suppressOuterBorder = true,
+                lockNavigationInside = true,
                 modifier = Modifier.fillMaxSize(),
               )
+            },
+            statsContent = {
+              HomeSystemStatsBoostPanel(
+                snapshot = state.systemMonitor.snapshot,
+                isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
+                boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
+                lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                isCompact = isCompact,
+                enterTick = statsEnterTick.intValue,
+                restoreTick = statsRestoreTick.intValue,
+                onRefresh = onRefreshSystemStats,
+                onBoost = onBoostTv,
+                onNavigateUp = onNavigateUpFromHero,
+                onNavigateDown = onReturnToDockFromHero,
+                onNavigateLeft = null,
+                onHomeBack = { exitRightInnerToOutline() },
+                onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                showPageIndicator = hasYandexPage,
+                activePageIndex = 1,
+                suppressOuterBorder = true,
+                lockNavigationInside = true,
+                modifier = Modifier.fillMaxSize(),
+              )
+            },
+          )
+        }
+
+        when {
+          showSpecialHeroNow && isYandexSplitMode -> {
+            Row(
+              modifier =
+                Modifier.fillMaxSize()
+                  .padding(vertical = if (isCompact) 4.dp else 6.dp)
+                  .testTag("home_yandex_split_container"),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                CameraPreviewHero(
+                  cameraResolution = state.cameraResolution,
+                  activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                  activeCameraIndex = state.activeCameraIndex,
+                  selectedCameraCount = state.selectedCameras.size,
+                  hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                  suppressStream =
+                    state.isCameraSelectionOpen ||
+                      state.isCameraReorderOpen ||
+                      state.isCameraFullscreen ||
+                      heroGroupState == HeroGroupState.APP_PREVIEW,
+                  enterCarouselTick = cameraEnterTick.intValue,
+                  restoreCarouselTick = cameraRestoreTick.intValue,
+                  onOpenFullscreen = onOpenCameraFullscreen,
+                  onRetry = onRetryCamera,
+                  onPrevCamera = onPrevCamera,
+                  onNextCamera = onNextCamera,
+                  onNavigateUpToTopBar = onNavigateUpFromHero,
+                  onReturnToDock = onReturnToDockFromHero,
+                  onHomeBack = triggerHomeBackReset,
+                  onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                  isCompact = isCompact,
+                  isSplitCompact = true,
+                  isCameraFocused = heroGroupState == HeroGroupState.CAMERA_FOCUSED,
+                  isInnerControlActive = heroGroupState == HeroGroupState.INNER_CONTROL,
+                  onEnterInnerControl = { heroGroupState = HeroGroupState.INNER_CONTROL },
+                  onExitInnerControl = {
+                    heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                    cameraEnterTick.intValue++
+                  },
+                  onExitCameraFocus = null,
+                  onNavigateRight = {
+                    rightHeroPage = 0
+                    heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+                    focusedZone = ThemedZone.PREVIEW
+                    rightCardFocusTick++
+                  },
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+              renderMacOsRightHeroPagerCard(true, Modifier.weight(1f).fillMaxHeight())
             }
-            HomeSystemStatsBoostPanel(
-              snapshot = state.systemMonitor.snapshot,
-              isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
-              boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
-              lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
-              isCompact = isCompact,
-              enterTick = statsEnterTick.intValue,
-              restoreTick = statsRestoreTick.intValue,
-              onRefresh = onRefreshSystemStats,
-              onBoost = onBoostTv,
-              onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
-              onNavigateDown = focusDock,
-              onNavigateLeft = { cameraEnterTick.intValue++ },
-              onHomeBack = onHomeBack,
-              onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
-              modifier = Modifier.weight(0.44f),
+          }
+          showSpecialHeroNow && forceYandexHero -> {
+            renderMacOsRightHeroPagerCard(
+              true,
+              Modifier.fillMaxSize().padding(vertical = if (isCompact) 4.dp else 6.dp),
             )
           }
-        }
-        state.isCarouselLoading -> {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              text = settledApp?.title ?: "",
-              color = Color.White,
-              fontSize = if (isCompact) 14.sp else 16.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 4.dp),
-            )
+          showSpecialHeroNow && isCameraMode -> {
             Row(
-              modifier = Modifier.fillMaxWidth().height(if (isCompact) 90.dp else 112.dp),
-              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              modifier =
+                Modifier.fillMaxSize()
+                  .padding(vertical = if (isCompact) 4.dp else 6.dp)
+                  .testTag("macos_camera_stats_split_container"),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              repeat(visibleCardCount) {
-                Box(
-                  modifier =
-                    Modifier.weight(1f)
-                      .fillMaxHeight()
-                      .background(Color(0xFF131722), MacOsSpotlightCardShape)
-                      .border(1.dp, Color(0x1FFFFFFF), MacOsSpotlightCardShape)
+              Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                CameraPreviewHero(
+                  cameraResolution = state.cameraResolution,
+                  activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                  activeCameraIndex = state.activeCameraIndex,
+                  selectedCameraCount = state.selectedCameras.size,
+                  hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                  suppressStream =
+                    state.isCameraSelectionOpen ||
+                      state.isCameraReorderOpen ||
+                      state.isCameraFullscreen ||
+                      heroGroupState == HeroGroupState.APP_PREVIEW,
+                  enterCarouselTick = cameraEnterTick.intValue,
+                  restoreCarouselTick = cameraRestoreTick.intValue,
+                  onOpenFullscreen = onOpenCameraFullscreen,
+                  onRetry = onRetryCamera,
+                  onPrevCamera = onPrevCamera,
+                  onNextCamera = onNextCamera,
+                  onNavigateUpToTopBar = onNavigateUpFromHero,
+                  onReturnToDock = onReturnToDockFromHero,
+                  onHomeBack = triggerHomeBackReset,
+                  onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                  isCompact = isCompact,
+                  isSplitCompact = true,
+                  isCameraFocused = heroGroupState == HeroGroupState.CAMERA_FOCUSED,
+                  isInnerControlActive = heroGroupState == HeroGroupState.INNER_CONTROL,
+                  onEnterInnerControl = { heroGroupState = HeroGroupState.INNER_CONTROL },
+                  onExitInnerControl = {
+                    heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                    cameraEnterTick.intValue++
+                  },
+                  onExitCameraFocus = null,
+                  onNavigateRight = {
+                    rightHeroPage = 1
+                    heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+                    focusedZone = ThemedZone.PREVIEW
+                    rightCardFocusTick++
+                  },
+                  modifier = Modifier.fillMaxSize(),
                 )
+              }
+              renderMacOsRightHeroPagerCard(false, Modifier.weight(1f).fillMaxHeight())
+            }
+          }
+          !showSpecialHeroNow && !state.settings.disableCamera && settledApp?.isCamera == true -> {
+            Row(
+              modifier =
+                Modifier.fillMaxSize()
+                  .padding(vertical = if (isCompact) 4.dp else 6.dp)
+                  .testTag("macos_camera_stats_dock_split_container"),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                CameraPreviewHero(
+                  cameraResolution = state.cameraResolution,
+                  activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                  activeCameraIndex = state.activeCameraIndex,
+                  selectedCameraCount = state.selectedCameras.size,
+                  hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                  suppressStream =
+                    state.isCameraSelectionOpen ||
+                      state.isCameraReorderOpen ||
+                      state.isCameraFullscreen,
+                  enterCarouselTick = cameraEnterTick.intValue,
+                  restoreCarouselTick = cameraRestoreTick.intValue,
+                  onOpenFullscreen = onOpenCameraFullscreen,
+                  onRetry = onRetryCamera,
+                  onPrevCamera = onPrevCamera,
+                  onNextCamera = onNextCamera,
+                  onNavigateUpToTopBar = onNavigateUpFromHero,
+                  onReturnToDock = onReturnToDockFromHero,
+                  onHomeBack = triggerHomeBackReset,
+                  onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                  isCompact = isCompact,
+                  isSplitCompact = true,
+                  onNavigateRight = { statsEnterTick.intValue++ },
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+              HomeSystemStatsBoostPanel(
+                snapshot = state.systemMonitor.snapshot,
+                isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
+                boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
+                lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                isCompact = isCompact,
+                enterTick = statsEnterTick.intValue,
+                restoreTick = statsRestoreTick.intValue,
+                onRefresh = onRefreshSystemStats,
+                onBoost = onBoostTv,
+                onNavigateUp = onNavigateUpFromHero,
+                onNavigateDown = onReturnToDockFromHero,
+                onNavigateLeft = { cameraEnterTick.intValue++ },
+                onHomeBack = triggerHomeBackReset,
+                onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+          state.isCarouselLoading -> {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = settledApp?.title ?: "",
+                color = Color.White,
+                fontSize = if (isCompact) 14.sp else 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth().height(if (isCompact) 90.dp else 112.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+              ) {
+                repeat(visibleCardCount) {
+                  Box(
+                    modifier =
+                      Modifier.weight(1f)
+                        .fillMaxHeight()
+                        .background(Color(0xFF131722), MacOsSpotlightCardShape)
+                        .border(1.dp, Color(0x1FFFFFFF), MacOsSpotlightCardShape)
+                  )
+                }
               }
             }
           }
-        }
-        previews.isNotEmpty() -> {
-          val activeDockSlot =
-            remember(pageItems, settledApp?.id) {
-              pageItems.indexOfFirst { it.id == settledApp?.id }.takeIf { it >= 0 } ?: 0
-            }
-          val dockCount = pageItems.size.coerceAtLeast(1)
-          val geniePivotX =
-            remember(activeDockSlot, dockCount) {
-              val normInDock = ((activeDockSlot + 0.5f) / dockCount.toFloat()) - 0.5f
-              (0.5f + normInDock * 0.44f).coerceIn(0.24f, 0.76f)
-            }
-          val activeSourceLabel =
-            remember(state.activePreviewSources, state.activePreviewSourceId) {
-              state.activePreviewSources.firstOrNull { it.id == state.activePreviewSourceId }?.label
-            }
-          MacOsSpotlightRow(
-            appId = settledApp?.id.orEmpty(),
-            appTitle = settledApp?.title.orEmpty(),
-            sourceLabel = activeSourceLabel,
-            previews = previews,
-            visibleCardCount = visibleCardCount,
-            isCompact = isCompact,
-            ambientEnabled = ambientEnabled,
-            geniePivotX = geniePivotX,
-            focusRequester = spotlightFocusRequester,
-            canOpenSourceMenu = canOpenSourceMenu,
-            onOpenSourceMenu = onOpenSourceMenu,
-            onEnterZone = { focusedZone = ThemedZone.PREVIEW },
-            onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
-            onNavigateDown = focusDock,
-            onPreviewActivated = onPreviewActivated,
-            onAmbientUrlSettled = { url ->
-              onAmbientArtworkChanged(url, latestSettledApp)
-            },
-            modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
-          )
-        }
-        else -> {
-          Spacer(modifier = Modifier.height(if (isCompact) 76.dp else 104.dp))
+          previews.isNotEmpty() -> {
+            val activeDockSlot =
+              remember(pageItems, settledApp?.id) {
+                pageItems.indexOfFirst { it.id == settledApp?.id }.takeIf { it >= 0 } ?: 0
+              }
+            val dockCount = pageItems.size.coerceAtLeast(1)
+            val geniePivotX =
+              remember(activeDockSlot, dockCount) {
+                val normInDock = ((activeDockSlot + 0.5f) / dockCount.toFloat()) - 0.5f
+                (0.5f + normInDock * 0.44f).coerceIn(0.24f, 0.76f)
+              }
+            val activeSourceLabel =
+              remember(state.activePreviewSources, state.activePreviewSourceId) {
+                state.activePreviewSources.firstOrNull { it.id == state.activePreviewSourceId }?.label
+              }
+            MacOsSpotlightRow(
+              appId = settledApp?.id.orEmpty(),
+              appTitle = settledApp?.title.orEmpty(),
+              sourceLabel = activeSourceLabel,
+              activeSourceId = state.activePreviewSourceId,
+              previews = previews,
+              visibleCardCount = visibleCardCount,
+              isCompact = isCompact,
+              ambientEnabled = ambientEnabled,
+              geniePivotX = geniePivotX,
+              enterTick = spotlightEnterTick,
+              focusRequester = spotlightFocusRequester,
+              canOpenSourceMenu = canOpenSourceMenu,
+              onOpenSourceMenu = triggerOpenSourceMenu,
+              onEnterZone = { focusedZone = ThemedZone.PREVIEW },
+              onNavigateUp = onNavigateUpFromHero,
+              onNavigateDown = focusDock,
+              onPreviewActivated = onPreviewActivated,
+              onAmbientUrlSettled = { url ->
+                onAmbientArtworkChanged(url, latestSettledApp)
+              },
+              modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
+            )
+          }
+          else -> {
+            Spacer(modifier = Modifier.height(if (isCompact) 76.dp else 104.dp))
+          }
         }
       }
 
@@ -1683,28 +2226,44 @@ fun MacOsHomeContent(
         totalPages = totalPages,
         maxDockPerPage = maxDockPerPage,
         activeAppId = settledApp?.id,
+        canFocusDock = !lockDockAndQuickInputs && !allowSpotlightBridgeFocus,
         isCompact = isCompact,
         focusRequester = dockFocusRequester,
         resetTick = dockResetTick,
         onPageChange = { targetPage -> currentPage = targetPage.coerceIn(0, totalPages - 1) },
         onAppFocused = { slot, app ->
-          focusedZone = ThemedZone.DOCK
-          lastDockAppIdRef[0] = app.id
-          lastDockSlotRef[0] = slot
+          if (!latestHoldingGroupBridge && !latestAllowSpotlightBridge && !latestPendingSpotlight) {
+            focusedZone = ThemedZone.DOCK
+            if (latestHasPinnedSpecialHero) {
+              heroGroupState = HeroGroupState.APP_PREVIEW
+            }
+            lastDockAppIdRef[0] = app.id
+            lastDockSlotRef[0] = slot
+          }
           onAppFocused(app)
         },
         onAppActivated = onAppActivated,
         onOpenTileConfig = onOpenTileConfig,
         onOpenAddTile = onOpenAddTile,
         onNavigateUp = {
-          if (hasPreviewArea) focusPreviewArea()
-          else runCatching { appsTabFocusRequester.requestFocus() }
+          when {
+            latestHasPinnedSpecialHero &&
+              latestHeroGroupState == HeroGroupState.APP_PREVIEW &&
+              latestCanEnterAppPreview -> {
+              focusAppPreviewFromDock()
+            }
+            latestHasPinnedSpecialHero -> {
+              focusInitialPinnedHero()
+            }
+            hasPreviewArea -> focusPreviewArea()
+            else -> runCatching { appsTabFocusRequester.requestFocus() }
+          }
         },
         onNavigateDown = focusQuickInputsFromDock,
       )
 
       // 4. Slim Bottom Control Bar (real HDMI/Volume/Wi-Fi quick inputs)
-      quickInputsSlot(focusDock, dockRequesterList, lastDockSlotRef[0])
+      quickInputsSlot(focusDock, dockRequesterList, lastDockSlotRef[0], !lockDockAndQuickInputs)
     }
   }
 }
@@ -1714,11 +2273,13 @@ private fun MacOsSpotlightRow(
   appId: String,
   appTitle: String,
   sourceLabel: String? = null,
+  activeSourceId: String = "",
   previews: List<PreviewItem>,
   visibleCardCount: Int,
   isCompact: Boolean,
   ambientEnabled: Boolean,
   geniePivotX: Float,
+  enterTick: Int = 0,
   focusRequester: FocusRequester,
   canOpenSourceMenu: Boolean = false,
   onOpenSourceMenu: () -> Unit = {},
@@ -1730,9 +2291,10 @@ private fun MacOsSpotlightRow(
   modifier: Modifier = Modifier,
 ) {
   val appBadge = remember(appTitle) { appTitle.uppercase(Locale.getDefault()) }
-  var selectedIndex by remember(appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
-  var windowStart by remember(appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
+  var selectedIndex by remember(appId, activeSourceId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
+  var windowStart by remember(appId, activeSourceId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
   var rowFocused by remember { mutableStateOf(false) }
+  var lastHandledEnterTick by remember { mutableIntStateOf(enterTick) }
   var isFastPreviewScrolling by remember { mutableStateOf(false) }
   val lastStepMsRef = remember { longArrayOf(0L) }
   val contentKey = previews.firstOrNull()?.id.orEmpty()
@@ -1740,6 +2302,20 @@ private fun MacOsSpotlightRow(
   val isFirstContent = initialContentKey.isEmpty() || contentKey == initialContentKey
   val glideProgress = remember(contentKey) { Animatable(if (isFirstContent) 1f else 0f) }
   val glideEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
+  LaunchedEffect(enterTick) {
+    if (enterTick > lastHandledEnterTick && previews.isNotEmpty()) {
+      lastHandledEnterTick = enterTick
+      selectedIndex = 0
+      windowStart = 0
+      repeat(3) { attempt ->
+        withFrameNanos {}
+        val ok = runCatching { focusRequester.requestFocus() }.isSuccess
+        if (ok && rowFocused) return@LaunchedEffect
+        if (attempt < 2) delay(35L)
+      }
+    }
+  }
 
   // Pure RenderThread glide ONLY after the new app's previews are actually ready (zero alpha/scale saveLayer!)
   LaunchedEffect(contentKey) {
@@ -2059,6 +2635,7 @@ private fun MacOsDockCapsule(
   totalPages: Int,
   maxDockPerPage: Int,
   activeAppId: String?,
+  canFocusDock: Boolean = true,
   isCompact: Boolean,
   focusRequester: FocusRequester,
   resetTick: Int,
@@ -2130,6 +2707,7 @@ private fun MacOsDockCapsule(
           .border(1.dp, Color(0x28FFFFFF), MacOsDockCapsuleShape)
           .padding(horizontal = 16.dp, vertical = 10.dp)
           .focusRequester(focusRequester)
+          .focusProperties { canFocus = canFocusDock }
           .onFocusChanged {
             dockFocused = it.isFocused
             if (it.isFocused) {
@@ -2624,8 +3202,19 @@ fun PlayStatoonHomeContent(
       wasOverlayOpen = isOverlayOpen
       if (closed) {
         delay(60L)
-        if (focusedZone == ThemedZone.PREVIEW && hasPreviews) focusPreviewArea()
-        else focusDockByAppId()
+        if (focusedZone == ThemedZone.PREVIEW && (hasPreviews || state.isCarouselLoading)) {
+          if (!state.isCarouselLoading) focusPreviewArea()
+        } else {
+          focusDockByAppId()
+        }
+      }
+    }
+
+    LaunchedEffect(state.isCarouselLoading, previews.size, isOverlayOpen) {
+      if (!isOverlayOpen && !state.isCarouselLoading && focusedZone == ThemedZone.PREVIEW && previews.isNotEmpty()) {
+        withFrameNanos {}
+        withFrameNanos {}
+        focusPreviewArea()
       }
     }
 

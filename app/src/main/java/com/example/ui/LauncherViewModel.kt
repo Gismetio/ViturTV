@@ -1631,11 +1631,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun setAppPreviewSource(app: AppItem, source: PreviewSourceOption) {
     viewModelScope.launch {
-      prefsRepo.setAppPreviewSource(app.id, source.id)
-      if ((settledAppId.value == app.id || focusedAppId.value == app.id) && !app.isCamera) {
+      val matchesCurrentApp =
+        (settledAppId.value == app.id || focusedAppId.value == app.id) && !app.isCamera
+      if (matchesCurrentApp) {
         settledAppId.value = app.id
+        focusedPreviewId.value = null
         isCarouselLoading.value = true
         activePreviews.value = emptyList()
+      }
+      prefsRepo.setAppPreviewSource(app.id, source.id)
+      if ((settledAppId.value == app.id || focusedAppId.value == app.id) && !app.isCamera) {
         val currentSettings = settingsFlow.value
         val loaded =
           try {
@@ -1652,12 +1657,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           } catch (_: Throwable) {
             null
           }
-        isCarouselLoading.value = false
-        if (loaded != null) {
-          activePreviewSources.value = loaded.first
-          activePreviewSourceId.value = loaded.second
-          activePreviews.value = loaded.third
-          scheduleCarouselPreload(loaded.third)
+        if (settledAppId.value == app.id || focusedAppId.value == app.id) {
+          if (loaded != null) {
+            activePreviewSources.value = loaded.first
+            activePreviewSourceId.value = loaded.second
+            activePreviews.value = loaded.third
+            isCarouselLoading.value = false
+            scheduleCarouselPreload(loaded.third)
+          } else {
+            isCarouselLoading.value = false
+          }
         }
       }
       showBanner("${app.title}: ${source.label}")

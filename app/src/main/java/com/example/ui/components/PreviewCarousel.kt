@@ -220,7 +220,9 @@ fun AppVideoPreviewRow(
   }
   var carouselHasFocus by remember { mutableStateOf(false) }
   var hoveredPreviewId by remember(previews) { mutableStateOf<String?>(null) }
-  var lastActivePreviewId by remember(previews.firstOrNull()?.appId) { mutableStateOf<String?>(null) }
+  var lastActivePreviewId by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) {
+    mutableStateOf<String?>(null)
+  }
   var windowStart by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
   var localFocusedIndex by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
@@ -272,14 +274,19 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // Focus the leftmost currently visible slot whenever user presses UP from the dock
+  // Focus the leftmost currently visible slot whenever user presses UP from the dock or reloads source
   LaunchedEffect(enterCarouselTick) {
     if (enterCarouselTick > lastHandledEnterTick && previews.isNotEmpty()) {
       lastHandledEnterTick = enterCarouselTick
       val targetIndex = windowStart.coerceIn(0, previews.lastIndex)
       localFocusedIndex = targetIndex
       lastActivePreviewId = previews[targetIndex].id
-      runCatching { slotFocusRequesters[0].requestFocus() }
+      repeat(3) { attempt ->
+        withFrameNanos {}
+        val ok = runCatching { slotFocusRequesters[0].requestFocus() }.isSuccess
+        if (ok && carouselHasFocus) return@LaunchedEffect
+        if (attempt < 2) delay(35L)
+      }
     }
   }
 
