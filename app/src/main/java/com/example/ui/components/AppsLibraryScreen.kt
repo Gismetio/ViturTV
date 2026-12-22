@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.model.AppItem
 import com.example.ui.theme.ViturTheme
@@ -198,10 +199,10 @@ fun AppsLibraryScreen(
       pageTransitionTick++
     }
 
-    val headerHeight = if (isMacOs) 42.dp else 0.dp
+    val headerHeight = 0.dp
     val footerHeight = if (totalPages > 1) 40.dp else 8.dp
     val colSpacing = if (isMacOs) 18.dp else 12.dp
-    val rowSpacing = if (isMacOs) 16.dp else 12.dp
+    val rowSpacing = if (isMacOs) 14.dp else 12.dp
     val verticalPad = 12.dp
     val availableGridHeight = (maxHeight - headerHeight - footerHeight - verticalPad).coerceAtLeast(220.dp)
     val cardHeight = ((availableGridHeight - rowSpacing * (rows - 1)) / rows).coerceAtLeast(72.dp)
@@ -275,36 +276,6 @@ fun AppsLibraryScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-      if (isMacOs) {
-        Row(
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(headerHeight)
-              .padding(horizontal = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "Launchpad",
-            color = Color.White,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Light,
-          )
-          Surface(
-            shape = RoundedCornerShape(50),
-            color = Color(0xFF131722),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-          ) {
-            Text(
-              text = "${apps.size} прил.",
-              color = Color.White.copy(alpha = 0.80f),
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.Medium,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-          }
-        }
-      }
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         if (isMacOs) {
           val innerPadH = 6.dp
@@ -494,6 +465,7 @@ fun AppsLibraryScreen(
                       MacOsLaunchpadTile(
                         app = item,
                         selected = macGridFocused && macSelectedSlot == slotIndex,
+                        tileHeight = cardHeight,
                         onOpen = tileOpen,
                         onLongPressMenu = tileMenu,
                         modifier = Modifier.weight(1f).height(cardHeight),
@@ -938,6 +910,7 @@ private fun AppLibraryCard(
 private fun MacOsLaunchpadTile(
   app: AppItem,
   selected: Boolean,
+  tileHeight: androidx.compose.ui.unit.Dp,
   onOpen: () -> Unit,
   onLongPressMenu: () -> Unit,
   modifier: Modifier = Modifier,
@@ -946,6 +919,8 @@ private fun MacOsLaunchpadTile(
   val latestOnLongPressMenu by rememberUpdatedState(onLongPressMenu)
   val interactionSource = remember { MutableInteractionSource() }
   val titleColor = if (selected) Color(0xFF0F172A) else Color(0xFFEBEFF5)
+  val iconSize = (tileHeight - 46.dp).coerceIn(44.dp, 72.dp)
+  val iconCorner = (iconSize * 0.25f).coerceIn(12.dp, 18.dp)
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -959,26 +934,26 @@ private fun MacOsLaunchpadTile(
           onClick = { latestOnOpen() },
           onLongClick = { latestOnLongPressMenu() },
         )
-        .padding(horizontal = 8.dp, vertical = 10.dp)
+        .padding(horizontal = 6.dp, vertical = 4.dp)
         .testTag("library_app_${app.id}"),
   ) {
     SquareAppIconArtwork(
       app = app,
-      cornerRadius = 18.dp,
-      modifier = Modifier.size(72.dp),
+      cornerRadius = iconCorner,
+      modifier = Modifier.size(iconSize),
     )
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
     Text(
       text = app.title,
       color = titleColor,
-      style = MaterialTheme.typography.labelLarge,
+      style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp),
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       textAlign = TextAlign.Center,
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
     )
   }
 }

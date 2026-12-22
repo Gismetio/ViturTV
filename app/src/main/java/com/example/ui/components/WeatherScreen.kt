@@ -832,31 +832,34 @@ private fun WeatherRangeButton(
   val bgBrush =
     remember(selected, colors.pillGradientStart, colors.pillGradientEnd, isMacOs) {
       when {
-        selected && isMacOs -> Brush.horizontalGradient(listOf(Color(0xF0EEF2F7), Color(0xF0EEF2F7)))
-        selected -> Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
-        else -> Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+        selected && isMacOs ->
+          Brush.horizontalGradient(listOf(Color(0xFFF1F5F9), Color(0xFFE2E8F0)))
+        selected ->
+          Brush.horizontalGradient(listOf(colors.pillGradientStart, colors.pillGradientEnd))
+        else ->
+          Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.04f)))
       }
     }
   val baseBorder =
     when {
       selected && isMacOs -> Color.White
-      selected -> colors.glowAccent
-      else -> Color.Transparent
+      selected -> colors.glowAccent.copy(alpha = 0.9f)
+      else -> Color.White.copy(alpha = 0.08f)
     }
   val contentTint =
     when {
       selected && isMacOs -> Color(0xFF0F172A)
       selected || active -> Color.White
-      isMacOs -> Color.White.copy(alpha = 0.78f)
+      isMacOs -> Color.White.copy(alpha = 0.82f)
       else -> colors.textSecondary
     }
 
   Surface(
     modifier =
       modifier
-        .defaultMinSize(minHeight = 48.dp)
+        .defaultMinSize(minWidth = 132.dp, minHeight = 48.dp)
         .graphicsLayer {
-          val s = 1f + 0.045f * focusProgressState.value
+          val s = 1f + 0.035f * focusProgressState.value
           scaleX = s
           scaleY = s
         }
@@ -880,9 +883,12 @@ private fun WeatherRangeButton(
         ),
     shape = RoundedCornerShape(50),
     color = Color.Transparent,
-    border = BorderStroke(width = if (selected) 1.5.dp else 0.dp, color = baseBorder),
+    border = BorderStroke(width = if (selected) 1.5.dp else 1.dp, color = baseBorder),
   ) {
-    Box(modifier = Modifier.background(bgBrush)) {
+    Box(
+      modifier = Modifier.background(bgBrush),
+      contentAlignment = Alignment.Center,
+    ) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 24.dp,
@@ -891,29 +897,31 @@ private fun WeatherRangeButton(
         borderWidth = 2.dp,
         focusFillColor =
           when {
-            isMacOs && selected -> Color.White.copy(alpha = 0.14f)
-            isMacOs -> Color.White.copy(alpha = 0.16f)
-            selected -> colors.glowAccent.copy(alpha = 0.25f)
-            else -> colors.surfaceGlassStrong.copy(alpha = 0.80f)
+            isMacOs && selected -> Color.White.copy(alpha = 0.16f)
+            isMacOs -> Color.White.copy(alpha = 0.18f)
+            selected -> colors.glowAccent.copy(alpha = 0.22f)
+            else -> colors.surfaceGlassStrong.copy(alpha = 0.82f)
           },
         modifier = Modifier.matchParentSize(),
       )
       Row(
         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
       ) {
         Icon(
           imageVector = icon,
           contentDescription = label,
           tint = contentTint,
-          modifier = Modifier.size(18.dp),
+          modifier = Modifier.size(17.dp),
         )
         Text(
           text = label,
           color = contentTint,
-          style = MaterialTheme.typography.titleSmall,
+          style = MaterialTheme.typography.labelLarge,
           fontWeight = if (selected || active) FontWeight.Bold else FontWeight.SemiBold,
+          textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+          maxLines = 1,
         )
       }
     }

@@ -2284,6 +2284,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun setMacOsRandomWallpaperSelection(categoryId: String, selectedUrls: Set<String>) {
+    viewModelScope.launch {
+      val allUrls =
+        com.example.model.RandomWallpaperCatalog.urlsForCategory(
+          com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId)
+        ).toSet()
+      val normalized = if (selectedUrls.size >= allUrls.size) emptySet() else selectedUrls
+      prefsRepo.updateMacOsRandomWallpaperSelection(categoryId, normalized)
+      prefsRepo.updateMacOsRandomWallpaperCategory(categoryId)
+      prefsRepo.updateMacOsWallpaperMode(com.example.model.MacOsWallpaperMode.AMBIENT.id)
+      val label = com.example.model.MacOsRandomWallpaperCategory.fromId(categoryId).label
+      val count = if (normalized.isEmpty()) allUrls.size else normalized.size
+      showBanner("$label: выбрано $count из ${allUrls.size} обоев")
+    }
+  }
+
   fun playNavSound(event: NavSoundEvent) {
     val s = settingsFlow.value
     navSoundManager.play(

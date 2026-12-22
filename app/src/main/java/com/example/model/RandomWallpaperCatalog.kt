@@ -53,6 +53,12 @@ enum class MacOsRandomWallpaperCategory(
 object RandomWallpaperCatalog {
   // True 4K UHD (3840×2160) landscape framing for crisp big-screen TV wallpapers.
   private const val SUFFIX_4K = "?auto=format&fit=crop&w=3840&h=2160&q=85"
+  private const val SUFFIX_THUMB = "?auto=format&fit=crop&w=480&h=270&q=75"
+
+  const val PHOTOS_PER_CATEGORY: Int = 20
+
+  fun thumbnailUrl(fullUrl: String): String =
+    fullUrl.replace(SUFFIX_4K, SUFFIX_THUMB)
 
   // Mostly dark/moody forests, twilight and night mountains, plus a few scenic daylight shots.
   private val natureUrls: List<String> =
@@ -69,6 +75,14 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1507525428034-b723cf961d3e$SUFFIX_4K",
       "https://images.unsplash.com/photo-1506385033657-f2a330f9f9c6$SUFFIX_4K",
       "https://images.unsplash.com/photo-1542731761-0e71c1ca7d3d$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1763608342415-69cbedf0f42b$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1506744038136-46273834b3fb$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1469474968028-56623f02e42e$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1426604966848-d7adac402bff$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1511497584788-876760111969$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1433086966358-54859d0ed716$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1475924156734-496f6cac6ec1$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1502082553048-f009c37129b9$SUFFIX_4K",
     )
 
   private val spaceUrls: List<String> =
@@ -87,6 +101,12 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1518709268805-4e9042af9f23$SUFFIX_4K",
       "https://images.unsplash.com/photo-1507499739999-097706ad8914$SUFFIX_4K",
       "https://images.unsplash.com/photo-1519681393784-d120267933ba$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1444703686981-a3abbc4d4fe3$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1419242902214-272b3f66ee7a$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1465101162946-4377e57745c3$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1454789548928-9efd52dc4031$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1516339901601-2e1b62dc0c45$SUFFIX_4K",
     )
 
   // Curated 4K dark abstract 3D, fluid waves, neon & atmospheric gradients.
@@ -104,6 +124,14 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1756840927185-0aeb980aeb17$SUFFIX_4K",
       "https://images.unsplash.com/photo-1758044532272-9ce487f767c2$SUFFIX_4K",
       "https://images.unsplash.com/photo-1765009313092-0ebbe01da67b$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1550684848-fac1c5b4e853$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1557682250-33bd709cbe85$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1557682224-5b8590cd9ec5$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1558591710-4b4a1ae0f04d$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1579547945413-497e1b99dac0$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1604076913837-52ab5629fba9$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1614850523296-d8c1af93d400$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4$SUFFIX_4K",
     )
 
   // Curated 4K dark-style sports cars, supercars & luxury automotive photography.
@@ -121,6 +149,14 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1511919884226-fd3cad34687c$SUFFIX_4K",
       "https://images.unsplash.com/photo-1555215695-3004980ad54e$SUFFIX_4K",
       "https://images.unsplash.com/photo-1618843479313-40f8afb4b4d8$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1627783290461-371a08aa29c8$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1494976388531-d1058494cdd8$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1583121274602-3e2820c69888$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1544636331-e26879cd4d9b$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1514316454349-750a7fd3da3a$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1533473359331-0135ef1b58bf$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1493238792000-8113da705763$SUFFIX_4K",
     )
 
   fun urlsForCategory(category: MacOsRandomWallpaperCategory): List<String> =

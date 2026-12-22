@@ -697,6 +697,7 @@ fun MacOsWallpaperBackdrop(
   staticPresetId: String,
   livePresetId: String = "aurora",
   randomCategoryId: String = "auto",
+  selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
   controller: AmbientBackdropController,
   animateLiveOrbs: Boolean,
   modifier: Modifier = Modifier,
@@ -706,6 +707,7 @@ fun MacOsWallpaperBackdrop(
     MacOsWallpaperMode.AMBIENT -> {
       RandomWallpaperBackdrop(
         categoryId = randomCategoryId,
+        selectedUrlsByCategory = selectedUrlsByCategory,
         modifier = modifier,
       )
     }
@@ -842,6 +844,7 @@ fun MacOsWallpaperBackdrop(
 @Composable
 private fun RandomWallpaperBackdrop(
   categoryId: String,
+  selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -868,9 +871,17 @@ private fun RandomWallpaperBackdrop(
       w to h
     }
 
+  val customSelected = selectedUrlsByCategory[category.id]
   val playlist =
-    remember(category) {
-      RandomWallpaperCatalog.urlsForCategory(category).shuffled()
+    remember(category, customSelected) {
+      val allUrls = RandomWallpaperCatalog.urlsForCategory(category)
+      val filtered =
+        if (!customSelected.isNullOrEmpty()) {
+          allUrls.filter { customSelected.contains(it) }.ifEmpty { allUrls }
+        } else {
+          allUrls
+        }
+      filtered.shuffled()
     }
 
   var currentBitmap by remember(category.id) { mutableStateOf<ImageBitmap?>(null) }
@@ -1265,6 +1276,8 @@ fun MacOsHomeContent(
   onToggleYandexDevice: (YandexSmartDevice) -> Unit = {},
   onChangeYandexBrightness: (YandexSmartDevice, Int) -> Unit = { _, _ -> },
   onRunYandexScenario: (YandexScenario) -> Unit = {},
+  onRefreshSystemStats: () -> Unit = {},
+  onBoostTv: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -1308,6 +1321,8 @@ fun MacOsHomeContent(
     val spotlightFocusRequester = remember { FocusRequester() }
     val cameraRestoreTick = remember { mutableIntStateOf(0) }
     val cameraEnterTick = remember { mutableIntStateOf(0) }
+    val statsEnterTick = remember { mutableIntStateOf(0) }
+    val statsRestoreTick = remember { mutableIntStateOf(0) }
     val yandexEnterTick = remember { mutableIntStateOf(0) }
     val yandexRestoreTick = remember { mutableIntStateOf(0) }
 
@@ -1415,24 +1430,25 @@ fun MacOsHomeContent(
       verticalArrangement = Arrangement.SpaceBetween,
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      // 1. Giant Centered Clock + Date + Weather
+      // 1. Giant Centered Clock + Date + Weather (slightly more compact in camera/split modes so dock always stays visible)
+      val compactHeroHeader = isCompact || isCameraMode || isYandexSplitMode
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(top = if (isCompact) 4.dp else 10.dp),
+        modifier = Modifier.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
       ) {
         Text(
           text = dateText,
           color = Color.White.copy(alpha = 0.85f),
-          fontSize = if (isCompact) 14.sp else 18.sp,
+          fontSize = if (isCompact) 13.sp else if (compactHeroHeader) 15.sp else 18.sp,
           fontWeight = FontWeight.Medium,
         )
         Text(
           text = timeText,
           color = Color.White,
-          fontSize = if (isCompact) 58.sp else 92.sp,
-          lineHeight = if (isCompact) 62.sp else 96.sp,
+          fontSize = if (isCompact) 44.sp else if (compactHeroHeader) 58.sp else 92.sp,
+          lineHeight = if (isCompact) 48.sp else if (compactHeroHeader) 62.sp else 96.sp,
           fontWeight = FontWeight.Light,
-          letterSpacing = (-2.5).sp,
+          letterSpacing = (-2.2).sp,
         )
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1531,37 +1547,58 @@ fun MacOsHomeContent(
           )
         }
         isCameraMode -> {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .weight(1f)
+                .padding(vertical = if (isCompact) 4.dp else 8.dp)
+                .testTag("macos_camera_stats_split_container"),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(
-              text = state.activeCameraEntry?.title?.takeIf { it.isNotBlank() } ?: "Камеры",
-              color = Color.White,
-              fontSize = if (isCompact) 14.sp else 16.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            CameraPreviewHero(
-              cameraResolution = state.cameraResolution,
-              activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-              activeCameraIndex = state.activeCameraIndex,
-              selectedCameraCount = state.selectedCameras.size,
-              hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-              suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
-              enterCarouselTick = cameraEnterTick.intValue,
-              restoreCarouselTick = cameraRestoreTick.intValue,
-              onOpenFullscreen = onOpenCameraFullscreen,
-              onRetry = onRetryCamera,
-              onPrevCamera = onPrevCamera,
-              onNextCamera = onNextCamera,
-              onNavigateUpToTopBar = { runCatching { appsTabFocusRequester.requestFocus() } },
-              onReturnToDock = focusDock,
-              onHomeBack = onHomeBack,
-              onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+            Box(modifier = Modifier.weight(0.56f).fillMaxHeight()) {
+              CameraPreviewHero(
+                cameraResolution = state.cameraResolution,
+                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                activeCameraIndex = state.activeCameraIndex,
+                selectedCameraCount = state.selectedCameras.size,
+                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                suppressStream =
+                  state.isCameraSelectionOpen ||
+                    state.isCameraReorderOpen ||
+                    state.isCameraFullscreen,
+                enterCarouselTick = cameraEnterTick.intValue,
+                restoreCarouselTick = cameraRestoreTick.intValue,
+                onOpenFullscreen = onOpenCameraFullscreen,
+                onRetry = onRetryCamera,
+                onPrevCamera = onPrevCamera,
+                onNextCamera = onNextCamera,
+                onNavigateUpToTopBar = { runCatching { appsTabFocusRequester.requestFocus() } },
+                onReturnToDock = focusDock,
+                onHomeBack = onHomeBack,
+                onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+                isCompact = isCompact,
+                isSplitCompact = true,
+                onNavigateRight = { statsEnterTick.intValue++ },
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            HomeSystemStatsBoostPanel(
+              snapshot = state.systemMonitor.snapshot,
+              isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
+              boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
+              lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
               isCompact = isCompact,
+              enterTick = statsEnterTick.intValue,
+              restoreTick = statsRestoreTick.intValue,
+              onRefresh = onRefreshSystemStats,
+              onBoost = onBoostTv,
+              onNavigateUp = { runCatching { appsTabFocusRequester.requestFocus() } },
+              onNavigateDown = focusDock,
+              onNavigateLeft = { cameraEnterTick.intValue++ },
+              onHomeBack = onHomeBack,
+              onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+              modifier = Modifier.weight(0.44f),
             )
           }
         }

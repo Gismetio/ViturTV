@@ -523,6 +523,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             staticPresetId = state.settings.macOsStaticWallpaperId,
             livePresetId = state.settings.macOsLiveWallpaperId,
             randomCategoryId = state.settings.macOsRandomWallpaperCategory,
+            selectedUrlsByCategory = state.settings.macOsRandomWallpaperSelectedUrls,
             controller = ambientBackdropController,
             animateLiveOrbs = animateLiveOrbs,
             modifier = Modifier.fillMaxSize(),
@@ -910,10 +911,12 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           currentStaticId = state.settings.macOsStaticWallpaperId,
           currentLiveId = state.settings.macOsLiveWallpaperId,
           currentRandomCategoryId = state.settings.macOsRandomWallpaperCategory,
+          selectedUrlsByCategory = state.settings.macOsRandomWallpaperSelectedUrls,
           onSelectMode = viewModel::setMacOsWallpaperMode,
           onSelectStaticPreset = viewModel::setMacOsStaticWallpaperId,
           onSelectLivePreset = viewModel::setMacOsLiveWallpaperId,
           onSelectRandomCategory = viewModel::setMacOsRandomWallpaperCategory,
+          onSaveCategorySelection = viewModel::setMacOsRandomWallpaperSelection,
           onDismiss = viewModel::closeWallpaperSettings,
         )
       }

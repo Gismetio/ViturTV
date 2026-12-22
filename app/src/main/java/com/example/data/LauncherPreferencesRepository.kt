@@ -72,6 +72,7 @@ data class LauncherSettings(
   val macOsStaticWallpaperId: String = "midnight",
   val macOsLiveWallpaperId: String = "aurora",
   val macOsRandomWallpaperCategory: String = "auto",
+  val macOsRandomWallpaperSelectedUrls: Map<String, Set<String>> = emptyMap(),
   val showFpsCounter: Boolean = false,
   val muteNavSound: Boolean = false,
   val navSoundVolume: Int = 75,
@@ -104,6 +105,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     val MACOS_STATIC_WALLPAPER_ID = stringPreferencesKey("macos_static_wallpaper_id")
     val MACOS_LIVE_WALLPAPER_ID = stringPreferencesKey("macos_live_wallpaper_id")
     val MACOS_RANDOM_WALLPAPER_CATEGORY = stringPreferencesKey("macos_random_wallpaper_category")
+    val MACOS_RANDOM_WALLPAPER_SELECTED_JSON = stringPreferencesKey("macos_random_wallpaper_selected_json")
     val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter")
     val MUTE_NAV_SOUND = booleanPreferencesKey("mute_nav_sound")
     val NAV_SOUND_VOLUME = intPreferencesKey("nav_sound_volume")
@@ -157,6 +159,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         macOsStaticWallpaperId = prefs[Keys.MACOS_STATIC_WALLPAPER_ID]?.takeIf { it.isNotBlank() } ?: "midnight",
         macOsLiveWallpaperId = prefs[Keys.MACOS_LIVE_WALLPAPER_ID]?.takeIf { it.isNotBlank() } ?: "aurora",
         macOsRandomWallpaperCategory = prefs[Keys.MACOS_RANDOM_WALLPAPER_CATEGORY]?.takeIf { it.isNotBlank() } ?: "auto",
+        macOsRandomWallpaperSelectedUrls =
+          prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON]?.let(::decodeStringSetMap) ?: emptyMap(),
         showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
         muteNavSound = prefs[Keys.MUTE_NAV_SOUND] ?: false,
         navSoundVolume = (prefs[Keys.NAV_SOUND_VOLUME] ?: 75).coerceIn(0, 100),
@@ -348,6 +352,21 @@ class LauncherPreferencesRepository(private val context: Context) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.MACOS_RANDOM_WALLPAPER_CATEGORY] = cleanId }
   }
 
+  suspend fun updateMacOsRandomWallpaperSelection(categoryId: String, selectedUrls: Set<String>) {
+    val cleanId = categoryId.trim().ifEmpty { return }
+    context.launcherDataStore.edit { prefs ->
+      val current =
+        prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON]?.let(::decodeStringSetMap)?.toMutableMap()
+          ?: mutableMapOf()
+      if (selectedUrls.isEmpty()) {
+        current.remove(cleanId)
+      } else {
+        current[cleanId] = selectedUrls
+      }
+      prefs[Keys.MACOS_RANDOM_WALLPAPER_SELECTED_JSON] = encodeStringSetMap(current)
+    }
+  }
+
   suspend fun updateShowFpsCounter(enabled: Boolean) {
     context.launcherDataStore.edit { prefs -> prefs[Keys.SHOW_FPS_COUNTER] = enabled }
   }
@@ -514,6 +533,34 @@ class LauncherPreferencesRepository(private val context: Context) {
           obj.keys().forEach { key ->
             val value = obj.optString(key)
             if (value.isNotBlank()) put(key, value)
+          }
+        }
+      }
+      .getOrNull()
+
+  private fun encodeStringSetMap(map: Map<String, Set<String>>): String {
+    val obj = JSONObject()
+    map.forEach { (k, set) ->
+      val arr = JSONArray()
+      set.forEach { arr.put(it) }
+      obj.put(k, arr)
+    }
+    return obj.toString()
+  }
+
+  private fun decodeStringSetMap(json: String): Map<String, Set<String>>? =
+    runCatching {
+        val obj = JSONObject(json)
+        buildMap {
+          obj.keys().forEach { key ->
+            val arr = obj.optJSONArray(key) ?: return@forEach
+            val set = buildSet {
+              for (i in 0 until arr.length()) {
+                val url = arr.optString(i)
+                if (url.isNotBlank()) add(url)
+              }
+            }
+            if (set.isNotEmpty()) put(key, set)
           }
         }
       }

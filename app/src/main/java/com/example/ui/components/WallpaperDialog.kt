@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +57,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -64,7 +74,9 @@ import com.example.model.MacOsRandomWallpaperCategory
 import com.example.model.MacOsStaticWallpaper
 import com.example.model.MacOsWallpaperMode
 import com.example.ui.theme.ViturTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun WallpaperDialog(
@@ -72,10 +84,12 @@ fun WallpaperDialog(
   currentStaticId: String,
   currentLiveId: String = "aurora",
   currentRandomCategoryId: String = "auto",
+  selectedUrlsByCategory: Map<String, Set<String>> = emptyMap(),
   onSelectMode: (String) -> Unit,
   onSelectStaticPreset: (String) -> Unit,
   onSelectLivePreset: (String) -> Unit = {},
   onSelectRandomCategory: (String) -> Unit = {},
+  onSaveCategorySelection: (String, Set<String>) -> Unit = { _, _ -> },
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
@@ -86,11 +100,26 @@ fun WallpaperDialog(
     remember(currentRandomCategoryId) {
       MacOsRandomWallpaperCategory.fromId(currentRandomCategoryId)
     }
+  var galleryCategory by remember { mutableStateOf<MacOsRandomWallpaperCategory?>(null) }
   val initialFocus = remember { FocusRequester() }
 
   LaunchedEffect(Unit) {
     delay(80L)
     runCatching { initialFocus.requestFocus() }
+  }
+
+  val activeGallery = galleryCategory
+  if (activeGallery != null) {
+    RandomWallpaperGalleryDialog(
+      category = activeGallery,
+      initialSelectedUrls = selectedUrlsByCategory[activeGallery.id],
+      onSave = { selectedSet ->
+        onSaveCategorySelection(activeGallery.id, selectedSet)
+        galleryCategory = null
+      },
+      onDismiss = { galleryCategory = null },
+    )
+    return
   }
 
   ViturDialog(
@@ -238,14 +267,23 @@ fun WallpaperDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 MacOsRandomWallpaperCategory.entries.forEach { category ->
+                  val customCount = selectedUrlsByCategory[category.id]?.size
                   RandomWallpaperCategoryCard(
                     category = category,
                     selected = category == activeRandomCategory,
+                    selectedPhotoCount = customCount,
                     onClick = { onSelectRandomCategory(category.id) },
+                    onLongHoldOpenGallery = { galleryCategory = category },
                     modifier = Modifier.weight(1f).testTag("wallpaper_random_category_${category.id}"),
                   )
                 }
               }
+              Text(
+                text = "Удерживайте OK на категории 5 сек., чтобы открыть 20 фото и выбрать нужные",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 2.dp),
+              )
             }
           }
         }
@@ -517,7 +555,9 @@ private fun LiveWallpaperPresetCard(
 private fun RandomWallpaperCategoryCard(
   category: MacOsRandomWallpaperCategory,
   selected: Boolean,
+  selectedPhotoCount: Int?,
   onClick: () -> Unit,
+  onLongHoldOpenGallery: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -525,6 +565,38 @@ private fun RandomWallpaperCategoryCard(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
   val shape = remember { RoundedCornerShape(14.dp) }
+  val scope = rememberCoroutineScope()
+  val holdProgress = remember { Animatable(0f) }
+  var holdJob by remember { mutableStateOf<Job?>(null) }
+  var holdingSelect by remember { mutableStateOf(false) }
+  var longHoldFired by remember { mutableStateOf(false) }
+
+  fun cancelHold() {
+    holdJob?.cancel()
+    holdJob = null
+    holdingSelect = false
+    scope.launch { holdProgress.snapTo(0f) }
+  }
+
+  fun startHold() {
+    if (holdingSelect) return
+    holdingSelect = true
+    longHoldFired = false
+    holdJob?.cancel()
+    holdJob =
+      scope.launch {
+        holdProgress.snapTo(0f)
+        holdProgress.animateTo(
+          targetValue = 1f,
+          animationSpec = tween(durationMillis = 5_000, easing = LinearEasing),
+        )
+        longHoldFired = true
+        holdingSelect = false
+        holdProgress.snapTo(0f)
+        onLongHoldOpenGallery()
+      }
+  }
+
   val previewBrush =
     remember(category) {
       Brush.linearGradient(
@@ -554,13 +626,44 @@ private fun RandomWallpaperCategoryCard(
           color = if (active) Color.White else if (selected) colors.glowAccent else Color.White.copy(alpha = 0.12f),
           shape = shape,
         )
-        .onFocusChanged { isFocused = it.isFocused }
+        .onFocusChanged {
+          isFocused = it.isFocused
+          if (!it.isFocused) cancelHold()
+        }
+        .onPreviewKeyEvent { keyEvent ->
+          val k = keyEvent.key
+          val isSelect =
+            k == Key.DirectionCenter ||
+              k == Key.Enter ||
+              k == Key.NumPadEnter ||
+              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+          if (!isSelect) return@onPreviewKeyEvent false
+          when (keyEvent.type) {
+            KeyEventType.KeyDown -> {
+              if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                startHold()
+              }
+              true
+            }
+            KeyEventType.KeyUp -> {
+              val fired = longHoldFired
+              cancelHold()
+              longHoldFired = false
+              if (!fired) onClick()
+              true
+            }
+            else -> false
+          }
+        }
         .pointerInput(category.id) {
           awaitPointerEventScope {
             while (true) {
               when (awaitPointerEvent().type) {
                 PointerEventType.Enter -> isHovered = true
-                PointerEventType.Exit -> isHovered = false
+                PointerEventType.Exit -> {
+                  isHovered = false
+                  cancelHold()
+                }
                 else -> Unit
               }
             }
@@ -569,7 +672,10 @@ private fun RandomWallpaperCategoryCard(
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onClick,
+          onClick = {
+            if (!longHoldFired) onClick()
+            longHoldFired = false
+          },
         )
         .padding(8.dp),
   ) {
@@ -587,10 +693,43 @@ private fun RandomWallpaperCategoryCard(
         tint = Color.White,
         modifier = Modifier.size(18.dp),
       )
+      if (selectedPhotoCount != null) {
+        Box(
+          modifier =
+            Modifier.align(Alignment.TopEnd)
+              .padding(3.dp)
+              .clip(RoundedCornerShape(4.dp))
+              .background(Color.Black.copy(alpha = 0.65f))
+              .padding(horizontal = 4.dp, vertical = 1.dp)
+        ) {
+          Text(
+            text = "$selectedPhotoCount/20",
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+      if (holdProgress.value > 0f) {
+        Box(
+          modifier =
+            Modifier.align(Alignment.BottomStart)
+              .fillMaxWidth()
+              .height(4.dp)
+              .background(Color.Black.copy(alpha = 0.55f))
+        ) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth(holdProgress.value.coerceIn(0f, 1f))
+                .height(4.dp)
+                .background(colors.glowAccent)
+          )
+        }
+      }
     }
     Spacer(modifier = Modifier.height(6.dp))
     Text(
-      text = category.label,
+      text = if (holdProgress.value > 0.05f) "${(holdProgress.value * 100).toInt()}%" else category.label,
       color = if (active) Color(0xFF0F172A) else Color.White,
       style = MaterialTheme.typography.labelMedium,
       fontWeight = if (active || selected) FontWeight.Bold else FontWeight.Medium,

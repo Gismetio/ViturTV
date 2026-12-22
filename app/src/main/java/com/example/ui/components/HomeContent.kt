@@ -669,6 +669,7 @@ private fun TopActionTextButton(
   val cornerLarge = layoutTheme.topTabCornerRadius
   val cornerSmall = if (layoutTheme.asymmetricShapes) 5.dp else cornerLarge
 
+  val isMacOsStyle = layoutTheme.isMacOsStyle
   Box(
     modifier =
       modifier
@@ -678,6 +679,14 @@ private fun TopActionTextButton(
           scaleY = s
         }
         .clip(btnShape)
+        .then(
+          if (isMacOsStyle) {
+            Modifier.background(Color(0x66121622), btnShape)
+              .border(1.dp, Color.White.copy(alpha = 0.28f), btnShape)
+          } else {
+            Modifier
+          }
+        )
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
           awaitPointerEventScope {
@@ -1448,6 +1457,8 @@ fun HomeDashboardContent(
       onToggleYandexDevice = onToggleYandexDevice,
       onChangeYandexBrightness = onChangeYandexBrightness,
       onRunYandexScenario = onRunYandexScenario,
+      onRefreshSystemStats = onRefreshSystemStats,
+      onBoostTv = onBoostTv,
       modifier = modifier,
     )
     return

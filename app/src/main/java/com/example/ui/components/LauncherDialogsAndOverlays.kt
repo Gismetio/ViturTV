@@ -226,7 +226,7 @@ internal fun ViturDialog(
 }
 
 @Composable
-private fun Modifier.longPressKeyReleaseShield(): Modifier {
+internal fun Modifier.longPressKeyReleaseShield(): Modifier {
   val openedAtMs = remember { SystemClock.uptimeMillis() }
   var sawFreshKeyDown by remember { mutableStateOf(false) }
 
@@ -3067,7 +3067,7 @@ fun AboutAppDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
-  val closeFocusRequester = remember { FocusRequester() }
+  val updateFocusRequester = remember { FocusRequester() }
   val headerGradient =
     remember(colors) {
       Brush.horizontalGradient(
@@ -3081,7 +3081,7 @@ fun AboutAppDialog(
 
   LaunchedEffect(Unit) {
     delay(120L)
-    runCatching { closeFocusRequester.requestFocus() }
+    runCatching { updateFocusRequester.requestFocus() }
   }
 
   ViturDialog(
@@ -3216,7 +3216,10 @@ fun AboutAppDialog(
             icon = Icons.Rounded.CloudDownload,
             accentOutline = true,
             onClick = onForceUpdate,
-            modifier = Modifier.weight(1f).testTag("about_force_update_button"),
+            modifier =
+              Modifier.weight(1f)
+                .focusRequester(updateFocusRequester)
+                .testTag("about_force_update_button"),
           )
           DialogPillButton(
             label = "Тест сети",
@@ -3229,10 +3232,7 @@ fun AboutAppDialog(
             label = "Закрыть",
             primary = true,
             onClick = onDismiss,
-            modifier =
-              Modifier.weight(1f)
-                .focusRequester(closeFocusRequester)
-                .testTag("about_close_button"),
+            modifier = Modifier.weight(1f).testTag("about_close_button"),
           )
         }
       }
@@ -3367,15 +3367,26 @@ fun AppUpdateDialog(
               color = colors.textSecondary,
               style = MaterialTheme.typography.bodyMedium,
             )
-            DialogPillButton(
-              label = "Закрыть",
-              primary = true,
-              onClick = onDismiss,
-              modifier =
-                Modifier.fillMaxWidth()
-                  .focusRequester(actionFocusRequester)
-                  .testTag("update_uptodate_close_button"),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              DialogPillButton(
+                label = "Проверить ещё раз",
+                icon = Icons.Rounded.Refresh,
+                accentOutline = true,
+                onClick = onRetryVersionCheck,
+                modifier =
+                  Modifier.weight(1f)
+                    .testTag("update_recheck_button"),
+              )
+              DialogPillButton(
+                label = "Закрыть",
+                primary = true,
+                onClick = onDismiss,
+                modifier =
+                  Modifier.weight(1f)
+                    .focusRequester(actionFocusRequester)
+                    .testTag("update_uptodate_close_button"),
+              )
+            }
           }
           is AppUpdatePhase.Downloading -> {
             val mbDown = phase.downloadedBytes / (1024f * 1024f)
