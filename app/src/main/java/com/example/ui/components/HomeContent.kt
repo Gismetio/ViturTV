@@ -1757,6 +1757,7 @@ fun HomeDashboardContent(
       pendingSourceMenuFocus = true
       pendingCarouselFocusAfterLoad = true
       allowCarouselBridgeFocus = true
+      runCatching { carouselBridgeFocusRequester.requestFocus() }
       currentOnOpenSourceMenu()
     }
   }
@@ -1893,7 +1894,7 @@ fun HomeDashboardContent(
       prevShowSpecialHero = showSpecialHeroNow
       if (switchedToCarousel) {
         isHeroToCarouselSettling = true
-        delay(140L)
+        delay(260L)
         isHeroToCarouselSettling = false
       } else {
         isHeroToCarouselSettling = false
@@ -2102,8 +2103,8 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
-                      enterCarouselTick = enterCarouselTick,
-                      restoreCarouselTick = restoreCarouselTick,
+                      enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
+                      restoreCarouselTick = if (showSpecialHeroNow) restoreCarouselTick else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
                       onRetry = onRetryCamera,
                       onPrevCamera = onPrevCamera,
@@ -2166,8 +2167,8 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
-                      enterCarouselTick = enterCarouselTick,
-                      restoreCarouselTick = restoreCarouselTick,
+                      enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
+                      restoreCarouselTick = if (showSpecialHeroNow) restoreCarouselTick else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
                       onRetry = onRetryCamera,
                       onPrevCamera = onPrevCamera,
@@ -2268,7 +2269,7 @@ fun HomeDashboardContent(
                   )
                 }
               }
-              state.isCarouselLoading -> {
+              state.isCarouselLoading && state.activePreviews.isEmpty() -> {
                 PreviewSkeletonRow(
                   isCompact = isCompact,
                   alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
@@ -2292,6 +2293,7 @@ fun HomeDashboardContent(
                   onOpenSourceMenu = triggerOpenSourceMenu,
                   alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
                   deferInitialNetworkLoad = isHeroToCarouselSettling,
+                  isLoading = state.isCarouselLoading,
                   isCompact = isCompact,
                 )
               }

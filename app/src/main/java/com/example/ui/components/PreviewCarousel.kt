@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Speed
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -208,9 +211,31 @@ fun AppVideoPreviewRow(
   onOpenSourceMenu: () -> Unit = {},
   alignBottom: Boolean = false,
   deferInitialNetworkLoad: Boolean = false,
+  isLoading: Boolean = false,
   isCompact: Boolean,
 ) {
   if (previews.isEmpty()) return
+
+  val singleFallbackItem =
+    if (previews.size == 1 && previews[0].isEmptyFallback) previews[0] else null
+  if (singleFallbackItem != null) {
+    SingleAppFallbackHeroCard(
+      item = singleFallbackItem,
+      enterCarouselTick = enterCarouselTick,
+      restoreCarouselTick = restoreCarouselTick,
+      onActivated = { onPreviewActivated(singleFallbackItem) },
+      onNavigateUp = onNavigateUpToTopBar,
+      onNavigateDown = onReturnToDock,
+      onHomeBack = onHomeBack,
+      onFocusChanged = onCarouselFocusChanged,
+      canOpenSourceMenu = canOpenSourceMenu,
+      onOpenSourceMenu = onOpenSourceMenu,
+      isLoading = isLoading,
+      alignBottom = alignBottom,
+      isCompact = isCompact,
+    )
+    return
+  }
 
   val context = LocalContext.current
   val visibleCount = if (isCompact) 2 else 3
@@ -228,17 +253,15 @@ fun AppVideoPreviewRow(
     }
   }
   var carouselHasFocus by remember { mutableStateOf(false) }
-  var hoveredPreviewId by remember(previews) { mutableStateOf<String?>(null) }
-  var lastActivePreviewId by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) {
-    mutableStateOf<String?>(null)
-  }
-  var windowStart by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
-  var localFocusedIndex by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
+  var hoveredPreviewId by remember { mutableStateOf<String?>(null) }
+  var lastActivePreviewId by remember { mutableStateOf<String?>(null) }
+  var windowStart by remember { mutableIntStateOf(0) }
+  var localFocusedIndex by remember { mutableIntStateOf(0) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
   var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
   var lastHandledResetTick by remember { mutableIntStateOf(homeResetTick) }
 
-  // Fixed 3-slot (or 2 on compact) FocusRequesters never unmount during sliding window shifts
+  // Fixed 3-slot (or 2 on compact) FocusRequesters never unmount during sliding window or app switches
   val slotFocusRequesters = remember(visibleCount) { List(visibleCount) { FocusRequester() } }
 
   val maxWindowStart = (previews.size - visibleCount).coerceAtLeast(0)
@@ -257,25 +280,10 @@ fun AppVideoPreviewRow(
     onHomeBack()
   }
 
-  var isBlockRedraw by remember { mutableStateOf(false) }
-  var prevWindowStart by remember(previews.firstOrNull()?.appId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
-
-  LaunchedEffect(windowStart) {
-    if (windowStart != prevWindowStart) {
-      prevWindowStart = windowStart
-      if (!isBlockRedraw) isBlockRedraw = true
-      withFrameNanos {}
-      withFrameNanos {}
-      if (isBlockRedraw) isBlockRedraw = false
-    }
-  }
-
   LaunchedEffect(homeResetTick) {
     if (homeResetTick > lastHandledResetTick) {
       lastHandledResetTick = homeResetTick
       isFastScrolling = false
-      isBlockRedraw = false
-      prevWindowStart = 0
       windowStart = 0
       localFocusedIndex = 0
       lastActivePreviewId = null
@@ -327,30 +335,35 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // If the carousel swaps to a different app's previews or shrinks while already focused,
-  // re-seat focus onto an active visible card so Compose never evicts focus up to TopBar.
+  // Keep slot rectangles mounted when swapping apps or sources; cleanly reset window index in place
   val currentAppKey = previews.firstOrNull()?.appId
+  val currentFirstId = previews.firstOrNull()?.id
   var prevAppKey by remember { mutableStateOf(currentAppKey) }
-  LaunchedEffect(currentAppKey, previews.size) {
-    val appSwitched = prevAppKey != null && currentAppKey != prevAppKey
+  var prevFirstId by remember { mutableStateOf(currentFirstId) }
+  LaunchedEffect(currentAppKey, currentFirstId, previews.size) {
+    val contentReset =
+      (prevAppKey != null && currentAppKey != prevAppKey) ||
+        (prevFirstId != null && currentFirstId != prevFirstId)
     prevAppKey = currentAppKey
-    if (carouselHasFocus && previews.isNotEmpty()) {
-      if (appSwitched) {
-        windowStart = 0
-        localFocusedIndex = 0
-        lastActivePreviewId = previews.first().id
+    prevFirstId = currentFirstId
+    if (contentReset) {
+      hoveredPreviewId = null
+      windowStart = 0
+      localFocusedIndex = 0
+      lastActivePreviewId = previews.firstOrNull()?.id
+      if (carouselHasFocus && previews.isNotEmpty()) {
         withFrameNanos {}
         runCatching { slotFocusRequesters[0].requestFocus() }
-      } else {
-        val visibleLimit = minOf(visibleCount, previews.size)
-        val slot = (localFocusedIndex - windowStart)
-        if (slot !in 0 until visibleLimit) {
-          val clampedSlot = slot.coerceIn(0, visibleLimit - 1)
-          localFocusedIndex = (windowStart + clampedSlot).coerceIn(0, previews.lastIndex)
-          lastActivePreviewId = previews[localFocusedIndex].id
-          withFrameNanos {}
-          runCatching { slotFocusRequesters[clampedSlot].requestFocus() }
-        }
+      }
+    } else if (carouselHasFocus && previews.isNotEmpty()) {
+      val visibleLimit = minOf(visibleCount, previews.size)
+      val slot = (localFocusedIndex - windowStart)
+      if (slot !in 0 until visibleLimit) {
+        val clampedSlot = slot.coerceIn(0, visibleLimit - 1)
+        localFocusedIndex = (windowStart + clampedSlot).coerceIn(0, previews.lastIndex)
+        lastActivePreviewId = previews[localFocusedIndex].id
+        withFrameNanos {}
+        runCatching { slotFocusRequesters[clampedSlot].requestFocus() }
       }
     }
   }
@@ -536,60 +549,62 @@ fun AppVideoPreviewRow(
             .testTag("preview_carousel"),
         horizontalArrangement = Arrangement.spacedBy(spacing),
       ) {
-        // Strictly render ONLY visibleCount slots (3 on TV, 2 on compact) — zero 4th card peeking or offscreen composition
+        // Strictly render ONLY visibleCount fixed keyed slots (3 on TV, 2 on compact) so rectangles stay anchored
         for (slot in 0 until visibleCount) {
-          val itemIndex = windowStart + slot
-          val item = previews.getOrNull(itemIndex)
-          if (item != null) {
-            val isExcludedAutoplay =
-              remember(item.id) {
-                item.appId.contains("smarttube", true) ||
-                  item.appId.contains("lazymedia", true) ||
-                  item.targetPackage?.contains("smarttube", true) == true ||
-                  item.targetPackage?.contains("liskovsoft", true) == true ||
-                  item.targetPackage?.contains("lazymedia", true) == true ||
-                  item.targetPackage?.contains(".lmd", true) == true
-              }
-            val canAutoplay = !isExcludedAutoplay && !item.videoUrl.isNullOrBlank()
-            val isCardVideoActive = (item.id == activeVideoPreviewId) && canAutoplay
-            val cardOnFocused =
-              remember(item.id, itemIndex) {
-                {
-                  localFocusedIndex = itemIndex
-                  lastActivePreviewId = item.id
+          key(slot) {
+            val itemIndex = windowStart + slot
+            val item = previews.getOrNull(itemIndex)
+            if (item != null) {
+              val isExcludedAutoplay =
+                remember(item.id) {
+                  item.appId.contains("smarttube", true) ||
+                    item.appId.contains("lazymedia", true) ||
+                    item.targetPackage?.contains("smarttube", true) == true ||
+                    item.targetPackage?.contains("liskovsoft", true) == true ||
+                    item.targetPackage?.contains("lazymedia", true) == true ||
+                    item.targetPackage?.contains(".lmd", true) == true
                 }
-              }
-            val cardOnHoverChanged =
-              remember(item.id, itemIndex) {
-                { hovered: Boolean ->
-                  if (hovered) {
-                    hoveredPreviewId = item.id
+              val canAutoplay = !isExcludedAutoplay && !item.videoUrl.isNullOrBlank() && !isLoading
+              val isCardVideoActive = (item.id == activeVideoPreviewId) && canAutoplay
+              val cardOnFocused =
+                remember(item.id, itemIndex) {
+                  {
                     localFocusedIndex = itemIndex
                     lastActivePreviewId = item.id
-                  } else if (hoveredPreviewId == item.id) {
-                    hoveredPreviewId = null
                   }
                 }
-              }
-            val cardOnClick = remember(item) { { onPreviewActivated(item) } }
+              val cardOnHoverChanged =
+                remember(item.id, itemIndex) {
+                  { hovered: Boolean ->
+                    if (hovered) {
+                      hoveredPreviewId = item.id
+                      localFocusedIndex = itemIndex
+                      lastActivePreviewId = item.id
+                    } else if (hoveredPreviewId == item.id) {
+                      hoveredPreviewId = null
+                    }
+                  }
+                }
+              val cardOnClick = remember(item) { { onPreviewActivated(item) } }
 
-            PreviewVideoCard(
-              item = item,
-              slotIndex = slot,
-              mediaHeight = mediaHeight,
-              isVideoActive = isCardVideoActive,
-              canAutoplay = canAutoplay,
-              deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad,
-              forcePlaceholder = isFastScrolling,
-              instantFocus = isFastScrolling || isBlockRedraw,
-              focusRequester = slotFocusRequesters[slot],
-              onFocused = cardOnFocused,
-              onHoverChanged = cardOnHoverChanged,
-              onClick = cardOnClick,
-              modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-          } else {
-            Spacer(modifier = Modifier.weight(1f).fillMaxHeight())
+              PreviewVideoCard(
+                item = item,
+                slotIndex = slot,
+                mediaHeight = mediaHeight,
+                isVideoActive = isCardVideoActive,
+                canAutoplay = canAutoplay,
+                deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad || isLoading,
+                forcePlaceholder = isFastScrolling,
+                instantFocus = isFastScrolling || isLoading,
+                focusRequester = slotFocusRequesters[slot],
+                onFocused = cardOnFocused,
+                onHoverChanged = cardOnHoverChanged,
+                onClick = cardOnClick,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+              )
+            } else {
+              Spacer(modifier = Modifier.weight(1f).fillMaxHeight())
+            }
           }
         }
       }
@@ -600,6 +615,254 @@ fun AppVideoPreviewRow(
             total = previews.size,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
           )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun SingleAppFallbackHeroCard(
+  item: PreviewItem,
+  enterCarouselTick: Int,
+  restoreCarouselTick: Int,
+  onActivated: () -> Unit,
+  onNavigateUp: () -> Unit,
+  onNavigateDown: () -> Unit,
+  onHomeBack: () -> Unit,
+  onFocusChanged: (Boolean) -> Unit,
+  canOpenSourceMenu: Boolean,
+  onOpenSourceMenu: () -> Unit,
+  isLoading: Boolean = false,
+  alignBottom: Boolean = false,
+  isCinemaStyle: Boolean = false,
+  isCompact: Boolean = false,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  val focusRequester = remember { FocusRequester() }
+  var isFocused by remember { mutableStateOf(false) }
+  var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
+  var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
+  val latestOnActivated by rememberUpdatedState(onActivated)
+  val latestOnUp by rememberUpdatedState(onNavigateUp)
+  val latestOnDown by rememberUpdatedState(onNavigateDown)
+  val latestOnHomeBack by rememberUpdatedState(onHomeBack)
+  val latestCanOpenSourceMenu by rememberUpdatedState(canOpenSourceMenu)
+  val latestOnOpenSourceMenu by rememberUpdatedState(onOpenSourceMenu)
+
+  val focusProgress =
+    animateFloatAsState(
+      targetValue = if (isFocused) 1f else 0f,
+      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      label = "single_fallback_focus",
+    )
+
+  BackHandler(enabled = isFocused) { latestOnHomeBack() }
+
+  LaunchedEffect(enterCarouselTick) {
+    if (enterCarouselTick > lastHandledEnterTick) {
+      lastHandledEnterTick = enterCarouselTick
+      repeat(3) { attempt ->
+        withFrameNanos {}
+        val ok = runCatching { focusRequester.requestFocus() }.isSuccess
+        if (ok && isFocused) return@LaunchedEffect
+        if (attempt < 2) delay(35L)
+      }
+    }
+  }
+
+  LaunchedEffect(restoreCarouselTick) {
+    if (restoreCarouselTick > lastHandledRestoreTick) {
+      lastHandledRestoreTick = restoreCarouselTick
+      withFrameNanos {}
+      runCatching { focusRequester.requestFocus() }
+    }
+  }
+
+  val isAccessAction = item.intentUri == "vitur://request_tv_access"
+  val ctaLabel = if (isAccessAction) "Разрешить доступ" else "Открыть"
+  val cardShape = RoundedCornerShape(if (isCinemaStyle) 20.dp else 18.dp)
+  val cardBrush =
+    remember(item.accentStartHex, item.accentEndHex, isCinemaStyle) {
+      Brush.linearGradient(
+        listOf(
+          Color(item.accentStartHex).copy(alpha = if (isCinemaStyle) 0.92f else 0.88f),
+          Color(item.accentEndHex).copy(alpha = if (isCinemaStyle) 0.56f else 0.44f),
+          Color(0xFF0E1524).copy(alpha = 0.95f),
+        )
+      )
+    }
+
+  BoxWithConstraints(
+    modifier = modifier.fillMaxWidth().let { if (alignBottom || !isCinemaStyle) it.fillMaxSize() else it },
+  ) {
+    val horizPad = if (isCompact) 8.dp else 12.dp
+    val cardHeight =
+      if (isCinemaStyle) {
+        if (isCompact) 96.dp else 118.dp
+      } else {
+        (maxHeight - 8.dp).coerceIn(if (isCompact) 112.dp else 138.dp, 220.dp)
+      }
+    val cardWidth = if (isCompact) maxWidth else minOf(maxWidth, 1080.dp)
+
+    Box(
+      modifier =
+        Modifier.width(cardWidth)
+          .height(cardHeight)
+          .align(if (alignBottom) Alignment.BottomStart else Alignment.CenterStart)
+          .padding(horizontal = horizPad, vertical = 4.dp)
+          .graphicsLayer {
+            val p = focusProgress.value
+            val s = 1f + 0.014f * p
+            scaleX = s
+            scaleY = s
+          }
+          .clip(cardShape)
+          .background(cardBrush, cardShape)
+          .border(
+            width = if (isFocused) 2.5.dp else 1.dp,
+            color = if (isFocused) Color.White else Color.White.copy(alpha = 0.16f),
+            shape = cardShape,
+          )
+          .focusRequester(focusRequester)
+          .focusProperties {
+            left = FocusRequester.Cancel
+            right = FocusRequester.Cancel
+            up = FocusRequester.Cancel
+            down = FocusRequester.Cancel
+          }
+          .onFocusChanged {
+            isFocused = it.isFocused
+            onFocusChanged(it.isFocused)
+          }
+          .onPreviewKeyEvent { keyEvent ->
+            val k = keyEvent.key
+            val isSelect =
+              k == Key.DirectionCenter ||
+                k == Key.Enter ||
+                k == Key.NumPadEnter ||
+                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+            when {
+              isSelect && keyEvent.type == KeyEventType.KeyDown -> true
+              isSelect && keyEvent.type == KeyEventType.KeyUp -> {
+                latestOnActivated()
+                true
+              }
+              k == Key.DirectionLeft && keyEvent.type == KeyEventType.KeyDown -> {
+                if (latestCanOpenSourceMenu && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  latestOnOpenSourceMenu()
+                }
+                true
+              }
+              k == Key.DirectionRight && keyEvent.type == KeyEventType.KeyDown -> true
+              k == Key.DirectionUp && keyEvent.type == KeyEventType.KeyDown -> {
+                latestOnUp()
+                true
+              }
+              k == Key.DirectionDown && keyEvent.type == KeyEventType.KeyDown -> {
+                latestOnDown()
+                true
+              }
+              (k == Key.Back || k == Key.Escape || keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK) -> {
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  latestOnHomeBack()
+                }
+                true
+              }
+              else -> false
+            }
+          }
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = { latestOnActivated() },
+          )
+          .testTag("single_fallback_hero_card"),
+    ) {
+      Row(
+        modifier =
+          Modifier.fillMaxSize()
+            .padding(horizontal = if (isCompact) 18.dp else 28.dp, vertical = if (isCompact) 12.dp else 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(if (isCompact) 48.dp else if (isCinemaStyle) 56.dp else 66.dp)
+              .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+              .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(16.dp)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = if (isAccessAction) Icons.Rounded.Lock else Icons.Rounded.PlayArrow,
+            contentDescription = item.title,
+            tint = Color.White,
+            modifier = Modifier.size(if (isCompact) 26.dp else 34.dp),
+          )
+        }
+
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(if (isCompact) 3.dp else 5.dp),
+        ) {
+          if (!item.badge.isNullOrBlank()) {
+            Box(
+              modifier =
+                Modifier.background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                  .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+              Text(
+                text = item.badge,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+          Text(
+            text = item.title,
+            color = Color.White,
+            style = if (isCompact || isCinemaStyle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = item.subtitle,
+            color = Color.White.copy(alpha = 0.82f),
+            style = if (isCompact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = if (isFocused) Color.White else Color.White.copy(alpha = 0.18f),
+          border = BorderStroke(1.dp, if (isFocused) Color.White else Color.White.copy(alpha = 0.3f)),
+          modifier = Modifier.height(48.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = if (isCompact) 16.dp else 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = if (isAccessAction) Icons.Rounded.Lock else Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              tint = if (isFocused) Color(0xFF0F172A) else Color.White,
+              modifier = Modifier.size(20.dp),
+            )
+            Text(
+              text = ctaLabel,
+              color = if (isFocused) Color(0xFF0F172A) else Color.White,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
         }
       }
     }
@@ -746,7 +1009,7 @@ private fun PreviewVideoCard(
           )
         }
 
-        if (!forcePlaceholder) {
+        if (!deferNetworkLoad && !forcePlaceholder) {
           NewYearSnowCap(
             cornerRadius = cardCorner,
             modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
@@ -809,16 +1072,16 @@ private fun PreviewVideoCard(
     Spacer(modifier = Modifier.height(5.dp))
 
     Text(
-      text = if (forcePlaceholder) "Загрузка описания" else item.title,
-      color = colors.textPrimary,
+      text = item.title,
+      color = colors.textPrimary.copy(alpha = if (forcePlaceholder) 0.7f else 1f),
       style = MaterialTheme.typography.bodyMedium,
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
     Text(
-      text = if (forcePlaceholder) "" else item.subtitle,
-      color = colors.textSecondary,
+      text = item.subtitle,
+      color = colors.textSecondary.copy(alpha = if (forcePlaceholder) 0.55f else 1f),
       style = MaterialTheme.typography.labelSmall,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
@@ -1008,6 +1271,7 @@ fun CameraPreviewHero(
               },
             shape = RoundedCornerShape(16.dp),
           )
+          .focusProperties { canFocus = !pauseStream }
           .focusRequester(cameraCardFocusRequester)
           .onFocusChanged {
             val gained = !isFocused && it.isFocused

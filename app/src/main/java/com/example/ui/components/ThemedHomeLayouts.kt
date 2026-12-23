@@ -534,10 +534,28 @@ private object StaticWallpaperBitmapCache {
   val liveBaseCache = LruCache<String, ImageBitmap>(6)
   val liveOrbCache = LruCache<String, ImageBitmap>(18)
   val randomBakedCache = LruCache<String, ImageBitmap>(3)
+  @Volatile var lastRandomWallpaperUrl: String? = null
+  @Volatile var lastRandomWallpaperBitmap: ImageBitmap? = null
+}
+
+internal fun getCachedRandomWallpaperSnapshot(): Pair<String?, ImageBitmap?> {
+  return StaticWallpaperBitmapCache.lastRandomWallpaperUrl to
+    StaticWallpaperBitmapCache.lastRandomWallpaperBitmap
+}
+
+internal fun getCachedRandomWallpaperBitmapForUrl(url: String): ImageBitmap? {
+  val suffix = "_$url"
+  val snapshot = StaticWallpaperBitmapCache.randomBakedCache.snapshot()
+  for ((key, bmp) in snapshot) {
+    if (key.endsWith(suffix)) return bmp
+  }
+  return null
 }
 
 fun clearRandomWallpaperMemoryCache() {
   StaticWallpaperBitmapCache.randomBakedCache.evictAll()
+  StaticWallpaperBitmapCache.lastRandomWallpaperUrl = null
+  StaticWallpaperBitmapCache.lastRandomWallpaperBitmap = null
 }
 
 private fun bakeRandomWallpaperBitmap(
@@ -1019,6 +1037,8 @@ private fun RandomWallpaperBackdrop(
         }
       }
       if (loaded != null) {
+        StaticWallpaperBitmapCache.lastRandomWallpaperUrl = lastShownUrl
+        StaticWallpaperBitmapCache.lastRandomWallpaperBitmap = loaded
         if (currentBitmap == null) {
           previousBitmap = null
           currentBitmap = loaded
@@ -1909,6 +1929,7 @@ fun MacOsHomeContent(
         pendingSourceMenuFocus = true
         pendingSpotlightFocusAfterLoad = true
         allowSpotlightBridgeFocus = true
+        runCatching { spotlightBridgeFocusRequester.requestFocus() }
         onOpenSourceMenu()
       }
     }
@@ -2115,7 +2136,7 @@ fun MacOsHomeContent(
           prevShowSpecialHero = showSpecialHeroNow
           if (switchedToCarousel) {
             isHeroToCarouselSettling = true
-            delay(140L)
+            delay(260L)
             isHeroToCarouselSettling = false
           } else {
             isHeroToCarouselSettling = false
@@ -2158,8 +2179,8 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
-                      enterCarouselTick = cameraEnterTick.intValue,
-                      restoreCarouselTick = cameraRestoreTick.intValue,
+                      enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
+                      restoreCarouselTick = if (showSpecialHeroNow) cameraRestoreTick.intValue else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
                       onRetry = onRetryCamera,
                       onPrevCamera = onPrevCamera,
@@ -2218,8 +2239,8 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
-                      enterCarouselTick = cameraEnterTick.intValue,
-                      restoreCarouselTick = cameraRestoreTick.intValue,
+                      enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
+                      restoreCarouselTick = if (showSpecialHeroNow) cameraRestoreTick.intValue else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
                       onRetry = onRetryCamera,
                       onPrevCamera = onPrevCamera,
@@ -2316,7 +2337,7 @@ fun MacOsHomeContent(
                   )
                 }
               }
-              state.isCarouselLoading -> {
+              state.isCarouselLoading && previews.isEmpty() -> {
                 Column(
                   modifier = Modifier.fillMaxWidth().padding(vertical = if (isCompact) 4.dp else 6.dp),
                   verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2376,6 +2397,7 @@ fun MacOsHomeContent(
                   canOpenSourceMenu = canOpenSourceMenu,
                   onOpenSourceMenu = triggerOpenSourceMenu,
                   deferInitialNetworkLoad = isHeroToCarouselSettling,
+                  isLoading = state.isCarouselLoading,
                   onEnterZone = { focusedZone = ThemedZone.PREVIEW },
                   onNavigateUp = onNavigateUpFromHero,
                   onNavigateDown = focusDock,
@@ -2459,6 +2481,7 @@ private fun MacOsSpotlightRow(
   canOpenSourceMenu: Boolean = false,
   onOpenSourceMenu: () -> Unit = {},
   deferInitialNetworkLoad: Boolean = false,
+  isLoading: Boolean = false,
   onEnterZone: () -> Unit,
   onNavigateUp: () -> Unit,
   onNavigateDown: () -> Unit,
@@ -2466,18 +2489,65 @@ private fun MacOsSpotlightRow(
   onAmbientUrlSettled: (String?) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val singleFallbackItem =
+    if (previews.size == 1 && previews[0].isEmptyFallback) previews[0] else null
+  if (singleFallbackItem != null) {
+    Column(
+      modifier = modifier,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = appTitle,
+        color = Color.White,
+        fontSize = if (isCompact) 14.sp else 16.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 4.dp),
+      )
+      SingleAppFallbackHeroCard(
+        item = singleFallbackItem,
+        enterCarouselTick = enterTick,
+        restoreCarouselTick = 0,
+        onActivated = { onPreviewActivated(singleFallbackItem) },
+        onNavigateUp = onNavigateUp,
+        onNavigateDown = onNavigateDown,
+        onHomeBack = onNavigateDown,
+        onFocusChanged = { if (it) onEnterZone() },
+        canOpenSourceMenu = canOpenSourceMenu,
+        onOpenSourceMenu = onOpenSourceMenu,
+        isLoading = isLoading,
+        alignBottom = false,
+        isCinemaStyle = true,
+        isCompact = isCompact,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+    return
+  }
+
   val appBadge = remember(appTitle) { appTitle.uppercase(Locale.getDefault()) }
-  var selectedIndex by remember(appId, activeSourceId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
-  var windowStart by remember(appId, activeSourceId, previews.firstOrNull()?.id) { mutableIntStateOf(0) }
+  var selectedIndex by remember { mutableIntStateOf(0) }
+  var windowStart by remember { mutableIntStateOf(0) }
   var rowFocused by remember { mutableStateOf(false) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterTick) }
   var isFastPreviewScrolling by remember { mutableStateOf(false) }
   val lastStepMsRef = remember { longArrayOf(0L) }
   val contentKey = previews.firstOrNull()?.id.orEmpty()
-  var initialContentKey by remember { mutableStateOf(contentKey) }
-  val isFirstContent = initialContentKey.isEmpty() || contentKey == initialContentKey
-  val glideProgress = remember(contentKey) { Animatable(if (isFirstContent) 1f else 0f) }
-  val glideEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+  var prevContentKey by remember { mutableStateOf(contentKey) }
+  var prevAppId by remember { mutableStateOf(appId) }
+  var prevSourceId by remember { mutableStateOf(activeSourceId) }
+
+  LaunchedEffect(appId, activeSourceId, contentKey) {
+    if (prevAppId != appId || prevSourceId != activeSourceId || prevContentKey != contentKey) {
+      prevAppId = appId
+      prevSourceId = activeSourceId
+      prevContentKey = contentKey
+      selectedIndex = 0
+      windowStart = 0
+      isFastPreviewScrolling = false
+    }
+  }
 
   LaunchedEffect(enterTick) {
     if (enterTick > lastHandledEnterTick && previews.isNotEmpty()) {
@@ -2490,22 +2560,6 @@ private fun MacOsSpotlightRow(
         if (ok && rowFocused) return@LaunchedEffect
         if (attempt < 2) delay(35L)
       }
-    }
-  }
-
-  // Pure RenderThread glide ONLY after the new app's previews are actually ready (zero alpha/scale saveLayer!)
-  LaunchedEffect(contentKey) {
-    if (contentKey.isEmpty()) return@LaunchedEffect
-    if (initialContentKey.isEmpty()) {
-      initialContentKey = contentKey
-      return@LaunchedEffect
-    }
-    if (contentKey != initialContentKey) {
-      initialContentKey = "__animated__"
-      glideProgress.animateTo(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = 170, easing = glideEasing),
-      )
     }
   }
 
@@ -2611,15 +2665,6 @@ private fun MacOsSpotlightRow(
     Row(
       modifier =
         Modifier.fillMaxWidth()
-          .graphicsLayer {
-            val p = glideProgress.value
-            if (p < 0.999f) {
-              val inv = 1f - p
-              // Pure DisplayList translation — 0 saveLayer allocations, 0 text resampling, locked 60 FPS on 4K TV
-              translationY = 22.dp.toPx() * inv
-              translationX = (geniePivotX - 0.5f) * 36.dp.toPx() * inv
-            }
-          }
           .focusRequester(focusRequester)
           .onFocusChanged {
             rowFocused = it.isFocused
@@ -2685,7 +2730,7 @@ private fun MacOsSpotlightRow(
               selected = rowFocused && selectedIndex == globalIndex,
               isCompact = isCompact,
               forcePlaceholder = isFastPreviewScrolling,
-              deferNetworkLoad = isFastPreviewScrolling || deferInitialNetworkLoad,
+              deferNetworkLoad = isFastPreviewScrolling || deferInitialNetworkLoad || isLoading,
               onClick = {
                 selectedIndex = globalIndex
                 latestOnActivated(preview)
@@ -2739,36 +2784,18 @@ private fun MacOsSpotlightCard(
     horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    if (forcePlaceholder) {
-      Box(
-        modifier =
-          Modifier.width(thumbWidth)
-            .fillMaxHeight()
-            .background(Color(0xFF151C2B), MacOsSpotlightThumbShape),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "Загружаем обложку",
-          color = Color(0xFF94A3B8),
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
-        )
-      }
-    } else {
-      Box(
-        modifier =
-          Modifier.width(thumbWidth)
-            .fillMaxHeight()
-            .clip(MacOsSpotlightThumbShape)
-      ) {
-        PreviewCardBackdrop(
-          preview = preview,
-          deferNetworkLoad = deferNetworkLoad,
-          forcePlaceholder = false,
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
+    Box(
+      modifier =
+        Modifier.width(thumbWidth)
+          .fillMaxHeight()
+          .clip(MacOsSpotlightThumbShape)
+    ) {
+      PreviewCardBackdrop(
+        preview = preview,
+        deferNetworkLoad = deferNetworkLoad,
+        forcePlaceholder = forcePlaceholder,
+        modifier = Modifier.fillMaxSize(),
+      )
     }
     Column(
       modifier = Modifier.weight(1f).fillMaxHeight().padding(vertical = 2.dp),
@@ -2776,8 +2803,8 @@ private fun MacOsSpotlightCard(
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
-          text = if (forcePlaceholder) "" else appBadge,
-          color = badgeColor,
+          text = appBadge,
+          color = badgeColor.copy(alpha = if (forcePlaceholder) 0.55f else 1f),
           fontSize = 9.sp,
           fontWeight = FontWeight.Bold,
           letterSpacing = 0.6.sp,
@@ -2785,8 +2812,8 @@ private fun MacOsSpotlightCard(
           overflow = TextOverflow.Ellipsis,
         )
         Text(
-          text = if (forcePlaceholder) "Загрузка описания" else preview.title,
-          color = titleColor,
+          text = preview.title,
+          color = titleColor.copy(alpha = if (forcePlaceholder) 0.68f else 1f),
           fontSize = if (isCompact) 12.sp else 13.5.sp,
           lineHeight = if (isCompact) 15.sp else 17.sp,
           fontWeight = FontWeight.Bold,
@@ -2795,8 +2822,8 @@ private fun MacOsSpotlightCard(
         )
       }
       Text(
-        text = if (forcePlaceholder) "" else preview.subtitle,
-        color = subColor,
+        text = preview.subtitle,
+        color = subColor.copy(alpha = if (forcePlaceholder) 0.5f else 1f),
         fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
         maxLines = 1,

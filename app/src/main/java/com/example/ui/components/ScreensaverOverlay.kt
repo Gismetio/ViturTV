@@ -64,6 +64,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Scale
+import com.example.data.AppIconDiskCache
 import com.example.model.MacOsRandomWallpaperCategory
 import com.example.model.RandomWallpaperCatalog
 import com.example.model.WeatherInfo
@@ -89,6 +90,8 @@ fun ScreensaverOverlay(
   BackHandler(enabled = true, onBack = onDismiss)
   val context = LocalContext.current
 
+  val (cachedHomeUrl, cachedHomeBitmap) = remember { getCachedRandomWallpaperSnapshot() }
+
   val photoPool: List<String> =
     remember(randomCategoryId, selectedUrlsByCategory, customPoolsByCategory) {
       val selectedCat = MacOsRandomWallpaperCategory.fromId(randomCategoryId)
@@ -105,32 +108,92 @@ fun ScreensaverOverlay(
         val chosen = if (!saved.isNullOrEmpty()) pool.filter { saved.contains(it) } else pool
         collected.addAll(chosen)
       }
-      if (collected.isEmpty()) {
-        RandomWallpaperCatalog.urlsForCategory(
-          MacOsRandomWallpaperCategory.NATURE,
-          customPoolsByCategory,
-        )
-      } else {
-        collected.toList()
-      }.shuffled()
+      val shuffled =
+        if (collected.isEmpty()) {
+          RandomWallpaperCatalog.urlsForCategory(
+            MacOsRandomWallpaperCategory.NATURE,
+            customPoolsByCategory,
+          )
+        } else {
+          collected.toList()
+        }.shuffled().toMutableList()
+      // Move an already-cached photo to index 0 so frame 0 renders immediately with zero blank wait
+      val preferredIdx =
+        shuffled.indexOfFirst { it == cachedHomeUrl }.takeIf { it >= 0 }
+          ?: shuffled.indexOfFirst { getCachedRandomWallpaperBitmapForUrl(it) != null }
+      if (preferredIdx > 0) {
+        val first = shuffled.removeAt(preferredIdx)
+        shuffled.add(0, first)
+      }
+      shuffled
     }
 
   var currentIndex by remember(photoPool) { mutableIntStateOf(0) }
-  val loadedBitmaps = remember { mutableStateMapOf<String, ImageBitmap>() }
+  val loadedBitmaps = remember {
+    mutableStateMapOf<String, ImageBitmap>().apply {
+      val firstUrl = photoPool.firstOrNull()
+      if (firstUrl != null) {
+        val instant =
+          getCachedRandomWallpaperBitmapForUrl(firstUrl)
+            ?: if (firstUrl == cachedHomeUrl) cachedHomeBitmap else null
+        if (instant != null) put(firstUrl, instant)
+      }
+    }
+  }
 
   val activeUrl = photoPool.getOrNull(currentIndex.coerceIn(0, (photoPool.size - 1).coerceAtLeast(0)))
   val nextUrl =
     if (photoPool.size > 1) photoPool[(currentIndex + 1) % photoPool.size] else null
 
+  val targetSize =
+    remember(context) {
+      val dm = context.resources.displayMetrics
+      val lowRam = AppIconDiskCache.isLowRamDevice(context)
+      val maxW = if (lowRam) 1280 else 1920
+      val maxH = if (lowRam) 720 else 1080
+      val rawW = dm.widthPixels.coerceAtLeast(1)
+      val rawH = dm.heightPixels.coerceAtLeast(1)
+      val scale = minOf(maxW.toFloat() / rawW, maxH.toFloat() / rawH, 1f)
+      val w = (rawW * scale).toInt().coerceIn(960, maxW)
+      val h = (rawH * scale).toInt().coerceIn(540, maxH)
+      w to h
+    }
+
   suspend fun fetchWallpaperBitmap(url: String): ImageBitmap? =
     withContext(Dispatchers.IO) {
+      getCachedRandomWallpaperBitmapForUrl(url)?.let { return@withContext it }
       runCatching {
+        val loader = ViturImageLoader.get(context)
+        // Prefer the already-cached home wallpaper disk entry before downloading a new full-size copy
+        val reqHomeCache =
+          ImageRequest.Builder(context.applicationContext)
+            .data(url)
+            .diskCacheKey("random_wp_4k_$url")
+            .memoryCacheKey("ss_wp_$url")
+            .size(targetSize.first, targetSize.second)
+            .scale(Scale.FILL)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .diskCachePolicy(CachePolicy.READ_ONLY)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .allowHardware(false)
+            .crossfade(false)
+            .build()
+        val cachedRes = loader.execute(reqHomeCache)
+        if (cachedRes is SuccessResult) {
+          val cachedBmp =
+            (cachedRes.drawable as? android.graphics.drawable.BitmapDrawable)
+              ?.bitmap
+              ?.takeIf { !it.isRecycled }
+              ?.asImageBitmap()
+          if (cachedBmp != null) return@runCatching cachedBmp
+        }
+
         val req =
           ImageRequest.Builder(context.applicationContext)
             .data(url)
             .diskCacheKey("ss_wp_$url")
             .memoryCacheKey("ss_wp_$url")
-            .size(1920, 1080)
+            .size(targetSize.first, targetSize.second)
             .scale(Scale.FILL)
             .bitmapConfig(Bitmap.Config.RGB_565)
             .diskCachePolicy(CachePolicy.ENABLED)
@@ -138,7 +201,7 @@ fun ScreensaverOverlay(
             .allowHardware(false)
             .crossfade(false)
             .build()
-        val res = ViturImageLoader.get(context).execute(req)
+        val res = loader.execute(req)
         if (res is SuccessResult) {
           (res.drawable as? android.graphics.drawable.BitmapDrawable)
             ?.bitmap
@@ -214,6 +277,8 @@ fun ScreensaverOverlay(
     )
   }
 
+  val displayedFallbackBitmap = cachedHomeBitmap
+
   Box(
     modifier =
       modifier
@@ -226,9 +291,27 @@ fun ScreensaverOverlay(
         )
         .testTag("screensaver_overlay"),
   ) {
+    // Frame-0 backdrop guarantees zero black/empty flash while full-resolution slide loads
+    if (displayedFallbackBitmap != null) {
+      Image(
+        bitmap = displayedFallbackBitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier =
+          Modifier.fillMaxSize()
+            .graphicsLayer {
+              scaleX = kenBurnsScale
+              scaleY = kenBurnsScale
+              translationX = kenBurnsDriftX
+            },
+      )
+    } else {
+      Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
+    }
+
     Crossfade(
-      targetState = activeUrl,
-      animationSpec = tween(durationMillis = 1_500),
+      targetState = activeUrl?.takeIf { loadedBitmaps.containsKey(it) },
+      animationSpec = tween(durationMillis = 1_200),
       label = "screensaver_photo_fade",
     ) { url ->
       val bmp = url?.let { loadedBitmaps[it] }
@@ -245,8 +328,6 @@ fun ScreensaverOverlay(
                 translationX = kenBurnsDriftX
               },
         )
-      } else {
-        Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
       }
     }
 

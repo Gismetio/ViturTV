@@ -2637,85 +2637,45 @@ class TvAppRepository(private val context: Context) {
         PreviewItem(
           id = "${app.id}_launch",
           appId = app.id,
-          title = "Открыть ${app.title}",
-          subtitle = "Нажмите OK — откроется ваш профиль SmartTube",
-          badge = "SMARTTUBE",
-          targetPackage = app.packageName,
-          accentStartHex = 0xFF7F1D1D,
-          accentEndHex = 0xFFDC2626,
-          artKind = PreviewArtKind.GENERIC,
-        ),
-        PreviewItem(
-          id = "${app.id}_grant_tv",
-          appId = app.id,
-          title =
-            if (accessDenied) "Разрешить доступ к каналам ТВ"
-            else "Сделать Vitur TV главным экраном",
+          title = app.title,
           subtitle =
-            if (accessDenied) "Нажмите OK, чтобы выдать разрешение READ_TV_LISTINGS"
-            else "Android TV отдаёт личные рекомендации SmartTube основному лаунчеру",
-          badge = "ДОСТУП",
-          intentUri = if (accessDenied) "vitur://request_tv_access" else "vitur://home_settings",
+            if (accessDenied) {
+              "Нет доступа к каналам ТВ — нажмите, чтобы разрешить READ_TV_LISTINGS"
+            } else {
+              "Нажмите OK, чтобы открыть SmartTube. Рекомендации включаются в настройках приложения."
+            },
+          badge = if (accessDenied) "ДОСТУП" else "SMARTTUBE",
+          intentUri = if (accessDenied) "vitur://request_tv_access" else null,
           targetPackage = app.packageName,
-          accentStartHex = 0xFF0F294A,
-          accentEndHex = 0xFF0284C7,
-          artKind = PreviewArtKind.WEB,
-        ),
-        PreviewItem(
-          id = "${app.id}_setup_channels",
-          appId = app.id,
-          title = "Каналы в настройках SmartTube",
-          subtitle = "Включите в SmartTube: Настройки → Главный экран → Рекомендованные",
-          badge = "СОВЕТ",
-          targetPackage = app.packageName,
-          accentStartHex = 0xFF1E293B,
-          accentEndHex = 0xFF334155,
-          artKind = PreviewArtKind.CINEMA_C,
-        ),
+          accentStartHex = 0xFF5C1515,
+          accentEndHex = 0xFFB91C1C,
+          artKind = PreviewArtKind.GENERIC,
+          isEmptyFallback = true,
+        )
       )
     }
 
-    val reasonTitle =
-      if (accessDenied) "Доступ к каналам ${app.title} ограничен ОС" else app.title
-    val reasonSubtitle =
-      if (accessDenied) "Нажмите OK, чтобы настроить доступ лаунчера к каналам ТВ"
-      else "Это приложение не публикует каналы предпросмотра Android TV"
+    val subtitle =
+      if (accessDenied) {
+        "Доступ к каналам ТВ ограничен ОС — нажмите, чтобы настроить разрешение"
+      } else {
+        "Это приложение не публикует каналы предпросмотра для Android TV"
+      }
 
     return listOf(
       PreviewItem(
         id = "${app.id}_launch",
         appId = app.id,
-        title = "Открыть ${app.title}",
-        subtitle = "Нажмите OK для запуска",
-        badge = "ГОТОВО",
-        targetPackage = app.packageName,
-        accentStartHex = 0xFF0F294A,
-        accentEndHex = 0xFF1D4ED8,
-        artKind = PreviewArtKind.GENERIC,
-      ),
-      PreviewItem(
-        id = "${app.id}_epg_info",
-        appId = app.id,
-        title = reasonTitle,
-        subtitle = reasonSubtitle,
-        badge = "INFO",
+        title = app.title,
+        subtitle = subtitle,
+        badge = if (accessDenied) "ДОСТУП" else "ПРИЛОЖЕНИЕ",
         intentUri = if (accessDenied) "vitur://request_tv_access" else null,
         targetPackage = app.packageName,
-        accentStartHex = 0xFF1E293B,
-        accentEndHex = 0xFF0E7490,
-        artKind = PreviewArtKind.WEB,
-      ),
-      PreviewItem(
-        id = "${app.id}_config",
-        appId = app.id,
-        title = "Настройка плитки",
-        subtitle = "Удерживайте OK на плитке для изменения порядка или удаления",
-        badge = null,
-        targetPackage = app.packageName,
-        accentStartHex = 0xFF172554,
-        accentEndHex = 0xFF4338CA,
-        artKind = PreviewArtKind.CINEMA_C,
-      ),
+        accentStartHex = 0xFF10243F,
+        accentEndHex = 0xFF1D4ED8,
+        artKind = PreviewArtKind.GENERIC,
+        isEmptyFallback = true,
+      )
     )
   }
 

@@ -1587,13 +1587,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
           // Cancel any previous app's background preload immediately so IO/CPU stays quiet during swap
           carouselPreloadJob?.cancel()
-          // Show empty skeleton cards only if load genuinely takes >220ms (avoids tearing down carousel on cache hits)
+          // Keep existing card rectangles mounted while loading so focus stays locked and cards swap in place
           val skeletonJob =
             launch {
               delay(220L)
               if (settledAppId.value == app.id) {
                 isCarouselLoading.value = true
-                activePreviews.value = emptyList()
               }
             }
           val currentSettings = settingsFlow.value
@@ -1647,7 +1646,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         settledAppId.value = app.id
         focusedPreviewId.value = null
         isCarouselLoading.value = true
-        activePreviews.value = emptyList()
       }
       prefsRepo.setAppPreviewSource(app.id, source.id)
       if ((settledAppId.value == app.id || focusedAppId.value == app.id) && !app.isCamera) {

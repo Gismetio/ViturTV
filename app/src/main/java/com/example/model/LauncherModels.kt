@@ -86,6 +86,7 @@ data class PreviewItem(
   val accentStartHex: Long,
   val accentEndHex: Long,
   val artKind: PreviewArtKind = PreviewArtKind.GENERIC,
+  val isEmptyFallback: Boolean = false,
 )
 
 @Immutable

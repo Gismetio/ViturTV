@@ -927,21 +927,6 @@ fun PreviewCardBackdrop(
   deferNetworkLoad: Boolean = false,
   forcePlaceholder: Boolean = false,
 ) {
-  if (forcePlaceholder) {
-    Box(
-      modifier = modifier.background(Color(0xFF151C2B)),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = "Загружаем обложку",
-        color = Color(0xFF94A3B8),
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Medium,
-      )
-    }
-    return
-  }
-
   val context = LocalContext.current
   val colors = ViturTheme.colors
   val normalizedPrimary = remember(preview.imageUrl) { normalizePreviewImageUrl(preview.imageUrl) }
@@ -986,8 +971,8 @@ fun PreviewCardBackdrop(
         filterQuality = FilterQuality.Low,
         modifier = Modifier.fillMaxSize(),
       )
-    } else if (activeUrl != null && deferNetworkLoad) {
-      // Clean silent card gradient instead of flashing "Загружаем обложку" while scrolling past uncached cards
+    } else if (activeUrl != null && (deferNetworkLoad || forcePlaceholder)) {
+      // Clean silent card gradient instead of flashing text churn while scrolling or transitioning
       Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
     } else if (activeUrl != null) {
       val imageLoader = remember(context) { ViturImageLoader.get(context) }
