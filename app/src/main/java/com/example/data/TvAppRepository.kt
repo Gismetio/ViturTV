@@ -1540,6 +1540,43 @@ class TvAppRepository(private val context: Context) {
     return sources.first().id
   }
 
+  fun readMemoryPreviewsFast(
+    app: AppItem,
+    requestedSourceId: String?,
+    maxCount: Int = 15,
+    showTrailers: Boolean = true,
+    randomVideos: Boolean = false,
+  ): Triple<List<PreviewSourceOption>, String, List<PreviewItem>>? {
+    if (app.isCamera) return null
+    val targetCount = maxCount.coerceIn(10, 25)
+    val defaultDiskKey = "${app.id}:__default__:st_$showTrailers"
+    val candidateKeys =
+      buildList {
+        if (!requestedSourceId.isNullOrBlank()) {
+          add("${app.id}:$requestedSourceId:st_$showTrailers")
+        }
+        add(defaultDiskKey)
+        add("${app.id}:${PreviewSourceOption.ID_ALL}:st_$showTrailers")
+      }.distinct()
+
+    for (key in candidateKeys) {
+      val mem = previewPoolCache[key]
+      if (mem != null && mem.items.isNotEmpty()) {
+        seedTrailerCacheFromItems(mem.items)
+        val effId =
+          requestedSourceId?.takeIf { it.isNotBlank() }
+            ?: pickDefaultSourceId(app, mem.sources)
+        val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(effId, mem.sources)
+        return Triple(
+          mem.sources,
+          effId,
+          selectDisplayItems(mem.items, app.id, app.presetKey, targetCount, if (isStHistory) false else randomVideos),
+        )
+      }
+    }
+    return null
+  }
+
   fun readCachedPreviewsFast(
     app: AppItem,
     requestedSourceId: String?,

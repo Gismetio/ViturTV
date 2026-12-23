@@ -340,6 +340,18 @@ fun AppVideoPreviewRow(
   val currentFirstId = previews.firstOrNull()?.id
   var prevAppKey by remember { mutableStateOf(currentAppKey) }
   var prevFirstId by remember { mutableStateOf(currentFirstId) }
+  var isAppSwitchSettling by remember { mutableStateOf(false) }
+
+  LaunchedEffect(currentAppKey) {
+    if (prevAppKey != null && currentAppKey != prevAppKey) {
+      isAppSwitchSettling = true
+      delay(220L)
+      isAppSwitchSettling = false
+    } else {
+      isAppSwitchSettling = false
+    }
+  }
+
   LaunchedEffect(currentAppKey, currentFirstId, previews.size) {
     val contentReset =
       (prevAppKey != null && currentAppKey != prevAppKey) ||
@@ -368,24 +380,24 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // Gently warm immediate neighbors first, then remaining carousel covers (up to 15 x ~115 KB = ~1.7 MB)
-  // on a single IO decoder thread so flipping forward/back never hits a missing thumbnail or drops FPS.
-  LaunchedEffect(windowStart, previews, isFastScrolling) {
-    if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(550L)
+  // Gently warm immediate off-screen neighbors first on IO after settle completes,
+  // avoiding competition with visible slots 0..2 while keeping scroll transitions 100% RAM-cached.
+  LaunchedEffect(windowStart, previews, isFastScrolling, isAppSwitchSettling) {
+    if (isFastScrolling || isAppSwitchSettling || previews.size <= visibleCount) return@LaunchedEffect
+    delay(900L)
     val orderedCandidates =
       buildList {
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
         previews.getOrNull(windowStart - 1)?.let { add(it) }
         previews.getOrNull(windowStart + visibleCount + 1)?.let { add(it) }
-        previews.take(15).forEach { add(it) }
+        previews.drop(visibleCount).take(12).forEach { add(it) }
       }.distinctBy { it.id }
     for (candidate in orderedCandidates) {
-      if (isFastScrolling) break
+      if (isFastScrolling || isAppSwitchSettling) break
       val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(180L)
+      delay(200L)
     }
   }
 
@@ -595,7 +607,7 @@ fun AppVideoPreviewRow(
                 mediaHeight = mediaHeight,
                 isVideoActive = isCardVideoActive,
                 canAutoplay = canAutoplay,
-                deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad || isLoading,
+                deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad || isAppSwitchSettling || isLoading,
                 forcePlaceholder = isFastScrolling,
                 instantFocus = isFastScrolling || isLoading,
                 focusRequester = slotFocusRequesters[slot],
@@ -1007,7 +1019,7 @@ private fun PreviewVideoCard(
             preview = item,
             deferNetworkLoad = deferNetworkLoad,
             forcePlaceholder = forcePlaceholder,
-            loadDelayMs = slotIndex * 75L,
+            loadDelayMs = slotIndex * 120L,
             modifier = Modifier.fillMaxSize(),
           )
         }

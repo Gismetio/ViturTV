@@ -360,7 +360,8 @@ fun HomeYandexSmartHomePanel(
               when {
                 state.isLoading && visibleDevices.isEmpty() -> "Загрузка…"
                 state.isLoading && visibleDevices.isNotEmpty() -> "Обновление…"
-                state.statusIsError && !state.statusMessage.isNullOrBlank() -> "Ошибка"
+                state.statusIsError && !state.statusMessage.isNullOrBlank() ->
+                  if (visibleDevices.isNotEmpty()) "Нет связи" else "Ошибка"
                 activeCount > 0 -> "Вкл: $activeCount/${visibleDevices.size}"
                 else -> "${visibleDevices.size} устр."
               }

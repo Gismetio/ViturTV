@@ -1106,6 +1106,7 @@ class ExampleRobolectricTest {
         macOsRandomWallpaperCategory = "auto",
         macOsRandomWallpaperPools = emptyMap(),
         weatherCity = LauncherDefaults.DEFAULT_WEATHER_CITY,
+        cachedWeatherUpdatedMs = 987654L,
         autoplayVideoPreviews = true,
         showTrailers = true,
         randomCarouselVideos = true,
@@ -1128,7 +1129,8 @@ class ExampleRobolectricTest {
 
     val loaded = cache.read()
     assertNotNull(loaded)
-    assertEquals("https://example.com/list.m3u", loaded!!.cachedCameraSourceUrl)
+    assertEquals(987654L, loaded!!.cachedWeatherUpdatedMs)
+    assertEquals("https://example.com/list.m3u", loaded.cachedCameraSourceUrl)
     assertEquals(1, loaded.cachedCameraPlaylist.size)
     assertEquals("Двор", loaded.cachedCameraPlaylist[0].title)
     assertEquals(123456L, loaded.cachedCameraLastProbeMs)
@@ -1140,5 +1142,164 @@ class ExampleRobolectricTest {
     assertEquals(75, loaded.cachedYandexDevices[0].brightnessPercent)
     assertEquals(1, loaded.cachedYandexScenarios.size)
     assertEquals("12:34", loaded.cachedYandexUpdatedLabel)
+  }
+
+  @Test
+  fun `cold start skips duplicate camera probe when cached playlist is fresh`() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val cache = com.example.data.StartupSnapshotCache(app)
+    val freshTs = System.currentTimeMillis()
+    cache.write(
+      com.example.data.StartupSnapshot(
+        allApps = emptyList(),
+        favoriteIds = LauncherDefaults.DEFAULT_FAVORITE_IDS,
+        hasCustomFavorites = true,
+        hdmiInputs = emptyList(),
+        hdmiOverrides = emptyMap(),
+        appPreviewSources = emptyMap(),
+        themeId = "standard",
+        layoutThemeId = "standard",
+        macOsWallpaperMode = "static",
+        macOsStaticWallpaperId = "midnight",
+        macOsLiveWallpaperId = "aurora",
+        macOsRandomWallpaperCategory = "auto",
+        macOsRandomWallpaperPools = emptyMap(),
+        weatherCity = LauncherDefaults.DEFAULT_WEATHER_CITY,
+        autoplayVideoPreviews = true,
+        showTrailers = true,
+        randomCarouselVideos = true,
+        maxPreviews = 15,
+        showWeatherTab = true,
+        disableCamera = false,
+        cameraInsteadOfCarousel = true,
+        yandexInsteadOfCarousel = false,
+        cachedCameraSourceUrl = LauncherDefaults.DEFAULT_CAMERA_URL,
+        cachedCameraPlaylist =
+          listOf(
+            com.example.model.CameraEntry(
+              id = "cam-fresh",
+              title = "Подъезд",
+              streamUrl = "https://example.com/live.m3u8",
+            )
+          ),
+        cachedCameraActiveIndex = 0,
+        cachedCameraLastProbeMs = freshTs,
+      )
+    )
+
+    val vm = createViewModel(app)
+    val initial = vm.uiState.value
+    assertEquals(1, initial.cameraPlaylist.size)
+    assertEquals("Подъезд", initial.activeCameraEntry?.title)
+    assertEquals(0, vm.cameraProbeDispatchCount.get())
+
+    vm.probeCameraStream(force = false)
+    vm.probeCameraStream(force = false)
+    assertEquals(0, vm.cameraProbeDispatchCount.get())
+  }
+
+  @Test
+  fun `volume hold guard rejects stale backward CEC readbacks and accepts forward or settled values`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val vm = createViewModel(app)
+
+      // Raising volume (+1) from optimistic 47% -> reject stale 40% during active hold window
+      assertFalse(
+        vm.shouldAcceptVolumeReadback(
+          reportedPercent = 40,
+          currentPercent = 47,
+          holdDirection = 1,
+          holdUntilMs = 2_000L,
+          nowMs = 1_500L,
+        )
+      )
+      // Accept forward or equal update while raising
+      assertTrue(
+        vm.shouldAcceptVolumeReadback(
+          reportedPercent = 53,
+          currentPercent = 47,
+          holdDirection = 1,
+          holdUntilMs = 2_000L,
+          nowMs = 1_500L,
+        )
+      )
+
+      // Lowering volume (-1) from optimistic 33% -> reject stale 40% during active hold window
+      assertFalse(
+        vm.shouldAcceptVolumeReadback(
+          reportedPercent = 40,
+          currentPercent = 33,
+          holdDirection = -1,
+          holdUntilMs = 2_000L,
+          nowMs = 1_500L,
+        )
+      )
+      // Accept lower update while lowering
+      assertTrue(
+        vm.shouldAcceptVolumeReadback(
+          reportedPercent = 27,
+          currentPercent = 33,
+          holdDirection = -1,
+          holdUntilMs = 2_000L,
+          nowMs = 1_500L,
+        )
+      )
+
+      // After hold window expires, accept actual hardware settled state even if different
+      assertTrue(
+        vm.shouldAcceptVolumeReadback(
+          reportedPercent = 40,
+          currentPercent = 47,
+          holdDirection = 1,
+          holdUntilMs = 2_000L,
+          nowMs = 2_050L,
+        )
+      )
+    }
+
+  @Test
+  fun `readMemoryPreviewsFast hits in-memory cache without disk fallback once populated`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val repo = TvAppRepository(app)
+    repo.clearPreviewCache()
+    val testApp =
+      AppItem(
+        id = "pkg:com.test.memfast",
+        title = "MemFast",
+        packageName = "com.test.memfast",
+        isInstalled = true,
+      )
+    // Empty before hydration
+    assertNull(repo.readMemoryPreviewsFast(testApp, null, 10, showTrailers = true))
+
+    val diskCache = com.example.data.CarouselDiskCache(app)
+    diskCache.write(
+      cacheKey = "${testApp.id}:__default__:st_true",
+      sources = listOf(PreviewSourceOption.ALL),
+      effectiveSourceId = PreviewSourceOption.ID_ALL,
+      items =
+        listOf(
+          com.example.model.PreviewItem(
+            id = "mem_1",
+            appId = testApp.id,
+            title = "Из памяти",
+            subtitle = "MemFast",
+            accentStartHex = 0xFF102030,
+            accentEndHex = 0xFF203040,
+          )
+        ),
+    )
+
+    // Hydrate from disk into RAM cache
+    val fromDisk = repo.readCachedPreviewsFast(testApp, null, 10, showTrailers = true)
+    assertNotNull(fromDisk)
+
+    // Now delete disk cache to prove readMemoryPreviewsFast reads strictly from RAM
+    diskCache.clearAll()
+    val fromMemoryOnly = repo.readMemoryPreviewsFast(testApp, null, 10, showTrailers = true)
+    assertNotNull(fromMemoryOnly)
+    assertEquals("Из памяти", fromMemoryOnly!!.third.first().title)
+    repo.clearPreviewCache()
   }
 }

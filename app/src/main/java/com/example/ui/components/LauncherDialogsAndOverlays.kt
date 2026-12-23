@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -1150,8 +1151,12 @@ fun SettingsDialog(
           .heightIn(max = 560.dp)
           .testTag("settings_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = Color(0xFF121722),
-      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+      color = if (isMacOs) Color(0xFF121722) else colors.surfaceElevated,
+      border =
+        BorderStroke(
+          1.dp,
+          if (isMacOs) Color.White.copy(alpha = 0.16f) else colors.glowAccent.copy(alpha = 0.34f),
+        ),
     ) {
       Column(
         modifier =
@@ -1165,14 +1170,34 @@ fun SettingsDialog(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = "Настройки Vitur TV",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.headlineMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+          Row(
             modifier = Modifier.weight(1f),
-          )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(40.dp)
+                  .clip(CircleShape)
+                  .background(colors.glowAccent.copy(alpha = 0.16f))
+                  .border(1.dp, colors.glowAccent.copy(alpha = 0.4f), CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = null,
+                tint = colors.glowAccent,
+                modifier = Modifier.size(21.dp),
+              )
+            }
+            Text(
+              text = "Настройки Vitur TV",
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.headlineMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
 
         SettingToggleRow(
@@ -3727,6 +3752,7 @@ internal fun PreviewCountChip(
   Surface(
     modifier =
       modifier
+        .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
           val s = baseScale + (1.05f - baseScale) * focusProgressState.value
           scaleX = s

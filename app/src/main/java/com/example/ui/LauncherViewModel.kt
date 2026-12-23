@@ -326,6 +326,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (initialCachedCameraPlaylist.isNotEmpty()) initialSettings.cameraUrl else ""
   private var lastCameraProbeTimeMs: Long =
     if (initialCachedCameraPlaylist.isNotEmpty()) (initialSnapshot?.cachedCameraLastProbeMs ?: 0L) else 0L
+  private var lastCameraProbeAttemptUrl: String = ""
+  @VisibleForTesting internal val cameraProbeDispatchCount = AtomicInteger(0)
+  private var lastWeatherFetchMs: Long = initialSnapshot?.cachedWeatherUpdatedMs ?: 0L
   private var lastFallbackCameraResolution: StreamResolution? = null
   private val phasedBootStarted = AtomicBoolean(false)
   private val yandexPollingStarted = AtomicBoolean(false)
@@ -351,6 +354,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val pendingTapDirection = AtomicInteger(0)
   private val lastVolumeDispatchMs = AtomicLong(0L)
   private val lastVolumeAckMs = AtomicLong(0L)
+  private val activeVolumeHoldDirection = AtomicInteger(0)
+  private val volumeHoldUntilMs = AtomicLong(0L)
+  private val optimisticVolumeIndex = AtomicInteger(-1)
+  private val volumeRepeatStepCounter = AtomicInteger(0)
   @Volatile private var cachedMaxMusicVolume: Int = 15
   @Volatile private var cachedHdmiAudioOutput: Boolean = false
   @Volatile private var lastAudioRouteCheckMs: Long = 0L
@@ -762,12 +769,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         val currentWeather = weather.value
         val weatherCity = s3.weatherCity
-        val needWeatherFetch =
-          !currentWeather.isLive || !currentWeather.city.equals(weatherCity, ignoreCase = true)
-        if (needWeatherFetch) {
+        val weatherAgeMs = System.currentTimeMillis() - lastWeatherFetchMs
+        val isCachedWeatherFresh =
+          currentWeather.isLive &&
+            currentWeather.city.equals(weatherCity, ignoreCase = true) &&
+            lastWeatherFetchMs > 0L &&
+            weatherAgeMs in 0L until (20L * 60_000L)
+        if (!isCachedWeatherFresh) {
           val fetched = appRepo.fetchWeather(weatherCity)
           if (fetched.isLive || !weather.value.isLive) {
             weather.value = fetched
+            if (fetched.isLive) {
+              lastWeatherFetchMs = System.currentTimeMillis()
+            }
             scheduleSnapshotPersist()
           }
         }
@@ -798,16 +812,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (initialSnapshot != null) {
           refreshAppsAndInputs(deferHeavyScan = false)
         }
-        delay(1_200L)
-        if (needWeatherFetch.not()) {
-          val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
-          if (fetched.isLive) {
-            weather.value = fetched
-            scheduleSnapshotPersist()
-          }
+        // Gently pre-warm already disk-cached top-3 covers for Favorite apps into RAM
+        // so switching Favorites renders Frame 0 thumbnails with zero decode stutter.
+        launch(Dispatchers.IO) {
+          delay(1_400L)
+          warmCachedFavoriteCoversInBackground(appCtx)
         }
+        delay(1_200L)
         checkGithubUpdateOnStartup()
       }
+  }
+
+  private suspend fun warmCachedFavoriteCoversInBackground(appCtx: Context) {
+    val s = settingsFlow.value
+    val appsById = allApps.value.associateBy { it.id }
+    val favApps = s.favoriteIds.mapNotNull { appsById[it] }.take(12)
+    if (favApps.isEmpty()) return
+    for (fav in favApps) {
+      if (fav.isCamera || fav.id == settledAppId.value) continue
+      while (focusLoadJob?.isActive == true) {
+        delay(350L)
+      }
+      val cached =
+        appRepo.readCachedPreviewsFast(
+          app = fav,
+          requestedSourceId = s.appPreviewSources[fav.id],
+          maxCount = 6,
+          showTrailers = s.showTrailers,
+          randomVideos = false,
+        ) ?: continue
+      for (preview in cached.third.take(3)) {
+        if (focusLoadJob?.isActive == true) break
+        val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: continue
+        if (ViturImageLoader.getCachedPreviewImageBitmap(appCtx, url) != null) continue
+        ViturImageLoader.loadPreviewImageBitmap(appCtx, url, diskCacheOnly = true)
+        delay(160L)
+      }
+    }
   }
 
   private fun registerTvInputCallback() {
@@ -863,6 +904,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
         if (fetched.isLive || !weather.value.isLive) {
           weather.value = fetched
+          if (fetched.isLive) {
+            lastWeatherFetchMs = System.currentTimeMillis()
+          }
           scheduleSnapshotPersist()
         }
       }
@@ -959,20 +1003,53 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     return hasHdmiAudio
   }
 
-  private fun readSystemVolumePercentNow(): Int? {
+  private fun percentForVolumeIndex(index: Int, maxVolume: Int): Int =
+    if (maxVolume > 0) ((index.toFloat() / maxVolume.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+    else 50
+
+  @VisibleForTesting
+  internal fun shouldAcceptVolumeReadback(
+    reportedPercent: Int,
+    currentPercent: Int,
+    holdDirection: Int,
+    holdUntilMs: Long,
+    nowMs: Long,
+  ): Boolean {
+    if (holdDirection != 0 && nowMs < holdUntilMs) {
+      if (holdDirection > 0 && reportedPercent < currentPercent) return false
+      if (holdDirection < 0 && reportedPercent > currentPercent) return false
+    }
+    return true
+  }
+
+  private fun readSystemVolumeIndexAndPercentNow(): Pair<Int, Int>? {
     val am = audioManager ?: return null
     val max = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15)
     if (max > 0) cachedMaxMusicVolume = max
-    val cur = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(10)
-    return if (max > 0) ((cur.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 50
+    val cur = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(10).coerceIn(0, max.coerceAtLeast(1))
+    return cur to percentForVolumeIndex(cur, max)
   }
+
+  private fun readSystemVolumePercentNow(): Int? = readSystemVolumeIndexAndPercentNow()?.second
 
   private fun updateSystemVolume() {
     if (audioManager == null) return
     viewModelScope.launch(Dispatchers.IO) {
       refreshHdmiAudioOutputState()
-      val percent = readSystemVolumePercentNow() ?: return@launch
-      systemVolume.value = percent
+      val (curIdx, percent) = readSystemVolumeIndexAndPercentNow() ?: return@launch
+      val now = SystemClock.uptimeMillis()
+      if (
+        shouldAcceptVolumeReadback(
+          reportedPercent = percent,
+          currentPercent = systemVolume.value,
+          holdDirection = activeVolumeHoldDirection.get(),
+          holdUntilMs = volumeHoldUntilMs.get(),
+          nowMs = now,
+        )
+      ) {
+        optimisticVolumeIndex.set(curIdx)
+        systemVolume.value = percent
+      }
     }
   }
 
@@ -987,22 +1064,46 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           if (streamType != AudioManager.STREAM_MUSIC) return
 
           val now = SystemClock.uptimeMillis()
-          lastVolumeAckMs.set(now)
-          val wasAwaiting = awaitingVolumeAck.getAndSet(false)
-
           val reportedIndex = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1) ?: -1
-          val max = cachedMaxMusicVolume
-          if (reportedIndex >= 0 && max > 0) {
-            systemVolume.value = ((reportedIndex.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+          val max = cachedMaxMusicVolume.coerceAtLeast(1)
+          val reportedPercent =
+            if (reportedIndex >= 0) percentForVolumeIndex(reportedIndex.coerceIn(0, max), max) else null
+
+          val holdDir = activeVolumeHoldDirection.get()
+          val holdUntil = volumeHoldUntilMs.get()
+          val accepted =
+            if (reportedPercent != null) {
+              shouldAcceptVolumeReadback(
+                reportedPercent = reportedPercent,
+                currentPercent = systemVolume.value,
+                holdDirection = holdDir,
+                holdUntilMs = holdUntil,
+                nowMs = now,
+              )
+            } else {
+              true
+            }
+
+          if (reportedPercent != null) {
+            if (accepted) {
+              optimisticVolumeIndex.set(reportedIndex.coerceIn(0, max))
+              systemVolume.value = reportedPercent
+            }
           } else {
             updateSystemVolume()
           }
 
-          // If a single deliberate follow-up tap was queued while waiting for the soundbar ACK, fire it now
-          if (wasAwaiting) {
-            val queuedDir = pendingTapDirection.getAndSet(0)
-            if (queuedDir != 0) {
-              dispatchSingleVolumeStep(queuedDir)
+          // Ignore stale out-of-order CEC broadcasts when deciding if the latest step was ACKed
+          val isEarlyStaleBroadcast =
+            !accepted && cachedHdmiAudioOutput && (now - lastVolumeDispatchMs.get() < 120L)
+          if (!isEarlyStaleBroadcast) {
+            lastVolumeAckMs.set(now)
+            val wasAwaiting = awaitingVolumeAck.getAndSet(false)
+            if (wasAwaiting) {
+              val queuedDir = pendingTapDirection.getAndSet(0)
+              if (queuedDir != 0) {
+                dispatchSingleVolumeStep(queuedDir, showSystemUi = true)
+              }
             }
           }
         }
@@ -1019,12 +1120,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val dirSign = if (deltaPercent >= 0) 1 else -1
     val now = SystemClock.uptimeMillis()
     val isHdmiArc = cachedHdmiAudioOutput
-    val ackTimeoutMs = if (isHdmiArc) 300L else 90L
+    val prevDir = activeVolumeHoldDirection.getAndSet(dirSign)
+    if (!isRepeat || prevDir != dirSign) {
+      volumeRepeatStepCounter.set(0)
+    }
+    volumeHoldUntilMs.set(now + if (isHdmiArc) 820L else 300L)
+
+    val ackTimeoutMs = if (isHdmiArc) 260L else 80L
     val minStepIntervalMs =
       if (isHdmiArc) {
-        if (isRepeat) 260L else 180L
+        if (isRepeat) 210L else 135L
       } else {
-        if (isRepeat) 85L else 45L
+        if (isRepeat) 80L else 35L
       }
 
     // Expire stale ACK wait if the soundbar doesn't report status back (e.g. at 0%/100% or CEC-only bar)
@@ -1032,9 +1139,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       awaitingVolumeAck.set(false)
     }
 
+    val waitForAck = isHdmiArc && awaitingVolumeAck.get()
     val busy =
       isVolumeDispatchInFlight.get() ||
-        awaitingVolumeAck.get() ||
+        waitForAck ||
         (now - lastVolumeDispatchMs.get() < minStepIntervalMs)
 
     if (busy) {
@@ -1047,20 +1155,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     pendingTapDirection.set(0)
-    dispatchSingleVolumeStep(dirSign)
+    val showSystemUi = !isRepeat || (volumeRepeatStepCounter.incrementAndGet() % 3 == 0)
+    dispatchSingleVolumeStep(dirSign, showSystemUi = showSystemUi)
   }
 
-  private fun dispatchSingleVolumeStep(dirSign: Int) {
+  private fun dispatchSingleVolumeStep(dirSign: Int, showSystemUi: Boolean = true) {
     val am = audioManager ?: return
     if (!isVolumeDispatchInFlight.compareAndSet(false, true)) return
 
     val now = SystemClock.uptimeMillis()
     lastVolumeDispatchMs.set(now)
-    awaitingVolumeAck.set(true)
+    awaitingVolumeAck.set(cachedHdmiAudioOutput)
 
     val direction = if (dirSign > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-    val stepPercent = (100f / cachedMaxMusicVolume.coerceAtLeast(10)).roundToInt().coerceIn(2, 10)
-    systemVolume.value = (systemVolume.value + dirSign * stepPercent).coerceIn(0, 100)
+    val max = cachedMaxMusicVolume.coerceAtLeast(1)
+    val currentOptimistic = optimisticVolumeIndex.get()
+    val baseIdx =
+      if (currentOptimistic in 0..max && now < volumeHoldUntilMs.get()) {
+        currentOptimistic
+      } else {
+        ((systemVolume.value / 100f) * max).roundToInt().coerceIn(0, max)
+      }
+    val nextIdx = (baseIdx + dirSign).coerceIn(0, max)
+    optimisticVolumeIndex.set(nextIdx)
+    systemVolume.value = percentForVolumeIndex(nextIdx, max)
 
     val token = volumeSessionToken.get()
     volumeSyncJob?.cancel()
@@ -1069,22 +1187,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         try {
           val isHdmiArc = refreshHdmiAudioOutputState()
           if (volumeSessionToken.get() != token) return@launch
+          val flags = if (showSystemUi) AudioManager.FLAG_SHOW_UI else 0
           runCatching {
-            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, flags)
           }
-          // Do NOT read back getStreamVolume 2ms after dispatch on HDMI ARC — the soundbar replies via
-          // CEC <Report Audio Status> 150-300ms later; reading immediately snaps the pill bar backwards!
+          // Do NOT read back getStreamVolume immediately on HDMI ARC — the soundbar replies via
+          // CEC <Report Audio Status> 150-450ms later; reading immediately snaps the pill bar backwards!
           if (!isHdmiArc && volumeSessionToken.get() == token) {
-            readSystemVolumePercentNow()?.let { actual ->
-              systemVolume.value = actual
+            readSystemVolumeIndexAndPercentNow()?.let { (actualIdx, actualPct) ->
+              if (
+                shouldAcceptVolumeReadback(
+                  reportedPercent = actualPct,
+                  currentPercent = systemVolume.value,
+                  holdDirection = activeVolumeHoldDirection.get(),
+                  holdUntilMs = volumeHoldUntilMs.get(),
+                  nowMs = SystemClock.uptimeMillis(),
+                )
+              ) {
+                optimisticVolumeIndex.set(actualIdx)
+                systemVolume.value = actualPct
+              }
             }
           }
         } finally {
           isVolumeDispatchInFlight.set(false)
         }
 
-        // Schedule a fallback settle sync in case the soundbar doesn't emit VOLUME_CHANGED_ACTION
-        val settleDelay = if (cachedHdmiAudioOutput) 340L else 120L
+        // Schedule a fallback settle sync after input goes quiet or soundbar finishes CEC reply
+        val settleDelay = if (cachedHdmiAudioOutput) 540L else 180L
         volumeSyncJob?.cancel()
         volumeSyncJob =
           viewModelScope.launch(Dispatchers.IO) {
@@ -1093,10 +1223,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               awaitingVolumeAck.set(false)
               val queuedDir = pendingTapDirection.getAndSet(0)
               if (queuedDir != 0) {
-                dispatchSingleVolumeStep(queuedDir)
+                dispatchSingleVolumeStep(queuedDir, showSystemUi = true)
               } else if (!isVolumeDispatchInFlight.get()) {
-                readSystemVolumePercentNow()?.let { actual ->
-                  systemVolume.value = actual
+                activeVolumeHoldDirection.set(0)
+                readSystemVolumeIndexAndPercentNow()?.let { (actualIdx, actualPct) ->
+                  optimisticVolumeIndex.set(actualIdx)
+                  systemVolume.value = actualPct
                 }
               }
             }
@@ -1108,17 +1240,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val token = volumeSessionToken.incrementAndGet()
     pendingTapDirection.set(0)
     awaitingVolumeAck.set(false)
+    volumeRepeatStepCounter.set(0)
     volumeAdjustJob?.cancel()
     volumeAdjustJob = null
     volumeSyncJob?.cancel()
-    // Re-sync actual soundbar/system volume briefly after exit so the pill stays accurate
+    val settleWaitMs = if (cachedHdmiAudioOutput) 620L else 200L
+    volumeHoldUntilMs.set(SystemClock.uptimeMillis() + settleWaitMs)
+    // Keep monotonic protection active until the soundbar's final CEC reply lands, then reconcile
     volumeSyncJob =
       viewModelScope.launch(Dispatchers.IO) {
-        delay(260L)
+        delay(settleWaitMs)
         if (volumeSessionToken.get() == token && !isVolumeDispatchInFlight.get()) {
+          activeVolumeHoldDirection.set(0)
           refreshHdmiAudioOutputState(force = true)
-          readSystemVolumePercentNow()?.let { actual ->
-            systemVolume.value = actual
+          readSystemVolumeIndexAndPercentNow()?.let { (actualIdx, actualPct) ->
+            optimisticVolumeIndex.set(actualIdx)
+            systemVolume.value = actualPct
           }
         }
       }
@@ -1130,8 +1267,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       runCatching {
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
       }
-      readSystemVolumePercentNow()?.let { actual ->
-        systemVolume.value = actual
+      readSystemVolumeIndexAndPercentNow()?.let { (actualIdx, actualPct) ->
+        optimisticVolumeIndex.set(actualIdx)
+        systemVolume.value = actualPct
       }
     }
   }
@@ -1227,6 +1365,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             yandexInsteadOfCarousel = s.yandexInsteadOfCarousel,
             lastSettledAppId = settledAppId.value ?: focusedAppId.value,
             weather = weather.value.takeIf { it.isLive },
+            cachedWeatherUpdatedMs = lastWeatherFetchMs,
             cachedGithubBuild = cachedGithubBuild.value ?: s.cachedGithubBuild,
             lastTotalRamMb = systemMonitorState.value.snapshot.totalRamMb,
             lastAvailRamMb = systemMonitorState.value.snapshot.availRamMb,
@@ -1446,6 +1585,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           val sameCity = weather.value.city.equals(city, ignoreCase = true)
           if (fetched.isLive || !sameCity || !weather.value.isLive) {
             weather.value = fetched
+            if (fetched.isLive) {
+              lastWeatherFetchMs = System.currentTimeMillis()
+            }
             scheduleSnapshotPersist()
           }
         }
@@ -1695,8 +1837,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     focusLoadJob?.cancel()
     focusLoadJob =
       viewModelScope.launch {
-        // Wait 250ms before switching preview carousel / instantiating Camera ExoPlayer while browsing dock
-        if (!immediate) delay(250L)
+        // Wait 340ms before switching preview carousel / instantiating Camera ExoPlayer while browsing dock
+        if (!immediate) delay(340L)
         if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
         settledAppId.value = app.id
         focusedPreviewId.value = null
@@ -1710,6 +1852,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
           // Cancel any previous app's background preload immediately so IO/CPU stays quiet during swap
           carouselPreloadJob?.cancel()
+          val currentSettings = settingsFlow.value
+          val requested = currentSettings.appPreviewSources[app.id]
+          // Zero-IO RAM fast-path for already-visited apps: avoid skeletonJob and IO hop completely
+          val memHit =
+            appRepo.readMemoryPreviewsFast(
+              app = app,
+              requestedSourceId = requested,
+              maxCount = currentSettings.maxPreviews,
+              showTrailers = currentSettings.showTrailers,
+              randomVideos = currentSettings.randomCarouselVideos,
+            )
+          if (memHit != null) {
+            activePreviewSources.value = memHit.first
+            activePreviewSourceId.value = memHit.second
+            activePreviews.value = memHit.third
+            isCarouselLoading.value = false
+            scheduleCarouselPreload(memHit.third)
+            return@launch
+          }
           // Keep existing card rectangles mounted while loading so focus stays locked and cards swap in place
           val skeletonJob =
             launch {
@@ -1718,8 +1879,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 isCarouselLoading.value = true
               }
             }
-          val currentSettings = settingsFlow.value
-          val requested = currentSettings.appPreviewSources[app.id]
           val loaded =
             try {
               appRepo.loadPreviewsForApp(
@@ -1906,9 +2065,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         current.kind != StreamKind.PROBING &&
         current.kind != StreamKind.ERROR
 
-    if (!force && isFreshPlaylist) {
+    val isProbeInFlight = probeJob?.isActive == true && lastCameraProbeAttemptUrl == url
+    if (!force && (isFreshPlaylist || isProbeInFlight)) {
       return
     }
+    lastCameraProbeAttemptUrl = url
+    cameraProbeDispatchCount.incrementAndGet()
     probeJob?.cancel()
     probeJob =
       viewModelScope.launch {
@@ -2836,16 +2998,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 devices = mergedDevices,
                 scenarios = snap.scenarios,
                 selectedRoomId = validRoom,
+                statusMessage = null,
+                statusIsError = false,
                 lastUpdatedLabel = yandexSmartHomeService.currentTimeLabel(),
               )
             scheduleSnapshotPersist()
           }
           .onFailure { err ->
+            val current = yandexSmartHomeState.value
             if (!silent) {
               yandexSmartHomeState.value =
-                yandexSmartHomeState.value.copy(
+                current.copy(
                   isLoading = false,
                   statusMessage = err.message ?: "Не удалось обновить список устройств",
+                  statusIsError = true,
+                )
+            } else if (current.devices.isNotEmpty()) {
+              // Keep cached cards visible and show a quiet offline pill until the next successful sync
+              yandexSmartHomeState.value =
+                current.copy(
+                  isLoading = false,
+                  statusMessage = err.message ?: "Нет связи",
                   statusIsError = true,
                 )
             }

@@ -63,8 +63,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import coil.ImageLoader
-import coil.compose.AsyncImage
-import coil.decode.DataSource
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
@@ -118,9 +116,9 @@ internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
 
 object ViturImageLoader {
   @Volatile private var instance: ImageLoader? = null
-  // Holds up to 48 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~5.5 MB max)
-  // so flipping between Camera hero and Favorites or scrolling forward/back draws synchronously with zero eviction flicker.
-  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(48)
+  // Holds up to 64 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~7.3 MB max)
+  // so flipping between Favorite apps, Camera hero, and scrolling draws synchronously with zero FPS drop.
+  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(64)
 
   fun get(context: Context): ImageLoader {
     instance?.let { return it }
@@ -176,7 +174,11 @@ object ViturImageLoader {
 
   internal fun carouselMemoryCacheKey(url: String): String = "carousel_320x180_$url"
 
-  internal fun buildPreviewImageRequest(context: Context, url: String): ImageRequest =
+  internal fun buildPreviewImageRequest(
+    context: Context,
+    url: String,
+    diskCacheOnly: Boolean = false,
+  ): ImageRequest =
     ImageRequest.Builder(context.applicationContext)
       .data(url)
       .memoryCacheKey(carouselMemoryCacheKey(url))
@@ -185,6 +187,7 @@ object ViturImageLoader {
       .scale(Scale.FILL)
       .precision(Precision.EXACT)
       .bitmapConfig(Bitmap.Config.RGB_565)
+      .networkCachePolicy(if (diskCacheOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
       .diskCachePolicy(CachePolicy.ENABLED)
       .memoryCachePolicy(CachePolicy.ENABLED)
       .crossfade(false)
@@ -212,16 +215,38 @@ object ViturImageLoader {
     return entry?.bitmap?.takeIf { !it.isRecycled }
   }
 
-  internal suspend fun preloadSinglePreviewImage(context: Context, preview: PreviewItem) {
-    val primary = preview.imageUrl?.takeIf { it.isNotBlank() } ?: return
-    if (getCachedPreviewImageBitmap(context, primary) != null) return
-    withContext(Dispatchers.IO) {
+  internal suspend fun loadPreviewImageBitmap(
+    context: Context,
+    url: String?,
+    diskCacheOnly: Boolean = false,
+  ): ImageBitmap? {
+    if (url.isNullOrBlank()) return null
+    getCachedPreviewImageBitmap(context, url)?.let { return it }
+    return withContext(Dispatchers.IO) {
+      getCachedPreviewImageBitmap(context, url)?.let { return@withContext it }
       runCatching {
-        val result = get(context).execute(buildPreviewImageRequest(context, primary))
+        val result = get(context).execute(buildPreviewImageRequest(context, url, diskCacheOnly))
         val bmp = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-        putPreviewBitmap(primary, bmp)
-      }
+        if (bmp != null && !bmp.isRecycled) {
+          val imgBmp = bmp.asImageBitmap()
+          if (previewImageBitmapCache.get(url) == null) {
+            previewImageBitmapCache.put(url, imgBmp)
+          }
+          previewImageBitmapCache.get(url) ?: imgBmp
+        } else {
+          null
+        }
+      }.getOrNull()
     }
+  }
+
+  internal suspend fun preloadSinglePreviewImage(
+    context: Context,
+    preview: PreviewItem,
+    diskCacheOnly: Boolean = false,
+  ) {
+    val primary = preview.imageUrl?.takeIf { it.isNotBlank() } ?: return
+    loadPreviewImageBitmap(context, primary, diskCacheOnly = diskCacheOnly)
   }
 
   /**
@@ -965,6 +990,39 @@ fun PreviewCardBackdrop(
     }
   }
 
+  val shouldLoadAsync =
+    cachedImageBitmap == null &&
+      activeUrl != null &&
+      !deferNetworkLoad &&
+      !forcePlaceholder &&
+      delayGateOpen
+
+  val asyncLoadedBitmap by produceState<ImageBitmap?>(
+    initialValue = null,
+    key1 = activeUrl,
+    key2 = shouldLoadAsync,
+  ) {
+    if (!shouldLoadAsync || activeUrl == null) {
+      value = null
+      return@produceState
+    }
+    val loaded = ViturImageLoader.loadPreviewImageBitmap(context, activeUrl)
+    if (loaded != null) {
+      value = loaded
+    } else {
+      val cur = activeUrl
+      if (!triedHttpsUpgrade && !useFallback && cur.startsWith("http://", ignoreCase = true)) {
+        triedHttpsUpgrade = true
+      } else if (!useFallback && !normalizedFallback.isNullOrBlank() && normalizedFallback != cur) {
+        useFallback = true
+      } else {
+        allFailed = true
+      }
+    }
+  }
+
+  val resolvedBitmap = cachedImageBitmap ?: asyncLoadedBitmap
+
   val fallbackBrush =
     remember(preview.accentStartHex, preview.accentEndHex, colors.cardGradientStart, colors.cardGradientEnd) {
       if (preview.accentStartHex == 0xFF0F294A && preview.accentEndHex == 0xFF1E3A8A) {
@@ -976,48 +1034,20 @@ fun PreviewCardBackdrop(
 
   Box(
     modifier =
-      if (cachedImageBitmap != null) modifier else modifier.background(colors.surfaceGlass)
+      if (resolvedBitmap != null) modifier else modifier.background(colors.surfaceGlass)
   ) {
-    if (cachedImageBitmap != null) {
-      // Synchronous frame-0 draw directly from pinned RAM cache with zero AsyncImage flicker or allocation
+    if (resolvedBitmap != null) {
+      // Synchronous frame-0 or single-decode ImageBitmap draw with zero AsyncImage painter overhead
       Image(
-        bitmap = cachedImageBitmap,
+        bitmap = resolvedBitmap,
         contentDescription = preview.title,
         contentScale = ContentScale.Crop,
         filterQuality = FilterQuality.Low,
         modifier = Modifier.fillMaxSize(),
       )
-    } else if (activeUrl != null && (deferNetworkLoad || forcePlaceholder || !delayGateOpen)) {
-      // Clean silent card gradient instead of firing 3 simultaneous uncached decodes on the same frame
-      Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
     } else if (activeUrl != null) {
-      val imageLoader = remember(context) { ViturImageLoader.get(context) }
-      val imageRequest =
-        remember(activeUrl, context) {
-          ViturImageLoader.buildPreviewImageRequest(context, activeUrl)
-        }
-      AsyncImage(
-        model = imageRequest,
-        imageLoader = imageLoader,
-        contentDescription = preview.title,
-        contentScale = ContentScale.Crop,
-        filterQuality = FilterQuality.Low,
-        onSuccess = { state ->
-          val bmp = (state.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-          ViturImageLoader.putPreviewBitmap(activeUrl, bmp)
-        },
-        onError = {
-          val cur = activeUrl
-          if (!triedHttpsUpgrade && !useFallback && cur != null && cur.startsWith("http://", ignoreCase = true)) {
-            triedHttpsUpgrade = true
-          } else if (!useFallback && !normalizedFallback.isNullOrBlank() && normalizedFallback != cur) {
-            useFallback = true
-          } else {
-            allFailed = true
-          }
-        },
-        modifier = Modifier.fillMaxSize(),
-      )
+      // Clean silent card gradient while settling or loading off-thread
+      Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
     } else {
       Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
       Canvas(modifier = Modifier.fillMaxSize()) {

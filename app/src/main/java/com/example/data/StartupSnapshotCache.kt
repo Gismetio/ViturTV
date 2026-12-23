@@ -38,6 +38,7 @@ data class StartupSnapshot(
   val yandexInsteadOfCarousel: Boolean = false,
   val lastSettledAppId: String? = null,
   val weather: WeatherInfo? = null,
+  val cachedWeatherUpdatedMs: Long = 0L,
   val cachedGithubBuild: Int? = null,
   val lastTotalRamMb: Long = 0L,
   val lastAvailRamMb: Long = 0L,
@@ -293,6 +294,7 @@ class StartupSnapshotCache(context: Context) {
           yandexInsteadOfCarousel = root.optBoolean("yandexInsteadOfCarousel", false),
           lastSettledAppId = root.optString("lastSettledAppId").takeIf { it.isNotBlank() },
           weather = weather,
+          cachedWeatherUpdatedMs = root.optLong("cachedWeatherUpdatedMs", 0L).coerceAtLeast(0L),
           cachedGithubBuild = ghBuild,
           lastTotalRamMb = root.optLong("lastTotalRamMb", 0L).coerceAtLeast(0L),
           lastAvailRamMb = root.optLong("lastAvailRamMb", 0L).coerceAtLeast(0L),
@@ -472,6 +474,9 @@ class StartupSnapshotCache(context: Context) {
           put("yandexInsteadOfCarousel", snapshot.yandexInsteadOfCarousel)
           if (!snapshot.lastSettledAppId.isNullOrBlank()) {
             put("lastSettledAppId", snapshot.lastSettledAppId)
+          }
+          if (snapshot.cachedWeatherUpdatedMs > 0L) {
+            put("cachedWeatherUpdatedMs", snapshot.cachedWeatherUpdatedMs)
           }
           snapshot.weather?.let { w ->
             put(
