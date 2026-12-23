@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,11 +110,34 @@ fun WallpaperDialog(
       MacOsRandomWallpaperCategory.fromId(currentRandomCategoryId)
     }
   var galleryCategory by remember { mutableStateOf<MacOsRandomWallpaperCategory?>(null) }
+  var pendingRestoreCategory by remember { mutableStateOf<MacOsRandomWallpaperCategory?>(null) }
+  var didInitialFocus by remember { mutableStateOf(false) }
   val initialFocus = remember { FocusRequester() }
+  val categoryFocusRequesters =
+    remember { MacOsRandomWallpaperCategory.entries.associateWith { FocusRequester() } }
+  val dialogScrollState = rememberScrollState()
 
-  LaunchedEffect(Unit) {
-    delay(80L)
-    runCatching { initialFocus.requestFocus() }
+  LaunchedEffect(galleryCategory) {
+    if (galleryCategory != null) return@LaunchedEffect
+    val restoreCat = pendingRestoreCategory
+    if (restoreCat != null) {
+      val requester = categoryFocusRequesters[restoreCat]
+      if (requester != null) {
+        repeat(8) { attempt ->
+          withFrameNanos {}
+          if (attempt > 0) delay(35L)
+          if (runCatching { requester.requestFocus() }.isSuccess) {
+            pendingRestoreCategory = null
+            return@LaunchedEffect
+          }
+        }
+      }
+      pendingRestoreCategory = null
+    } else if (!didInitialFocus) {
+      didInitialFocus = true
+      delay(80L)
+      runCatching { initialFocus.requestFocus() }
+    }
   }
 
   val activeGallery = galleryCategory
@@ -131,7 +155,10 @@ fun WallpaperDialog(
       onSaveAutoSelections = { updatedByCat ->
         onSaveAutoCategorySelections(updatedByCat)
       },
-      onDismiss = { galleryCategory = null },
+      onDismiss = {
+        pendingRestoreCategory = activeGallery
+        galleryCategory = null
+      },
     )
     return
   }
@@ -153,7 +180,7 @@ fun WallpaperDialog(
       Column(
         modifier =
           Modifier.fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(dialogScrollState)
             .padding(horizontal = 24.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
@@ -316,7 +343,10 @@ fun WallpaperDialog(
                     allowLongHoldGallery = true,
                     onClick = { onSelectRandomCategory(category.id) },
                     onLongHoldOpenGallery = { galleryCategory = category },
-                    modifier = Modifier.weight(1f).testTag("wallpaper_random_category_${category.id}"),
+                    modifier =
+                      Modifier.weight(1f)
+                        .focusRequester(categoryFocusRequesters.getValue(category))
+                        .testTag("wallpaper_random_category_${category.id}"),
                   )
                 }
               }

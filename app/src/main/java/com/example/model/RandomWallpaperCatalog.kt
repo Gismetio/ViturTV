@@ -298,16 +298,29 @@ object RandomWallpaperCatalog {
     val globallySeen = LinkedHashSet<String>()
     val result = LinkedHashMap<MacOsRandomWallpaperCategory, List<String>>()
     for (cat in MacOsRandomWallpaperCategory.contentCategories) {
-      val source = customPools[cat.id]?.takeIf { it.isNotEmpty() } ?: defaultUrlsForCategory(cat)
-      val deduped =
-        source
-          .asSequence()
-          .map { it.trim() }
-          .filter { it.isNotEmpty() && globallySeen.add(it) }
-          .toList()
+      val defaults = defaultUrlsForCategory(cat)
+      val source = customPools[cat.id]?.takeIf { it.isNotEmpty() } ?: defaults
+      val deduped = ArrayList<String>(PHOTOS_PER_CATEGORY)
+      for (raw in source) {
+        val url = raw.trim()
+        if (url.isNotEmpty() && globallySeen.add(url)) {
+          deduped.add(url)
+        }
+      }
+      // If a user previously refreshed when the pool cap was smaller than 40,
+      // top up the saved pool with unused built-in 4K wallpapers to reach PHOTOS_PER_CATEGORY.
+      if (deduped.size < PHOTOS_PER_CATEGORY) {
+        for (raw in defaults) {
+          if (deduped.size >= PHOTOS_PER_CATEGORY) break
+          val url = raw.trim()
+          if (url.isNotEmpty() && globallySeen.add(url)) {
+            deduped.add(url)
+          }
+        }
+      }
       result[cat] =
         deduped.ifEmpty {
-          defaultUrlsForCategory(cat).filter { globallySeen.add(it) }
+          defaults.filter { globallySeen.add(it) }
         }
     }
     return result

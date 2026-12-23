@@ -74,6 +74,13 @@ import com.example.model.VideoStreamTelemetry
 import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.delay
 
+private class VideoLoadTracker(
+  var loadedUrl: String? = null,
+  var loadedForceHls: Boolean = false,
+  var loadedLoop: Boolean = false,
+  var readyNotified: Boolean = false,
+)
+
 @OptIn(UnstableApi::class)
 @Composable
 fun Media3VideoBox(
@@ -87,18 +94,26 @@ fun Media3VideoBox(
   resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
+  switchDebounceMs: Long = 0L,
   onPlaybackReady: () -> Unit = {},
   onPlaybackError: (String) -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val latestVideoUrl by rememberUpdatedState(videoUrl)
+  val latestForceHls by rememberUpdatedState(forceHlsMimeType)
   val latestAutoPlay by rememberUpdatedState(autoPlay)
   val latestIsPaused by rememberUpdatedState(isPaused)
   val latestEnableTelemetry by rememberUpdatedState(enableTelemetry)
+  val latestOnPlaybackReady by rememberUpdatedState(onPlaybackReady)
+  val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
+  val latestOnTelemetryUpdated by rememberUpdatedState(onTelemetryUpdated)
 
+  // Keep a single ExoPlayer alive across URL changes so switching cameras never tears down
+  // MediaCodec / loader threads on the main thread.
   val exoPlayer =
-    remember(context, videoUrl) {
+    remember(context) {
       val httpFactory =
         DefaultHttpDataSource.Factory()
           .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
@@ -118,6 +133,14 @@ fun Media3VideoBox(
         .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
         .build()
     }
+  val loadTracker = remember(exoPlayer) { VideoLoadTracker() }
+
+  fun notifyReadyIfCurrent() {
+    if (loadTracker.loadedUrl == latestVideoUrl && !loadTracker.readyNotified) {
+      loadTracker.readyNotified = true
+      latestOnPlaybackReady()
+    }
+  }
 
   fun pushTelemetry(sizeOverride: VideoSize? = null) {
     if (!latestEnableTelemetry) return
@@ -129,7 +152,7 @@ fun Media3VideoBox(
     val fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f
     val bitrate = vf?.bitrate?.takeIf { it > 0 } ?: 0
     val codec = mapMimeToCodecLabel(vf?.sampleMimeType)
-    val protocol = if (forceHlsMimeType) "HLS • M3U8" else "Прямой поток"
+    val protocol = if (latestForceHls) "HLS • M3U8" else "Прямой поток"
     val dropped = exoPlayer.videoDecoderCounters?.droppedBufferCount ?: 0
     val playbackLabel =
       when (exoPlayer.playbackState) {
@@ -138,7 +161,7 @@ fun Media3VideoBox(
         Player.STATE_ENDED -> "Завершён"
         else -> "Подключение…"
       }
-    onTelemetryUpdated(
+    latestOnTelemetryUpdated(
       VideoStreamTelemetry(
         width = w,
         height = h,
@@ -160,21 +183,47 @@ fun Media3VideoBox(
   }
 
   LaunchedEffect(exoPlayer, videoUrl, forceHlsMimeType, loop) {
+    val alreadyLoadedSame =
+      loadTracker.loadedUrl == videoUrl &&
+        loadTracker.loadedForceHls == forceHlsMimeType &&
+        loadTracker.loadedLoop == loop
+    if (alreadyLoadedSame) {
+      exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
+      if (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+        notifyReadyIfCurrent()
+      }
+      return@LaunchedEffect
+    }
+
+    val isSwitch = loadTracker.loadedUrl != null
+    if (isSwitch && switchDebounceMs > 0L) {
+      // Pause current decode immediately during fast scrubbing and only prepare once settled.
+      exoPlayer.playWhenReady = false
+      delay(switchDebounceMs)
+    }
+
+    loadTracker.loadedUrl = videoUrl
+    loadTracker.loadedForceHls = forceHlsMimeType
+    loadTracker.loadedLoop = loop
+    loadTracker.readyNotified = false
+
     val itemBuilder = MediaItem.Builder().setUri(videoUrl)
     if (forceHlsMimeType) {
       itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
     }
     exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     exoPlayer.volume = if (muted) 0f else 1f
-    exoPlayer.playWhenReady = autoPlay && !isPaused
-    exoPlayer.setMediaItem(itemBuilder.build())
+    exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
+    exoPlayer.setMediaItem(itemBuilder.build(), /* resetPosition = */ true)
     exoPlayer.prepare()
   }
 
   LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
 
   LaunchedEffect(exoPlayer, autoPlay, isPaused) {
-    exoPlayer.playWhenReady = autoPlay && !isPaused
+    if (loadTracker.loadedUrl == videoUrl) {
+      exoPlayer.playWhenReady = autoPlay && !isPaused
+    }
   }
 
   LaunchedEffect(exoPlayer, videoUrl, enableTelemetry, isPaused) {
@@ -188,34 +237,26 @@ fun Media3VideoBox(
   }
 
   DisposableEffect(exoPlayer, lifecycleOwner) {
-    var readyNotified = false
-    fun notifyReady() {
-      if (!readyNotified) {
-        readyNotified = true
-        onPlaybackReady()
-      }
-    }
-
     val listener =
       object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
           if (playbackState == Player.STATE_READY) {
             pushTelemetry()
             if (exoPlayer.isPlaying) {
-              notifyReady()
+              notifyReadyIfCurrent()
             }
           }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
           if (isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
-            notifyReady()
+            notifyReadyIfCurrent()
             pushTelemetry()
           }
         }
 
         override fun onRenderedFirstFrame() {
-          notifyReady()
+          notifyReadyIfCurrent()
           pushTelemetry()
         }
 
@@ -224,7 +265,9 @@ fun Media3VideoBox(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-          onPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
+          if (loadTracker.loadedUrl == latestVideoUrl) {
+            latestOnPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
+          }
         }
       }
     val lifecycleObserver = LifecycleEventObserver { _, event ->
@@ -396,6 +439,7 @@ fun CameraStreamSurface(
   useTextureView: Boolean = false,
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
+  switchDebounceMs: Long = 0L,
   onTokenRefreshNeeded: () -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
   onError: (String) -> Unit = {},
@@ -403,7 +447,7 @@ fun CameraStreamSurface(
   var exoError by remember(resolution.url, resolution.kind, reloadNonce) {
     mutableStateOf<String?>(null)
   }
-  var autoRefreshCount by remember(reloadNonce) { mutableIntStateOf(0) }
+  var autoRefreshCount by remember(resolution.url, reloadNonce) { mutableIntStateOf(0) }
   var webLoading by remember(resolution.url, resolution.kind, reloadNonce) { mutableStateOf(true) }
 
   val colors = ViturTheme.colors
@@ -437,6 +481,7 @@ fun CameraStreamSurface(
           useTextureView = useTextureView,
           isPaused = isPaused,
           enableTelemetry = enableTelemetry,
+          switchDebounceMs = switchDebounceMs,
           modifier = Modifier.fillMaxSize(),
           onPlaybackReady = {
             ready = true

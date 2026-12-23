@@ -97,4 +97,21 @@ class ExampleUnitTest {
       RandomWallpaperCatalog.thumbnailUrl("https://images.unsplash.com/photo-1?auto=format&fit=crop&w=3840&h=2160&q=85"),
     )
   }
+
+  @Test
+  fun legacyShortCustomPoolsTopUpToFortyUniquePhotos() {
+    val legacyPools =
+      MacOsRandomWallpaperCategory.contentCategories.associate { cat ->
+        cat.id to (1..20).map { idx -> "https://example.com/${cat.id}-$idx.jpg" }
+      }
+    val normalized = RandomWallpaperCatalog.normalizedPools(legacyPools)
+    val allUrls = normalized.values.flatten()
+    assertEquals(160, allUrls.size)
+    assertEquals(allUrls.size, allUrls.toSet().size)
+    for (cat in MacOsRandomWallpaperCategory.contentCategories) {
+      val list = normalized[cat]!!
+      assertEquals(40, list.size)
+      assertTrue(list.take(20).containsAll(legacyPools[cat.id]!!))
+    }
+  }
 }

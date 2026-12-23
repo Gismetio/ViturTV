@@ -1162,6 +1162,7 @@ fun CameraPreviewHero(
           useTextureView = true,
           isPaused = pauseStream,
           enableTelemetry = false,
+          switchDebounceMs = 110L,
           onTokenRefreshNeeded = onRetry,
           modifier = Modifier.fillMaxSize(),
         )

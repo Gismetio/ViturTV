@@ -108,30 +108,31 @@ internal fun HeroPageIndicatorDots(
     horizontalArrangement = Arrangement.spacedBy(if (compactDots) 5.dp else 7.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    val baseDotSize = if (compactDots) 8.dp else 10.dp
+    val inactiveScale = if (compactDots) 0.75f else 0.8f
     repeat(pageCount) { index ->
       val isActive = index == activePage
       val dotColor by
         animateColorAsState(
           targetValue =
             if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
           label = "hero_dot_color_$index",
         )
-      val dotSize by
-        animateDpAsState(
-          targetValue =
-            when {
-              isActive && compactDots -> 8.dp
-              isActive -> 10.dp
-              compactDots -> 6.dp
-              else -> 8.dp
-            },
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "hero_dot_size_$index",
+      val dotScaleState =
+        animateFloatAsState(
+          targetValue = if (isActive) 1f else inactiveScale,
+          animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+          label = "hero_dot_scale_$index",
         )
       Box(
         modifier =
-          Modifier.size(dotSize)
+          Modifier.size(baseDotSize)
+            .graphicsLayer {
+              val s = dotScaleState.value
+              scaleX = s
+              scaleY = s
+            }
             .clip(CircleShape)
             .background(dotColor)
             .then(
