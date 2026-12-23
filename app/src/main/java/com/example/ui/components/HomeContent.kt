@@ -1020,6 +1020,7 @@ fun HomeDashboardContent(
   var pendingCarouselFocusAfterLoad by remember { mutableStateOf(false) }
   var pendingSourceMenuFocus by remember { mutableStateOf(false) }
   val rightCardFocusRequester = remember { FocusRequester() }
+  val cameraHeroFocusRequester = remember { FocusRequester() }
   var rightCardFocused by remember { mutableStateOf(false) }
   var heroGroupState by remember { mutableStateOf(HeroGroupState.CAMERA_FOCUSED) }
   var rightHeroPage by remember { mutableIntStateOf(0) }
@@ -1148,6 +1149,7 @@ fun HomeDashboardContent(
       allowCarouselBridgeFocus = false
       pendingCarouselFocusAfterLoad = false
       if (latestHasPinnedCameraHero) {
+        runCatching { cameraHeroFocusRequester.requestFocus() }
         heroGroupState = HeroGroupState.CAMERA_FOCUSED
         enterCarouselTick++
       } else {
@@ -1162,6 +1164,7 @@ fun HomeDashboardContent(
       if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
         when (latestHeroGroupState) {
           HeroGroupState.INNER_CONTROL -> {
+            runCatching { cameraHeroFocusRequester.requestFocus() }
             heroGroupState = HeroGroupState.CAMERA_FOCUSED
             enterCarouselTick++
           }
@@ -1172,6 +1175,7 @@ fun HomeDashboardContent(
             if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
               rightHeroPage = 0
             } else if (latestHasPinnedCameraHero) {
+              runCatching { cameraHeroFocusRequester.requestFocus() }
               heroGroupState = HeroGroupState.CAMERA_FOCUSED
               enterCarouselTick++
             } else {
@@ -1982,6 +1986,7 @@ fun HomeDashboardContent(
             onNavigateLeftToCamera =
               if (isCameraMode) {
                 {
+                  runCatching { cameraHeroFocusRequester.requestFocus() }
                   heroGroupState = HeroGroupState.CAMERA_FOCUSED
                   dockFocusRef.zone = HomeFocusZone.CAROUSEL
                   enterCarouselTick++
@@ -1995,6 +2000,7 @@ fun HomeDashboardContent(
               if (hasYandexPage && rightHeroPage == 1) {
                 rightHeroPage = 0
               } else if (isCameraMode) {
+                runCatching { cameraHeroFocusRequester.requestFocus() }
                 heroGroupState = HeroGroupState.CAMERA_FOCUSED
                 dockFocusRef.zone = HomeFocusZone.CAROUSEL
                 enterCarouselTick++
@@ -2124,6 +2130,7 @@ fun HomeDashboardContent(
                         dockFocusRef.zone = HomeFocusZone.CAROUSEL
                         rightCardFocusTick++
                       },
+                      focusRequester = cameraHeroFocusRequester,
                       modifier = Modifier.fillMaxSize(),
                     )
                   }
@@ -2187,6 +2194,7 @@ fun HomeDashboardContent(
                         dockFocusRef.zone = HomeFocusZone.CAROUSEL
                         rightCardFocusTick++
                       },
+                      focusRequester = cameraHeroFocusRequester,
                       modifier = Modifier.fillMaxSize(),
                     )
                   }

@@ -357,7 +357,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
   val hostActivity = context as? MainActivity
 
-  val anyDialogOpen =
+  val anySettingsDialogOpen =
     state.isSettingsOpen ||
       state.isCameraSettingsOpen ||
       state.isCameraSelectionOpen ||
@@ -371,8 +371,9 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.diagnostics.isOpen ||
       state.yandexSmartHome.isOpen ||
       isScreensaverSettingsOpen ||
-      isScreensaverActive ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
+
+  val anyDialogOpen = anySettingsDialogOpen || isScreensaverActive
 
   DisposableEffect(hostActivity, isScreensaverActive) {
     hostActivity?.isScreensaverCurrentlyVisible = isScreensaverActive
@@ -431,8 +432,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     }
   }
 
-  LaunchedEffect(anyDialogOpen, isSettingsMenuOpen) {
-    if (anyDialogOpen) {
+  LaunchedEffect(anySettingsDialogOpen, isSettingsMenuOpen) {
+    if (anySettingsDialogOpen) {
       wasSettingsDialogOpen = true
     } else if (wasSettingsDialogOpen && !isSettingsMenuOpen) {
       wasSettingsDialogOpen = false

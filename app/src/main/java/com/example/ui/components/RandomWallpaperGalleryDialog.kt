@@ -323,13 +323,15 @@ fun RandomWallpaperGalleryDialog(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            WallpaperHoldRefreshButton(
-              isRefreshing = isRefreshing,
-              onRefreshConfirmed = { onRefreshCategory(activeCategory.id) },
-              label = "Обновить (5с)",
-              compact = true,
-              modifier = Modifier.testTag("wallpaper_gallery_refresh_${activeCategory.id}"),
-            )
+            if (!isAutoMode) {
+              WallpaperHoldRefreshButton(
+                isRefreshing = isRefreshing,
+                onRefreshConfirmed = { onRefreshCategory(activeCategory.id) },
+                label = "Обновить (5с)",
+                compact = true,
+                modifier = Modifier.testTag("wallpaper_gallery_refresh_${activeCategory.id}"),
+              )
+            }
             GalleryCompactActionButton(
               icon = Icons.Rounded.DoneAll,
               label = "Все",
@@ -499,16 +501,20 @@ fun RandomWallpaperGalleryDialog(
                 selected = isActiveCat,
                 onClick = {
                   if (activeAutoCategory != cat) {
+                    allowGridBridgeFocus = true
+                    runCatching { gridBridgeFocusRequester.requestFocus() }
+                    pendingFocusSlot = 0
                     activeAutoCategory = cat
+                    currentPage = 0
+                    focusRequestTick++
                   }
                 },
                 modifier =
                   Modifier.focusRequester(categoryRequesters[idx])
                     .onPreviewKeyEvent { keyEvent ->
                       if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionUp) {
-                        val lastIdx = pageEntries.lastIndex
-                        if (lastIdx >= 0) {
-                          runCatching { tileRequesters[lastIdx].requestFocus() }
+                        if (pageEntries.isNotEmpty()) {
+                          runCatching { tileRequesters[0].requestFocus() }
                         }
                         true
                       } else {

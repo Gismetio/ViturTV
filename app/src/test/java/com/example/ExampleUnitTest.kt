@@ -42,13 +42,13 @@ class ExampleUnitTest {
     val pools = RandomWallpaperCatalog.normalizedPools()
     val allUrls = pools.values.flatten()
     assertEquals(4, pools.size)
-    assertEquals(120, allUrls.size)
+    assertEquals(160, allUrls.size)
     assertEquals(allUrls.size, allUrls.toSet().size)
     for (cat in MacOsRandomWallpaperCategory.contentCategories) {
       val list = pools[cat]!!
-      assertEquals(30, list.size)
-      val page1 = list.subList(0, 15).toSet()
-      val page2 = list.subList(15, 30).toSet()
+      assertEquals(40, list.size)
+      val page1 = list.subList(0, 20).toSet()
+      val page2 = list.subList(20, 40).toSet()
       assertTrue(page1.intersect(page2).isEmpty())
     }
   }
@@ -69,12 +69,12 @@ class ExampleUnitTest {
           ),
       )
 
-    // 1 from NATURE + 2 from SPACE + 30 from ABSTRACT + 30 from CARS = 63 distinct wallpapers
-    assertEquals(63, autoPlaylist.size)
+    // 1 from NATURE + 2 from SPACE + 40 from ABSTRACT + 40 from CARS = 83 distinct wallpapers
+    assertEquals(83, autoPlaylist.size)
     assertEquals(autoPlaylist.size, autoPlaylist.toSet().size)
-    val pages = autoPlaylist.chunked(15)
+    val pages = autoPlaylist.chunked(20)
     assertEquals(5, pages.size)
-    assertTrue(pages.all { it.size <= 15 })
+    assertTrue(pages.all { it.size <= 20 })
     assertTrue(autoPlaylist.contains(naturePick))
     assertFalse(autoPlaylist.contains(pools[MacOsRandomWallpaperCategory.NATURE]!![1]))
     assertTrue(autoPlaylist.containsAll(spacePick))

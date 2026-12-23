@@ -79,7 +79,7 @@ object RandomWallpaperCatalog {
   private val WALLHAVEN_FULL_REGEX =
     Regex("""^https://w\.wallhaven\.cc/full/([^/]+)/wallhaven-([^.?]+)\.[a-zA-Z0-9]+(?:\?.*)?$""")
 
-  const val PHOTOS_PER_CATEGORY: Int = 30
+  const val PHOTOS_PER_CATEGORY: Int = 40
 
   fun thumbnailUrl(fullUrl: String): String {
     if (fullUrl.contains(SUFFIX_4K)) {
@@ -100,7 +100,7 @@ object RandomWallpaperCatalog {
     return fullUrl
   }
 
-  // Mostly dark/moody forests, twilight and night mountains, plus scenic landscape shots (30 unique).
+  // Mostly dark/moody forests, twilight and night mountains, plus scenic landscape shots (40 unique).
   private val natureUrls: List<String> =
     listOf(
       "https://images.unsplash.com/photo-1519681393784-d120267933ba$SUFFIX_4K",
@@ -133,6 +133,16 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1518173946687-a4c8892bbd9f$SUFFIX_4K",
       "https://images.unsplash.com/photo-1465146344425-f00d5f5c8f07$SUFFIX_4K",
       "https://images.unsplash.com/photo-1483728642387-6c3bdd6c93e5$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1506748686214-e9df14d4d9d0$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1501785888041-af3ef285b470$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1511884642898-4c92249e20b6$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1506408117482-b60ae52a2480$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1557474295-8fbaa04b4fee$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1441861256423-eea295e53fe2$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1739638783938-89ccffbd7957$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1726480192181-83ad4f2310ad$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1642785555474-eff67db1cdb0$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1495647296065-31e878586023$SUFFIX_4K",
     )
 
   private val spaceUrls: List<String> =
@@ -167,9 +177,19 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1614728894747-a83421e2b9c9$SUFFIX_4K",
       "https://images.unsplash.com/photo-1614732414444-096e5f1122d5$SUFFIX_4K",
       "https://images.unsplash.com/photo-1614728263952-84ea256f9679$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1566345984367-fa2ba5cedc17$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1677357623576-7c8aab08da22$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1504333638930-c8787321eee0$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1766329710745-21f110fa2d62$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1743710426934-89887ca897d8$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1761851399330-ad05101ded44$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1767188789455-90e503ee3a4b$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1747277832101-bdba36d527b0$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1771885124792-119a9daa556b$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1778793576394-852bfefff4da$SUFFIX_4K",
     )
 
-  // Curated 4K dark abstract 3D, fluid waves, neon & atmospheric gradients (30 unique).
+  // Curated 4K dark abstract 3D, fluid waves, neon & atmospheric gradients (40 unique).
   private val abstractUrls: List<String> =
     listOf(
       "https://images.unsplash.com/photo-1557683316-973673baf926$SUFFIX_4K",
@@ -202,9 +222,19 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1550859492-d5da9d8e45f3$SUFFIX_4K",
       "https://images.unsplash.com/photo-1508739826987-b79cd8b7daa9$SUFFIX_4K",
       "https://images.unsplash.com/photo-1541701494587-cb58502866ab$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1634648852208-fc7e55a15751$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1668455199701-284281127a87$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1698847626251-efac0f7517cc$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1646548851235-0321e69f812f$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1744646366936-874cf4a39b96$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1752624906994-d94727d34c9b$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1758843417734-f4710410e185$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1759441219530-89fef5ff3fcb$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1773982417805-fef047dce498$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1773982417789-c87b7824e4f3$SUFFIX_4K",
     )
 
-  // Curated 4K dark-style sports cars, supercars & luxury automotive photography (30 unique).
+  // Curated 4K dark-style sports cars, supercars & luxury automotive photography (40 unique).
   private val carsUrls: List<String> =
     listOf(
       "https://images.unsplash.com/photo-1503376780353-7e6692767b70$SUFFIX_4K",
@@ -237,6 +267,16 @@ object RandomWallpaperCatalog {
       "https://images.unsplash.com/photo-1603584173870-7f23fdae1b7a$SUFFIX_4K",
       "https://images.unsplash.com/photo-1605559424843-9e4c228bf1c2$SUFFIX_4K",
       "https://images.unsplash.com/photo-1580274455191-1c62238fa333$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1617654112368-307921291f42$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1602200059552-39ed78989991$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1661198550180-2ba17bfe108c$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1619434597821-3095e908efc1$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1567808291548-fc3ee04dbcf0$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1569820214949-a6eeed6fc713$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1580446632971-9c9755741304$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1708516893277-232fb2bfb198$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1732624697571-e877b2b4f5ba$SUFFIX_4K",
+      "https://images.unsplash.com/photo-1749214487016-6911b7a543ee$SUFFIX_4K",
     )
 
   private fun defaultUrlsForCategory(category: MacOsRandomWallpaperCategory): List<String> =
@@ -419,7 +459,7 @@ object RandomWallpaperRefreshService {
       }
     }
 
-    // General Wallhaven landscape fallback pages if still under 30
+    // General Wallhaven landscape fallback pages if still under 40
     if (collected.size < perCategoryCount) {
       val primaryQuery = queries.lastOrNull() ?: cat.id
       val encodedQ = URLEncoder.encode(primaryQuery, "UTF-8")

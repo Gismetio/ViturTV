@@ -1421,6 +1421,7 @@ fun MacOsHomeContent(
     var holdingGroupBridgeFocus by remember { mutableStateOf(false) }
     var rightCardFocused by remember { mutableStateOf(false) }
     val rightCardFocusRequester = remember { FocusRequester() }
+    val cameraHeroFocusRequester = remember { FocusRequester() }
 
     val showSpecialHeroNow =
       hasPinnedSpecialHeroInit && heroGroupState != HeroGroupState.APP_PREVIEW
@@ -1536,6 +1537,7 @@ fun MacOsHomeContent(
         rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
         focusedZone = ThemedZone.PREVIEW
         if (latestHasPinnedCameraHero) {
+          runCatching { cameraHeroFocusRequester.requestFocus() }
           heroGroupState = HeroGroupState.CAMERA_FOCUSED
           cameraEnterTick.intValue++
         } else {
@@ -1632,6 +1634,7 @@ fun MacOsHomeContent(
         if (latestHasPinnedSpecialHero) {
           when (latestHeroGroupState) {
             HeroGroupState.INNER_CONTROL -> {
+              runCatching { cameraHeroFocusRequester.requestFocus() }
               heroGroupState = HeroGroupState.CAMERA_FOCUSED
               cameraEnterTick.intValue++
             }
@@ -1642,6 +1645,7 @@ fun MacOsHomeContent(
               if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
                 rightHeroPage = 0
               } else if (latestHasPinnedCameraHero) {
+                runCatching { cameraHeroFocusRequester.requestFocus() }
                 heroGroupState = HeroGroupState.CAMERA_FOCUSED
                 cameraEnterTick.intValue++
               } else {
@@ -2028,6 +2032,7 @@ fun MacOsHomeContent(
             onNavigateLeftToCamera =
               if (hasPinnedCameraHero) {
                 {
+                  runCatching { cameraHeroFocusRequester.requestFocus() }
                   heroGroupState = HeroGroupState.CAMERA_FOCUSED
                   focusedZone = ThemedZone.PREVIEW
                   cameraEnterTick.intValue++
@@ -2041,6 +2046,7 @@ fun MacOsHomeContent(
               if (hasYandexPage && rightHeroPage == 1) {
                 rightHeroPage = 0
               } else if (hasPinnedCameraHero) {
+                runCatching { cameraHeroFocusRequester.requestFocus() }
                 heroGroupState = HeroGroupState.CAMERA_FOCUSED
                 focusedZone = ThemedZone.PREVIEW
                 cameraEnterTick.intValue++
@@ -2178,6 +2184,7 @@ fun MacOsHomeContent(
                         focusedZone = ThemedZone.PREVIEW
                         rightCardFocusTick++
                       },
+                      focusRequester = cameraHeroFocusRequester,
                       modifier = Modifier.fillMaxSize(),
                     )
                   }
@@ -2237,6 +2244,7 @@ fun MacOsHomeContent(
                         focusedZone = ThemedZone.PREVIEW
                         rightCardFocusTick++
                       },
+                      focusRequester = cameraHeroFocusRequester,
                       modifier = Modifier.fillMaxSize(),
                     )
                   }

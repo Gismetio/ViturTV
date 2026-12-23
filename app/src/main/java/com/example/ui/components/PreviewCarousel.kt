@@ -853,6 +853,7 @@ fun CameraPreviewHero(
   onEnterInnerControl: (() -> Unit)? = null,
   onExitInnerControl: (() -> Unit)? = null,
   onExitCameraFocus: (() -> Unit)? = null,
+  focusRequester: FocusRequester? = null,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
@@ -864,7 +865,8 @@ fun CameraPreviewHero(
   var heroHasFocus by remember { mutableStateOf(false) }
   var lastHandledEnterTick by remember { mutableIntStateOf(enterCarouselTick) }
   var lastHandledRestoreTick by remember { mutableIntStateOf(restoreCarouselTick) }
-  val cameraCardFocusRequester = remember { FocusRequester() }
+  val localFocusRequester = remember { FocusRequester() }
+  val cameraCardFocusRequester = focusRequester ?: localFocusRequester
   var cameraFocusGainedTimestamp by remember { mutableLongStateOf(0L) }
   var innerEnteredTimestamp by remember { mutableLongStateOf(0L) }
   val noCamerasSelected = hasCustomCameraSelection && selectedCameraCount == 0
@@ -949,9 +951,9 @@ fun CameraPreviewHero(
     }
     if (enterCarouselTick > lastHandledEnterTick || (isCameraFocused && !innerActive)) {
       if (enterCarouselTick > lastHandledEnterTick) lastHandledEnterTick = enterCarouselTick
-      repeat(5) { attempt ->
+      if (runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+      repeat(5) {
         withFrameNanos {}
-        if (attempt == 0) withFrameNanos {}
         val ok = runCatching { cameraCardFocusRequester.requestFocus() }.isSuccess
         if (ok) return@LaunchedEffect
         delay(40L)
