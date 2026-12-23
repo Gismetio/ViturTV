@@ -1302,4 +1302,42 @@ class ExampleRobolectricTest {
     assertEquals("Из памяти", fromMemoryOnly!!.third.first().title)
     repo.clearPreviewCache()
   }
+
+  @Test
+  fun `daylight fallback provides numeric sunrise sunset and duration when missing`() {
+    val blankDay =
+      com.example.model.WeatherDayPoint(
+        dayName = "Сегодня",
+        date = "23 дек",
+        tempMax = 2,
+        tempMin = -3,
+        condition = "Облачно",
+        pop = 15,
+        sunrise = "",
+        sunset = "",
+      )
+    val (sunrise, sunset) = com.example.ui.components.resolveDaylightInfo(blankDay, 0)
+    assertTrue(Regex("""\d{2}:\d{2}""").matches(sunrise))
+    assertTrue(Regex("""\d{2}:\d{2}""").matches(sunset))
+    val duration = com.example.ui.components.formatDaylightDuration(sunrise, sunset)
+    assertNotNull(duration)
+    assertTrue(duration!!.contains("ч"))
+
+    // Preserves explicit API values when already present
+    val apiDay = blankDay.copy(sunrise = "08:40", sunset = "17:15")
+    val (apiRise, apiSet) = com.example.ui.components.resolveDaylightInfo(apiDay, 0)
+    assertEquals("08:40", apiRise)
+    assertEquals("17:15", apiSet)
+    assertEquals("8 ч 35 м", com.example.ui.components.formatDaylightDuration(apiRise, apiSet))
+  }
+
+  @Test
+  fun `hdmi arc volume repeat interval prevents cec command stacking`() {
+    val arcRepeatMs = LauncherViewModel.computeVolumeStepIntervalMs(isHdmiArc = true, isRepeat = true)
+    val arcTimeoutMs = LauncherViewModel.computeVolumeAckTimeoutMs(isHdmiArc = true)
+    val tvRepeatMs = LauncherViewModel.computeVolumeStepIntervalMs(isHdmiArc = false, isRepeat = true)
+    assertTrue(arcRepeatMs >= 320L)
+    assertTrue(arcTimeoutMs >= 420L)
+    assertTrue(tvRepeatMs < arcRepeatMs)
+  }
 }

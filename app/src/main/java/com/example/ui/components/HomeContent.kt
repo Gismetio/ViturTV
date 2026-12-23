@@ -277,7 +277,6 @@ private data class SettingsMenuEntry(
   val testTag: String,
   val icon: ImageVector,
   val label: String,
-  val subtitle: String? = null,
   val dividerBefore: Boolean = false,
   val hasSubmenu: Boolean = false,
   val onClick: () -> Unit,
@@ -290,7 +289,7 @@ private enum class SettingsSubmenu {
 }
 
 /**
- * Zero-PopupWindow, zero-shadow, single-index Settings menu overlay with nested submenus.
+ * Zero-PopupWindow, zero-shadow, single-index Settings menu overlay matching CarouselSourceMenuOverlay.
  * Avoids MediaTek/Amlogic 4K TV SurfaceFlinger PopupWindow shadow stalls (30 FPS → locked 60 FPS).
  */
 @Composable
@@ -332,7 +331,9 @@ fun SettingsMenuOverlay(
   }
 
   val colors = ViturTheme.colors
-  val isMacOs = LocalViturLayoutTheme.current.isMacOsStyle
+  val layoutTheme = LocalViturLayoutTheme.current
+  val isMacOs = layoutTheme.isMacOsStyle
+  val isPsStyle = layoutTheme.isPlayStationStyle
   val entries =
     remember(
       currentSubmenu,
@@ -355,14 +356,12 @@ fun SettingsMenuOverlay(
               testTag = "menu_app_settings",
               icon = Icons.Rounded.Settings,
               label = "Настройка Vitur",
-              subtitle = "FPS, звук навигации и ТВ-каналы",
               onClick = onOpenSettings,
             ),
             SettingsMenuEntry(
               testTag = "menu_functions",
               icon = Icons.Rounded.Apps,
               label = "Функции",
-              subtitle = "Камера, погода, карусель, умный дом",
               hasSubmenu = true,
               onClick = { openSubmenu(SettingsSubmenu.FUNCTIONS, 1) },
             ),
@@ -370,7 +369,6 @@ fun SettingsMenuOverlay(
               testTag = "menu_appearance_group",
               icon = Icons.Rounded.Palette,
               label = "Оформление",
-              subtitle = "Темы, обои и цветовые акценты",
               hasSubmenu = true,
               onClick = { openSubmenu(SettingsSubmenu.APPEARANCE, 2) },
             ),
@@ -378,14 +376,12 @@ fun SettingsMenuOverlay(
               testTag = "menu_android_settings",
               icon = Icons.Rounded.Tv,
               label = "Настройки Андроид",
-              subtitle = "Системные параметры ТВ",
               onClick = onOpenSystemSettings,
             ),
             SettingsMenuEntry(
               testTag = "menu_about_app",
               icon = Icons.Rounded.Info,
               label = "О приложении",
-              subtitle = "Версия сборки и обновления",
               dividerBefore = true,
               onClick = onOpenAbout,
             ),
@@ -396,35 +392,30 @@ fun SettingsMenuOverlay(
               testTag = "menu_camera_settings",
               icon = Icons.Rounded.Videocam,
               label = "Камера",
-              subtitle = "Потоки и режим отображения",
               onClick = onOpenCameraSettings,
             ),
             SettingsMenuEntry(
               testTag = "menu_weather_settings",
               icon = Icons.Rounded.WbSunny,
               label = "Погода",
-              subtitle = "Город и анимация виджета",
               onClick = onOpenWeatherSettings,
             ),
             SettingsMenuEntry(
               testTag = "menu_screensaver_settings",
               icon = Icons.Rounded.Wallpaper,
               label = "Скринсейвер",
-              subtitle = "Таймер и фоновые сцены",
               onClick = onOpenScreensaverSettings,
             ),
             SettingsMenuEntry(
               testTag = "menu_carousel_settings",
               icon = Icons.Rounded.ViewCarousel,
               label = "Карусель",
-              subtitle = "Количество карточек и видео",
               onClick = onOpenCarouselSettings,
             ),
             SettingsMenuEntry(
               testTag = "menu_yandex_smart_home",
               icon = Icons.Rounded.Home,
               label = "Умный дом Яндекс",
-              subtitle = "Устройства и быстрые сценарии",
               onClick = onOpenYandexSmartHome,
             ),
           )
@@ -434,21 +425,18 @@ fun SettingsMenuOverlay(
               testTag = "menu_themes",
               icon = Icons.Rounded.DashboardCustomize,
               label = "Темы",
-              subtitle = "Компоновка главного экрана",
               onClick = onOpenThemes,
             ),
             SettingsMenuEntry(
               testTag = "menu_wallpaper",
               icon = Icons.Rounded.Wallpaper,
               label = "Обои",
-              subtitle = "Статичные и живые фоны",
               onClick = onOpenWallpaper,
             ),
             SettingsMenuEntry(
               testTag = "menu_appearance",
               icon = Icons.Rounded.Palette,
               label = "Цвета",
-              subtitle = "Акцентная палитра интерфейса",
               onClick = onOpenAppearance,
             ),
           )
@@ -458,39 +446,25 @@ fun SettingsMenuOverlay(
   if (selectedIndex >= entries.size) selectedIndex = 0
   var panelHasFocus by remember { mutableStateOf(false) }
   val panelFocusRequester = remember { FocusRequester() }
-  val panelShape = remember(isMacOs) { RoundedCornerShape(if (isMacOs) 16.dp else 22.dp) }
-  val rowShape = remember(isMacOs) { RoundedCornerShape(if (isMacOs) 10.dp else 14.dp) }
-  val standardPanelBrush =
-    remember(colors.surfaceElevated, colors.backgroundMid) {
-      Brush.verticalGradient(
-        colors = listOf(colors.surfaceElevated, colors.backgroundMid)
-      )
+  val panelShape = remember { RoundedCornerShape(16.dp) }
+  val rowShape = remember { RoundedCornerShape(10.dp) }
+  val panelBg =
+    when {
+      isMacOs -> Color(0xF0141926)
+      isPsStyle -> Color(0xF20D1730)
+      else -> colors.surfaceElevated.copy(alpha = 0.96f)
     }
-  val standardBorderBrush =
-    remember(colors.glowAccent, colors.borderSubtle) {
-      Brush.verticalGradient(
-        colors =
-          listOf(
-            colors.glowAccent.copy(alpha = 0.52f),
-            colors.borderSubtle,
-            colors.borderSubtle.copy(alpha = 0.7f),
-          )
-      )
+  val panelBorder = if (isMacOs || isPsStyle) Color.White.copy(alpha = 0.20f) else colors.borderSubtle
+  val highlightBg =
+    when {
+      isMacOs -> Color(0xFFEEF2F7)
+      isPsStyle -> Color.White.copy(alpha = 0.20f)
+      else -> colors.glowAccent.copy(alpha = 0.28f)
     }
-  val standardHighlightBrush =
-    remember(colors.glowAccent, colors.activePill) {
-      Brush.horizontalGradient(
-        colors =
-          listOf(
-            colors.glowAccent.copy(alpha = 0.28f),
-            colors.activePill.copy(alpha = 0.16f),
-          )
-      )
-    }
-  val highlightBg = if (isMacOs) Color(0xFFEEF2F7) else colors.glowAccent.copy(alpha = 0.28f)
   val activeText = if (isMacOs) Color(0xFF0F172A) else Color.White
-  val idleText = if (isMacOs) Color(0xFFEBEFF5) else colors.textPrimary
-  val idleIcon = if (isMacOs) Color(0xFFD1D9E6) else colors.glowAccent
+  val idleText = if (isMacOs || isPsStyle) Color(0xFFEBEFF5) else colors.textPrimary
+  val accentTint = if (isMacOs) Color(0xFF0284C7) else colors.glowAccent
+  val focusStrokeColor = if (isMacOs || isPsStyle) Color.White else colors.borderFocus
 
   LaunchedEffect(Unit) {
     repeat(3) { attempt ->
@@ -502,10 +476,11 @@ fun SettingsMenuOverlay(
   }
 
   Box(modifier = modifier.fillMaxSize()) {
-    // Transparent scrim to dismiss on outside click (never steals D-pad focus)
+    // Soft backdrop scrim matching CarouselSourceMenuOverlay
     Box(
       modifier =
         Modifier.fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.24f))
           .focusProperties { canFocus = false }
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -514,90 +489,81 @@ fun SettingsMenuOverlay(
           )
     )
 
-    val panelModifier =
-      Modifier.align(Alignment.TopEnd)
-        .padding(top = 56.dp, end = 28.dp)
-        .width(if (isMacOs) 256.dp else 332.dp)
-        .then(
-          if (isMacOs) {
-            Modifier.background(Color(0xFF141926), panelShape)
-              .border(1.dp, Color(0x33FFFFFF), panelShape)
-          } else {
-            Modifier.background(standardPanelBrush, panelShape)
-              .border(1.dp, standardBorderBrush, panelShape)
-          }
-        )
-        .padding(if (isMacOs) 6.dp else 10.dp)
-        .focusRequester(panelFocusRequester)
-        .onFocusChanged { panelHasFocus = it.isFocused }
-        .focusable()
-        .onPreviewKeyEvent { keyEvent ->
-          val k = keyEvent.key
-          val nativeCode = keyEvent.nativeKeyEvent.keyCode
-          if (keyEvent.type != KeyEventType.KeyDown) {
-            val isEnterKey =
-              k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter
-            if (isEnterKey && keyEvent.type == KeyEventType.KeyUp) {
-              val target = pendingEnterTarget
-              pendingEnterTarget = null
-              if (target != null) {
-                if (target.hasSubmenu) {
+    Column(
+      modifier =
+        Modifier.align(Alignment.TopEnd)
+          .padding(top = 56.dp, end = 28.dp)
+          .width(if (isMacOs) 256.dp else 276.dp)
+          .background(panelBg, panelShape)
+          .border(1.dp, panelBorder, panelShape)
+          .padding(6.dp)
+          .focusRequester(panelFocusRequester)
+          .onFocusChanged { panelHasFocus = it.isFocused }
+          .focusable()
+          .onPreviewKeyEvent { keyEvent ->
+            val k = keyEvent.key
+            val nativeCode = keyEvent.nativeKeyEvent.keyCode
+            if (keyEvent.type != KeyEventType.KeyDown) {
+              val isEnterKey =
+                k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter
+              if (isEnterKey && keyEvent.type == KeyEventType.KeyUp) {
+                val target = pendingEnterTarget
+                pendingEnterTarget = null
+                if (target != null) {
+                  if (target.hasSubmenu) {
+                    target.onClick()
+                  } else {
+                    target.onClick()
+                    latestOnDismiss(false)
+                  }
+                }
+                return@onPreviewKeyEvent true
+              }
+              return@onPreviewKeyEvent k == Key.Back ||
+                k == Key.Escape ||
+                nativeCode == AndroidKeyEvent.KEYCODE_BACK
+            }
+            when {
+              k == Key.DirectionDown -> {
+                selectedIndex = (selectedIndex + 1) % entries.size
+                true
+              }
+              k == Key.DirectionUp -> {
+                selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
+                true
+              }
+              k == Key.DirectionRight -> {
+                val target = entries.getOrNull(selectedIndex)
+                if (target != null && target.hasSubmenu) {
                   target.onClick()
+                  true
                 } else {
-                  target.onClick()
-                  latestOnDismiss(false)
+                  false
                 }
               }
-              return@onPreviewKeyEvent true
-            }
-            return@onPreviewKeyEvent k == Key.Back ||
-              k == Key.Escape ||
-              nativeCode == android.view.KeyEvent.KEYCODE_BACK
-          }
-          when {
-            k == Key.DirectionDown -> {
-              selectedIndex = (selectedIndex + 1) % entries.size
-              true
-            }
-            k == Key.DirectionUp -> {
-              selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
-              true
-            }
-            k == Key.DirectionRight -> {
-              val target = entries.getOrNull(selectedIndex)
-              if (target != null && target.hasSubmenu) {
-                target.onClick()
+              k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter -> {
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  pendingEnterTarget = entries.getOrNull(selectedIndex)
+                }
                 true
-              } else {
-                false
               }
-            }
-            k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter -> {
-              if (keyEvent.nativeKeyEvent.repeatCount == 0) {
-                pendingEnterTarget = entries.getOrNull(selectedIndex)
+              k == Key.Back ||
+                k == Key.Escape ||
+                k == Key.DirectionLeft ||
+                nativeCode == AndroidKeyEvent.KEYCODE_BACK ||
+                nativeCode == AndroidKeyEvent.KEYCODE_MENU -> {
+                if (currentSubmenu != SettingsSubmenu.ROOT) {
+                  backToRoot()
+                } else {
+                  latestOnDismiss(true)
+                }
+                true
               }
-              true
+              else -> false
             }
-            k == Key.Back ||
-              k == Key.Escape ||
-              k == Key.DirectionLeft ||
-              nativeCode == android.view.KeyEvent.KEYCODE_BACK ||
-              nativeCode == android.view.KeyEvent.KEYCODE_MENU -> {
-              if (currentSubmenu != SettingsSubmenu.ROOT) {
-                backToRoot()
-              } else {
-                latestOnDismiss(true)
-              }
-              true
-            }
-            else -> false
           }
-        }
-        .testTag("settings_menu_overlay")
-
-    Column(
-      modifier = panelModifier,
-      verticalArrangement = Arrangement.spacedBy(if (isMacOs) 2.dp else 4.dp),
+          .testTag("settings_menu_overlay"),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
       if (currentSubmenu != SettingsSubmenu.ROOT) {
         val headerLabel = if (currentSubmenu == SettingsSubmenu.FUNCTIONS) "Функции" else "Оформление"
@@ -605,115 +571,49 @@ fun SettingsMenuOverlay(
           modifier =
             Modifier.fillMaxWidth()
               .defaultMinSize(minHeight = 48.dp)
-              .background(
-                color = if (isMacOs) Color.White.copy(alpha = 0.06f) else colors.surfaceGlass,
-                shape = rowShape,
-              )
-              .then(
-                if (isMacOs) Modifier
-                else Modifier.border(1.dp, colors.borderSubtle.copy(alpha = 0.7f), rowShape)
-              )
+              .clip(rowShape)
               .focusProperties { canFocus = false }
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = backToRoot,
               )
-              .padding(horizontal = 10.dp, vertical = 8.dp)
+              .padding(horizontal = 10.dp, vertical = 10.dp)
               .testTag("settings_submenu_back"),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Box(
-            modifier =
-              Modifier.size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isMacOs) Color.White.copy(alpha = 0.08f) else colors.glowAccent.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.ChevronLeft,
-              contentDescription = "Назад",
-              tint = idleIcon,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            if (!isMacOs) {
-              Text(
-                text = "Настройки",
-                color = colors.textMuted,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            Text(
-              text = headerLabel,
-              color = idleText,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-        HorizontalDivider(
-          color = if (isMacOs) Color(0x22FFFFFF) else colors.borderSubtle.copy(alpha = 0.7f),
-          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-      } else if (!isMacOs) {
-        Row(
-          modifier =
-            Modifier.fillMaxWidth()
-              .padding(horizontal = 6.dp, vertical = 4.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Box(
-            modifier =
-              Modifier.size(34.dp)
-                .clip(CircleShape)
-                .background(colors.glowAccent.copy(alpha = 0.18f))
-                .border(1.dp, colors.glowAccent.copy(alpha = 0.45f), CircleShape),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Settings,
-              contentDescription = null,
-              tint = colors.glowAccent,
-              modifier = Modifier.size(18.dp),
-            )
-          }
+          Icon(
+            imageVector = Icons.Rounded.ChevronLeft,
+            contentDescription = "Назад",
+            tint = accentTint,
+            modifier = Modifier.size(18.dp),
+          )
           Text(
-            text = "Настройки",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
+            text = headerLabel,
+            color = idleText,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          Box(
-            modifier =
-              Modifier.clip(RoundedCornerShape(8.dp))
-                .background(colors.glowAccent.copy(alpha = 0.14f))
-                .border(1.dp, colors.glowAccent.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-          ) {
-            Text(
-              text = "Vitur TV",
-              color = colors.glowAccent,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
         }
-        HorizontalDivider(
-          color = colors.borderSubtle.copy(alpha = 0.75f),
-          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+      } else {
+        Text(
+          text = "Настройки",
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
         )
       }
+      HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        color = Color.White.copy(alpha = 0.10f),
+      )
 
       AnimatedContent(
         targetState = Pair(currentSubmenu, entries),
@@ -724,82 +624,25 @@ fun SettingsMenuOverlay(
         contentKey = { it.first },
         label = "settings_submenu_transition",
       ) { (_, visibleEntries) ->
-        Column(verticalArrangement = Arrangement.spacedBy(if (isMacOs) 2.dp else 5.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           visibleEntries.forEachIndexed { idx, entry ->
             if (entry.dividerBefore) {
               HorizontalDivider(
-                color = if (isMacOs) Color(0x22FFFFFF) else colors.borderSubtle.copy(alpha = 0.7f),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                color = Color.White.copy(alpha = 0.10f),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
               )
             }
             val active = idx == selectedIndex
-            if (isMacOs) {
-              val rowBg = if (active) highlightBg else Color.Transparent
-              Row(
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .background(rowBg, rowShape)
-                    .focusProperties { canFocus = false }
-                    .clickable(
-                      interactionSource = remember { MutableInteractionSource() },
-                      indication = null,
-                      onClick = {
-                        selectedIndex = idx
-                        if (entry.hasSubmenu) {
-                          entry.onClick()
-                        } else {
-                          latestOnDismiss(false)
-                          entry.onClick()
-                        }
-                      },
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag(entry.testTag),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Icon(
-                  imageVector = entry.icon,
-                  contentDescription = entry.label,
-                  tint = if (active) activeText else idleIcon,
-                  modifier = Modifier.size(18.dp),
-                )
-                Text(
-                  text = entry.label,
-                  color = if (active) activeText else idleText,
-                  style = MaterialTheme.typography.bodyMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f),
-                )
-                if (entry.hasSubmenu) {
-                  Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = if (active) activeText else colors.textSecondary,
-                    modifier = Modifier.size(18.dp),
-                  )
-                }
-              }
-            } else {
-              val rowScale = if (active) 1.015f else 1f
-              val rowModifier =
+            Row(
+              modifier =
                 Modifier.fillMaxWidth()
-                  .defaultMinSize(minHeight = 54.dp)
-                  .graphicsLayer {
-                    scaleX = rowScale
-                    scaleY = rowScale
-                  }
-                  .then(
-                    if (active) {
-                      Modifier.background(standardHighlightBrush, rowShape)
-                        .border(1.dp, colors.borderFocus.copy(alpha = 0.72f), rowShape)
-                    } else {
-                      Modifier.background(colors.surfaceGlass.copy(alpha = 0.55f), rowShape)
-                        .border(1.dp, colors.borderSubtle.copy(alpha = 0.45f), rowShape)
-                    }
+                  .defaultMinSize(minHeight = 48.dp)
+                  .clip(rowShape)
+                  .background(if (active) highlightBg else Color.Transparent, rowShape)
+                  .border(
+                    width = if (active) 1.5.dp else 0.dp,
+                    color = if (active) focusStrokeColor else Color.Transparent,
+                    shape = rowShape,
                   )
                   .focusProperties { canFocus = false }
                   .clickable(
@@ -815,93 +658,42 @@ fun SettingsMenuOverlay(
                       }
                     },
                   )
-                  .padding(horizontal = 10.dp, vertical = 9.dp)
-                  .testTag(entry.testTag)
-
-              Row(
-                modifier = rowModifier,
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Box(
-                  modifier =
-                    Modifier.width(3.5.dp)
-                      .height(26.dp)
-                      .clip(CircleShape)
-                      .background(if (active) colors.glowAccent else Color.Transparent),
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag(entry.testTag),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = entry.icon,
+                contentDescription = entry.label,
+                tint =
+                  when {
+                    active && isMacOs -> Color(0xFF0284C7)
+                    active -> Color.White
+                    else -> accentTint
+                  },
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = entry.label,
+                color = if (active) activeText else idleText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+              if (entry.hasSubmenu) {
+                Icon(
+                  imageVector = Icons.Rounded.ChevronRight,
+                  contentDescription = null,
+                  tint = if (active) activeText else colors.textSecondary,
+                  modifier = Modifier.size(18.dp),
                 )
-                Box(
-                  modifier =
-                    Modifier.size(36.dp)
-                      .clip(RoundedCornerShape(10.dp))
-                      .background(
-                        if (active) colors.glowAccent
-                        else colors.glowAccent.copy(alpha = 0.14f)
-                      ),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Icon(
-                    imageVector = entry.icon,
-                    contentDescription = entry.label,
-                    tint = if (active) Color(0xFF07111F) else colors.glowAccent,
-                    modifier = Modifier.size(19.dp),
-                  )
-                }
-                Column(
-                  modifier = Modifier.weight(1f),
-                  verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                  Text(
-                    text = entry.label,
-                    color = if (active) Color.White else colors.textPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  if (!entry.subtitle.isNullOrBlank()) {
-                    Text(
-                      text = entry.subtitle,
-                      color = if (active) Color.White.copy(alpha = 0.80f) else colors.textSecondary,
-                      style = MaterialTheme.typography.labelSmall,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
-                }
-                if (entry.hasSubmenu) {
-                  Box(
-                    modifier =
-                      Modifier.size(24.dp)
-                        .clip(CircleShape)
-                        .background(
-                          if (active) Color.White.copy(alpha = 0.16f)
-                          else Color.White.copy(alpha = 0.06f)
-                        ),
-                    contentAlignment = Alignment.Center,
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.ChevronRight,
-                      contentDescription = null,
-                      tint = if (active) Color.White else colors.textSecondary,
-                      modifier = Modifier.size(16.dp),
-                    )
-                  }
-                }
               }
             }
           }
         }
-      }
-
-      if (!isMacOs) {
-        Text(
-          text = "OK — открыть  •  ◀ — назад",
-          color = colors.textMuted,
-          style = MaterialTheme.typography.labelSmall,
-          maxLines = 1,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
       }
     }
   }
@@ -4446,17 +4238,20 @@ private fun VolumeQuickPillItem(
                 }
                 isVolumeEditMode && (key == Key.DirectionLeft || key == Key.DirectionRight) -> {
                   val delta = if (key == Key.DirectionRight) 5 else -5
-                  // Ignore OS repeat bursts while held in the same direction; switch cleanly on direction change
-                  if (keyEvent.nativeKeyEvent.repeatCount == 0 || heldDirection != delta) {
+                  if (keyEvent.nativeKeyEvent.isCanceled) {
+                    stopHoldRepeat()
+                    onStopVolumeAdjust()
+                  } else if (keyEvent.nativeKeyEvent.repeatCount == 0 || heldDirection != delta) {
+                    // Ignore OS repeat bursts while held in the same direction; switch cleanly on direction change
                     stopHoldRepeat()
                     heldDirection = delta
                     onAdjustVolume(delta, false)
                     holdRepeatJob =
                       volumeScope.launch {
-                        delay(300L)
+                        delay(360L)
                         while (isVolumeEditMode && heldDirection == delta) {
                           onAdjustVolume(delta, true)
-                          delay(95L)
+                          delay(130L)
                         }
                       }
                   }
@@ -4477,11 +4272,8 @@ private fun VolumeQuickPillItem(
                 // Consume KeyUp for OK so Compose clickable doesn't immediately flip edit mode back
                 isOk -> true
                 isVolumeEditMode && (key == Key.DirectionLeft || key == Key.DirectionRight) -> {
-                  val releasedDir = if (key == Key.DirectionRight) 5 else -5
-                  if (heldDirection == releasedDir || heldDirection == 0) {
-                    stopHoldRepeat()
-                    onStopVolumeAdjust()
-                  }
+                  stopHoldRepeat()
+                  onStopVolumeAdjust()
                   true
                 }
                 isVolumeEditMode && (key == Key.Back || key == Key.Escape) -> true

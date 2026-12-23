@@ -3152,9 +3152,9 @@ class TvAppRepository(private val context: Context) {
                 val uvRaw = dUvMax?.optDouble(i, Double.NaN) ?: Double.NaN
                 val uvIndex = if (!uvRaw.isNaN() && uvRaw >= 0.0) uvRaw.toFloat() else -1f
                 val sunriseRaw = dSunrise?.optString(i).orEmpty()
-                val sunrise = sunriseRaw.substringAfter('T', "").take(5)
+                val sunrise = Regex("""(\d{2}:\d{2})""").find(sunriseRaw)?.value.orEmpty()
                 val sunsetRaw = dSunset?.optString(i).orEmpty()
-                val sunset = sunsetRaw.substringAfter('T', "").take(5)
+                val sunset = Regex("""(\d{2}:\d{2})""").find(sunsetRaw)?.value.orEmpty()
                 dailyPoints.add(
                   WeatherDayPoint(
                     dayName = dayLabel,

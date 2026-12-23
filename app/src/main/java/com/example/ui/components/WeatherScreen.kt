@@ -486,6 +486,7 @@ fun WeatherScreen(
               5 -> 20
               else -> 45
             }
+          val (estSunrise, estSunset) = estimateSolarTimesForDayOfYear(dayCal.get(Calendar.DAY_OF_YEAR))
           WeatherDayPoint(
             dayName = name,
             date = dateFmt.format(dayCal.time).trimEnd('.'),
@@ -495,10 +496,15 @@ fun WeatherScreen(
             pop = pop,
             windSpeedMs = (weather.windSpeedMs + (i % 3) - 1).coerceAtLeast(1),
             precipMm = if (pop >= 40) 2.4f else if (pop >= 25) 0.6f else 0f,
+            sunrise = estSunrise,
+            sunset = estSunset,
           )
         }
       }
     }
+
+  val firstDayForSolar = weeklyList.firstOrNull()
+  val todaySolar = remember(firstDayForSolar) { resolveDaylightInfo(firstDayForSolar, 0) }
 
   val threeDayList = remember(weeklyList) { weeklyList.take(3) }
   val activeForecastList = if (selectedRangeDays == 3) threeDayList else weeklyList
@@ -698,7 +704,7 @@ fun WeatherScreen(
         )
       }
 
-      // Two-page GPU-composited viewport + vertical green/grey page indicator
+      // Two-page GPU-composited viewport + separate dedicated far-right vertical indicator lane
       Box(
         modifier =
           Modifier.fillMaxWidth()
@@ -715,13 +721,17 @@ fun WeatherScreen(
               .focusable()
         )
 
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .padding(end = 42.dp)
-              .clipToBounds()
-              .testTag("weather_pager_viewport"),
+        Row(
+          modifier = Modifier.fillMaxSize(),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
+          Box(
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxHeight()
+                .clipToBounds()
+                .testTag("weather_pager_viewport"),
+          ) {
           // PAGE 0: Current Weather Hero + Exact-Fit Focusable Hourly Forecast Row
           val visual = weatherConditionVisual(condition)
           val heroRadius = if (isMacOs) 24.dp else 22.dp
@@ -812,12 +822,10 @@ fun WeatherScreen(
                     }
                   }
 
-                  if (todayDetail != null && todayDetail.sunrise.isNotBlank() && todayDetail.sunset.isNotBlank()) {
-                    WeatherMetricChip(
-                      icon = Icons.Rounded.WbTwilight,
-                      label = "${todayDetail.sunrise} – ${todayDetail.sunset}",
-                    )
-                  }
+                  WeatherMetricChip(
+                    icon = Icons.Rounded.WbTwilight,
+                    label = "${todaySolar.first} – ${todaySolar.second}",
+                  )
                 }
 
                 // Center temperature + condition + large glowing icon
@@ -853,7 +861,7 @@ fun WeatherScreen(
                     }
                     if (todayDetail != null) {
                       Text(
-                        text = "Сегодня: ночью ${formatSignedTemp(todayDetail.tempMin)}, днём ${formatSignedTemp(todayDetail.tempMax)}" +
+                        text = "Сегодня: днём ${formatSignedTemp(todayDetail.tempMax)}, ночью ${formatSignedTemp(todayDetail.tempMin)}" +
                           if (todayDetail.pop > 0) " • Осадки ${todayDetail.pop}%" else "",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.78f),
@@ -1030,12 +1038,12 @@ fun WeatherScreen(
               ) {
                 WeatherMetricChip(
                   icon = Icons.Rounded.Thermostat,
-                  label = "${formatSignedTemp(rangeMin)} … ${formatSignedTemp(rangeMax)}",
+                  label = "${formatSignedTemp(rangeMax)} … ${formatSignedTemp(rangeMin)}",
                 )
-                if (!isCompact && todayDetail != null && todayDetail.sunrise.isNotBlank() && todayDetail.sunset.isNotBlank()) {
+                if (!isCompact) {
                   WeatherMetricChip(
                     icon = Icons.Rounded.WbTwilight,
-                    label = "${todayDetail.sunrise} – ${todayDetail.sunset}",
+                    label = "${todaySolar.first} – ${todaySolar.second}",
                   )
                 }
               }
@@ -1053,6 +1061,7 @@ fun WeatherScreen(
                 threeDayList.forEachIndexed { idx, day ->
                   ThreeDayForecastCard(
                     day = day,
+                    dayOffset = idx,
                     weekMin = rangeMin,
                     weekMax = rangeMax,
                     isToday = idx == 0,
@@ -1080,6 +1089,7 @@ fun WeatherScreen(
                 weeklyList.forEachIndexed { idx, day ->
                   SevenDayForecastCard(
                     day = day,
+                    dayOffset = idx,
                     weekMin = rangeMin,
                     weekMax = rangeMax,
                     isToday = idx == 0,
@@ -1099,16 +1109,19 @@ fun WeatherScreen(
           }
         }
 
-        // Right-center vertical green/grey page indicator matching the rest of the app
-        WeatherVerticalPageIndicator(
-          activePage = activePage,
-          pageCount = 2,
-          onSelectPage = { page -> switchToPage(page, focusContent = true) },
-          modifier =
-            Modifier.align(Alignment.CenterEnd)
-              .padding(end = 2.dp)
-              .testTag("weather_page_indicator"),
-        )
+          // Dedicated right-edge lane so the vertical dot indicator never overlaps cards
+          Box(
+            modifier = Modifier.width(44.dp).fillMaxHeight(),
+            contentAlignment = Alignment.CenterEnd,
+          ) {
+            WeatherVerticalPageIndicator(
+              activePage = activePage,
+              pageCount = 2,
+              onSelectPage = { page -> switchToPage(page, focusContent = true) },
+              modifier = Modifier.testTag("weather_page_indicator"),
+            )
+          }
+        }
       }
     }
   }
@@ -1122,43 +1135,35 @@ private fun WeatherVerticalPageIndicator(
   modifier: Modifier = Modifier,
 ) {
   val containerShape = remember { RoundedCornerShape(999.dp) }
-  Column(
-    modifier =
-      modifier
-        .clip(containerShape)
-        .background(Color.White.copy(alpha = 0.08f))
-        .border(1.dp, Color.White.copy(alpha = 0.14f), containerShape)
-        .padding(horizontal = 4.dp, vertical = 6.dp),
-    verticalArrangement = Arrangement.spacedBy(2.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
+  Box(
+    modifier = modifier,
+    contentAlignment = Alignment.CenterEnd,
   ) {
-    repeat(pageCount) { index ->
-      val isActive = index == activePage
-      val dotColor by
-        animateColorAsState(
-          targetValue =
-            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "weather_page_dot_color_$index",
-        )
-      val dotSize by
-        animateDpAsState(
-          targetValue = if (isActive) 11.dp else 8.dp,
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "weather_page_dot_size_$index",
-        )
-      Box(
-        modifier =
-          Modifier.minimumInteractiveComponentSize()
-            .size(28.dp)
-            .clip(CircleShape)
-            .clickable(
-              interactionSource = remember { MutableInteractionSource() },
-              indication = null,
-              onClick = { onSelectPage(index) },
-            ),
-        contentAlignment = Alignment.Center,
-      ) {
+    // Slim visual capsule pinned flush right
+    Column(
+      modifier =
+        Modifier.clip(containerShape)
+          .background(Color.White.copy(alpha = 0.08f))
+          .border(1.dp, Color.White.copy(alpha = 0.14f), containerShape)
+          .padding(horizontal = 4.dp, vertical = 7.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      repeat(pageCount) { index ->
+        val isActive = index == activePage
+        val dotColor by
+          animateColorAsState(
+            targetValue =
+              if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "weather_page_dot_color_$index",
+          )
+        val dotSize by
+          animateDpAsState(
+            targetValue = if (isActive) 8.dp else 5.dp,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "weather_page_dot_size_$index",
+          )
         Box(
           modifier =
             Modifier.size(dotSize)
@@ -1170,6 +1175,24 @@ private fun WeatherVerticalPageIndicator(
                 } else {
                   Modifier
                 }
+              )
+        )
+      }
+    }
+
+    // Accessible 48dp touch targets aligned right over the slim pill without inflating the visual border
+    Column(
+      horizontalAlignment = Alignment.End,
+      verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+      repeat(pageCount) { index ->
+        Box(
+          modifier =
+            Modifier.size(width = 44.dp, height = 48.dp)
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { onSelectPage(index) },
               )
         )
       }
@@ -1473,6 +1496,7 @@ private fun WeatherMetricChip(
 @Composable
 private fun ThreeDayForecastCard(
   day: WeatherDayPoint,
+  dayOffset: Int = 0,
   weekMin: Int,
   weekMax: Int,
   isToday: Boolean,
@@ -1652,7 +1676,17 @@ private fun ThreeDayForecastCard(
         )
       }
 
-      // Bottom 2x2 useful weather detail grid
+      val (resolvedSunrise, resolvedSunset) =
+        remember(day.sunrise, day.sunset, dayOffset) { resolveDaylightInfo(day, dayOffset) }
+      val daylightDuration =
+        remember(resolvedSunrise, resolvedSunset) {
+          formatDaylightDuration(resolvedSunrise, resolvedSunset)
+        }
+      val daylightText =
+        if (daylightDuration != null) "$resolvedSunrise – $resolvedSunset  •  $daylightDuration"
+        else "$resolvedSunrise – $resolvedSunset"
+
+      // Bottom useful weather detail grid (Wind + Precip + full-width Daylight)
       Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1674,25 +1708,12 @@ private fun ThreeDayForecastCard(
             modifier = Modifier.weight(1f),
           )
         }
-        Row(
+        ForecastStatTile(
+          icon = Icons.Rounded.WbTwilight,
+          label = "Световой день",
+          value = daylightText,
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          ForecastStatTile(
-            icon = Icons.Rounded.WbSunny,
-            label = "УФ-индекс",
-            value = if (day.uvIndex >= 0f) formatUvShort(day.uvIndex) else "—",
-            modifier = Modifier.weight(1f),
-          )
-          ForecastStatTile(
-            icon = Icons.Rounded.WbTwilight,
-            label = "Свет. день",
-            value =
-              if (day.sunrise.isNotBlank() && day.sunset.isNotBlank()) "${day.sunrise}–${day.sunset}"
-              else "—",
-            modifier = Modifier.weight(1f),
-          )
-        }
+        )
       }
     }
     NewYearSnowCap(
@@ -1763,9 +1784,51 @@ private fun shortDayTitle(raw: String): String {
   }
 }
 
+internal fun estimateSolarTimesForDayOfYear(dayOfYear: Int): Pair<String, String> {
+  val safeDay = dayOfYear.coerceIn(1, 366)
+  val declDeg = -23.44 * cos(2.0 * PI * (safeDay + 10) / 365.0)
+  val latRad = 53.9 * PI / 180.0
+  val declRad = declDeg * PI / 180.0
+  val cosHour = (-kotlin.math.tan(latRad) * kotlin.math.tan(declRad)).coerceIn(-0.92, 0.92)
+  val halfDayMinutes = (kotlin.math.acos(cosHour) * 180.0 / PI / 15.0) * 60.0
+  val solarNoonMinutes = 13 * 60 + 8
+  val sunriseMin = (solarNoonMinutes - halfDayMinutes).roundToInt().coerceIn(210, 620)
+  val sunsetMin = (solarNoonMinutes + halfDayMinutes).roundToInt().coerceIn(920, 1340)
+  return String.format(Locale.US, "%02d:%02d", sunriseMin / 60, sunriseMin % 60) to
+    String.format(Locale.US, "%02d:%02d", sunsetMin / 60, sunsetMin % 60)
+}
+
+internal fun resolveDaylightInfo(day: WeatherDayPoint?, dayOffset: Int): Pair<String, String> {
+  val rawSunrise = day?.sunrise?.trim().orEmpty()
+  val rawSunset = day?.sunset?.trim().orEmpty()
+  if (rawSunrise.isNotEmpty() && rawSunset.isNotEmpty()) {
+    return rawSunrise to rawSunset
+  }
+  val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
+  val (estSunrise, estSunset) = estimateSolarTimesForDayOfYear(cal.get(Calendar.DAY_OF_YEAR))
+  return (rawSunrise.ifEmpty { estSunrise }) to (rawSunset.ifEmpty { estSunset })
+}
+
+internal fun formatDaylightDuration(sunrise: String, sunset: String): String? {
+  fun parseMin(hhmm: String): Int? {
+    val parts = hhmm.trim().split(':')
+    if (parts.size != 2) return null
+    val h = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    if (h !in 0..23 || m !in 0..59) return null
+    return h * 60 + m
+  }
+  val start = parseMin(sunrise) ?: return null
+  val end = parseMin(sunset) ?: return null
+  val diff = end - start
+  if (diff <= 0) return null
+  return "${diff / 60} ч ${diff % 60} м"
+}
+
 @Composable
 private fun SevenDayForecastCard(
   day: WeatherDayPoint,
+  dayOffset: Int = 0,
   weekMin: Int,
   weekMax: Int,
   isToday: Boolean,
@@ -1964,7 +2027,9 @@ private fun SevenDayForecastCard(
         )
       }
 
-      // Bottom: Compact stat pills echoing ThreeDayForecastCard
+      // Bottom: Compact stat pills echoing ThreeDayForecastCard (no UV)
+      val (daySunrise, daySunset) =
+        remember(day.sunrise, day.sunset, dayOffset) { resolveDaylightInfo(day, dayOffset) }
       Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1979,15 +2044,10 @@ private fun SevenDayForecastCard(
           value = if (day.precipMm > 0f) "${formatPrecipMm(day.precipMm)} мм" else "0 мм",
           iconTint = if (day.pop > 0 || day.precipMm > 0f) Color(0xFF38BDF8) else colors.textSecondary,
         )
-        SevenDayCompactStatPill(
-          icon = Icons.Rounded.WbSunny,
-          value = if (day.uvIndex >= 0f) "УФ ${formatUvShort(day.uvIndex)}" else "УФ —",
-          iconTint = if (day.uvIndex >= 3f) Color(0xFFFBBF24) else colors.textSecondary,
-        )
-        if (!isCompact && day.sunrise.isNotBlank() && day.sunset.isNotBlank()) {
+        if (!isCompact) {
           SevenDayCompactStatPill(
             icon = Icons.Rounded.WbTwilight,
-            value = "${day.sunrise}–${day.sunset}",
+            value = "$daySunrise–$daySunset",
             iconTint = colors.glowAccent,
           )
         }

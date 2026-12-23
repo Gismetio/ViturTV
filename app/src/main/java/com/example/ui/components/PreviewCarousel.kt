@@ -335,20 +335,18 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // Keep slot rectangles mounted when swapping apps or sources; cleanly reset window index in place
+  // Keep slot rectangles mounted when swapping apps or sources; gate uncached loads synchronously on Frame 0
   val currentAppKey = previews.firstOrNull()?.appId
   val currentFirstId = previews.firstOrNull()?.id
   var prevAppKey by remember { mutableStateOf(currentAppKey) }
   var prevFirstId by remember { mutableStateOf(currentFirstId) }
-  var isAppSwitchSettling by remember { mutableStateOf(false) }
+  var settledAppKey by remember { mutableStateOf<String?>(null) }
+  val isAppSwitchSettling = settledAppKey != currentAppKey
 
   LaunchedEffect(currentAppKey) {
-    if (prevAppKey != null && currentAppKey != prevAppKey) {
-      isAppSwitchSettling = true
-      delay(220L)
-      isAppSwitchSettling = false
-    } else {
-      isAppSwitchSettling = false
+    if (settledAppKey != currentAppKey) {
+      delay(160L)
+      settledAppKey = currentAppKey
     }
   }
 
@@ -380,11 +378,11 @@ fun AppVideoPreviewRow(
     }
   }
 
-  // Gently warm immediate off-screen neighbors first on IO after settle completes,
+  // Gently warm immediate off-screen neighbors on IO after settle completes,
   // avoiding competition with visible slots 0..2 while keeping scroll transitions 100% RAM-cached.
   LaunchedEffect(windowStart, previews, isFastScrolling, isAppSwitchSettling) {
     if (isFastScrolling || isAppSwitchSettling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(900L)
+    delay(1100L)
     val orderedCandidates =
       buildList {
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
@@ -397,7 +395,7 @@ fun AppVideoPreviewRow(
       val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(200L)
+      delay(240L)
     }
   }
 
@@ -1019,7 +1017,7 @@ private fun PreviewVideoCard(
             preview = item,
             deferNetworkLoad = deferNetworkLoad,
             forcePlaceholder = forcePlaceholder,
-            loadDelayMs = slotIndex * 120L,
+            loadDelayMs = slotIndex * 180L,
             modifier = Modifier.fillMaxSize(),
           )
         }

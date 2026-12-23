@@ -89,6 +89,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -1093,9 +1094,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             updateSystemVolume()
           }
 
-          // Ignore stale out-of-order CEC broadcasts when deciding if the latest step was ACKed
+          // Ignore stale/early out-of-order CEC broadcasts when deciding if the latest step was ACKed
+          val sinceDispatch = now - lastVolumeDispatchMs.get()
           val isEarlyStaleBroadcast =
-            !accepted && cachedHdmiAudioOutput && (now - lastVolumeDispatchMs.get() < 120L)
+            cachedHdmiAudioOutput && (!accepted || sinceDispatch < 180L)
           if (!isEarlyStaleBroadcast) {
             lastVolumeAckMs.set(now)
             val wasAwaiting = awaitingVolumeAck.getAndSet(false)
@@ -1124,15 +1126,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (!isRepeat || prevDir != dirSign) {
       volumeRepeatStepCounter.set(0)
     }
-    volumeHoldUntilMs.set(now + if (isHdmiArc) 820L else 300L)
+    volumeHoldUntilMs.set(now + if (isHdmiArc) 900L else 300L)
 
-    val ackTimeoutMs = if (isHdmiArc) 260L else 80L
-    val minStepIntervalMs =
-      if (isHdmiArc) {
-        if (isRepeat) 210L else 135L
-      } else {
-        if (isRepeat) 80L else 35L
-      }
+    val ackTimeoutMs = computeVolumeAckTimeoutMs(isHdmiArc)
+    val minStepIntervalMs = computeVolumeStepIntervalMs(isHdmiArc, isRepeat)
 
     // Expire stale ACK wait if the soundbar doesn't report status back (e.g. at 0%/100% or CEC-only bar)
     if (awaitingVolumeAck.get() && now - lastVolumeDispatchMs.get() >= ackTimeoutMs) {
@@ -1244,9 +1241,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     volumeAdjustJob?.cancel()
     volumeAdjustJob = null
     volumeSyncJob?.cancel()
-    val settleWaitMs = if (cachedHdmiAudioOutput) 620L else 200L
+    val settleWaitMs = if (cachedHdmiAudioOutput) 720L else 200L
     volumeHoldUntilMs.set(SystemClock.uptimeMillis() + settleWaitMs)
-    // Keep monotonic protection active until the soundbar's final CEC reply lands, then reconcile
+    // Keep monotonic protection active until any final CEC reply lands, then reconcile
     volumeSyncJob =
       viewModelScope.launch(Dispatchers.IO) {
         delay(settleWaitMs)
@@ -1505,8 +1502,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val currentIds = activePreviews.value.map { it.id }
         val newIds = loaded.third.map { it.id }
         if (activePreviews.value.isEmpty() || currentIds != newIds) {
-          activePreviews.value = loaded.third
-          scheduleCarouselPreload(loaded.third)
+          warmVisiblePreviewDiskCache(loaded.third)
+          if (settledAppId.value == app.id) {
+            activePreviews.value = loaded.third
+            scheduleCarouselPreload(loaded.third)
+          }
+        }
+      }
+    }
+  }
+
+  private suspend fun warmVisiblePreviewDiskCache(previews: List<PreviewItem>) {
+    if (previews.isEmpty()) return
+    val ctx = getApplication<Application>()
+    withTimeoutOrNull(140L) {
+      withContext(Dispatchers.IO) {
+        for (item in previews.take(3)) {
+          val url = item.imageUrl?.takeIf { it.isNotBlank() } ?: continue
+          if (com.example.ui.components.ViturImageLoader.getCachedPreviewImageBitmap(ctx, url) != null) {
+            continue
+          }
+          com.example.ui.components.ViturImageLoader.loadPreviewImageBitmap(
+            ctx,
+            url,
+            diskCacheOnly = true,
+          )
         }
       }
     }
@@ -1514,10 +1534,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private fun scheduleCarouselPreload(previews: List<PreviewItem>) {
     carouselPreloadJob?.cancel()
-    if (previews.size <= 3) return
+    val s = settingsFlow.value
+    val heroCoversCarousel =
+      (!s.disableCamera && s.cameraInsteadOfCarousel) || s.yandexInsteadOfCarousel
+    // When carousel is visible, visible slots 0..2 load sequentially inside AppVideoPreviewRow;
+    // only warm hidden-behind-hero covers (0..2) OR off-screen indices (3..5) to avoid duplicate decodes.
+    val targets =
+      if (heroCoversCarousel) previews.take(3)
+      else previews.drop(3).take(3)
+    if (targets.isEmpty()) return
     carouselPreloadJob =
       viewModelScope.launch {
-        preloadCarouselImages(getApplication(), previews)
+        preloadCarouselImages(getApplication(), targets)
       }
   }
 
@@ -1897,6 +1925,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           skeletonJob.cancel()
           if (settledAppId.value == app.id) {
             if (loaded != null) {
+              // Decode already-cached disk thumbnails on IO BEFORE emitting activePreviews so Frame 0
+              // draws cached cards synchronously without 4K TV RenderThread texture upload bursts.
+              warmVisiblePreviewDiskCache(loaded.third)
+              if (settledAppId.value != app.id) return@launch
               activePreviewSources.value = loaded.first
               activePreviewSourceId.value = loaded.second
               activePreviews.value = loaded.third
@@ -3795,5 +3827,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       if (intent == null) return false
       return intent.hasCategory(Intent.CATEGORY_HOME) || intent.action == Intent.ACTION_MAIN
     }
+
+    internal fun computeVolumeAckTimeoutMs(isHdmiArc: Boolean): Long =
+      if (isHdmiArc) 480L else 90L
+
+    internal fun computeVolumeStepIntervalMs(isHdmiArc: Boolean, isRepeat: Boolean): Long =
+      if (isHdmiArc) {
+        if (isRepeat) 360L else 190L
+      } else {
+        if (isRepeat) 85L else 35L
+      }
   }
 }

@@ -79,6 +79,8 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
@@ -119,6 +121,7 @@ object ViturImageLoader {
   // Holds up to 64 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~7.3 MB max)
   // so flipping between Favorite apps, Camera hero, and scrolling draws synchronously with zero FPS drop.
   private val previewImageBitmapCache = LruCache<String, ImageBitmap>(64)
+  private val previewLoadSemaphore = Semaphore(1)
 
   fun get(context: Context): ImageLoader {
     instance?.let { return it }
@@ -224,19 +227,22 @@ object ViturImageLoader {
     getCachedPreviewImageBitmap(context, url)?.let { return it }
     return withContext(Dispatchers.IO) {
       getCachedPreviewImageBitmap(context, url)?.let { return@withContext it }
-      runCatching {
-        val result = get(context).execute(buildPreviewImageRequest(context, url, diskCacheOnly))
-        val bmp = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-        if (bmp != null && !bmp.isRecycled) {
-          val imgBmp = bmp.asImageBitmap()
-          if (previewImageBitmapCache.get(url) == null) {
-            previewImageBitmapCache.put(url, imgBmp)
+      previewLoadSemaphore.withPermit {
+        getCachedPreviewImageBitmap(context, url)?.let { return@withPermit it }
+        runCatching {
+          val result = get(context).execute(buildPreviewImageRequest(context, url, diskCacheOnly))
+          val bmp = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+          if (bmp != null && !bmp.isRecycled) {
+            val imgBmp = bmp.asImageBitmap()
+            if (previewImageBitmapCache.get(url) == null) {
+              previewImageBitmapCache.put(url, imgBmp)
+            }
+            previewImageBitmapCache.get(url) ?: imgBmp
+          } else {
+            null
           }
-          previewImageBitmapCache.get(url) ?: imgBmp
-        } else {
-          null
-        }
-      }.getOrNull()
+        }.getOrNull()
+      }
     }
   }
 
@@ -529,14 +535,12 @@ suspend fun refreshStaleAppIconsInBackground(context: Context, apps: List<AppIte
 suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
   withContext(Dispatchers.IO) {
     if (previews.isEmpty()) return@withContext
-    // Warm the first 6 covers (including 0..2 when pinned Camera/Smart Home hero covers the carousel)
-    // so pressing Down to Favorites draws thumbnails synchronously on Frame 0 at locked 65 FPS.
-    delay(650L)
-    previews.take(6).forEach { preview ->
+    delay(900L)
+    previews.take(3).forEach { preview ->
       val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: return@forEach
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) return@forEach
       ViturImageLoader.preloadSinglePreviewImage(context, preview)
-      delay(180L)
+      delay(220L)
     }
   }
 
@@ -977,34 +981,24 @@ fun PreviewCardBackdrop(
       ViturImageLoader.getCachedPreviewImageBitmap(context, activeUrl)
     }
 
-  var delayGateOpen by remember(activeUrl, loadDelayMs) {
-    mutableStateOf(loadDelayMs <= 0L || cachedImageBitmap != null)
-  }
-  LaunchedEffect(activeUrl, loadDelayMs, deferNetworkLoad, forcePlaceholder) {
-    if (cachedImageBitmap != null || activeUrl == null || deferNetworkLoad || forcePlaceholder) {
-      return@LaunchedEffect
-    }
-    if (loadDelayMs > 0L && !delayGateOpen) {
-      delay(loadDelayMs)
-      delayGateOpen = true
-    }
-  }
-
   val shouldLoadAsync =
     cachedImageBitmap == null &&
       activeUrl != null &&
       !deferNetworkLoad &&
-      !forcePlaceholder &&
-      delayGateOpen
+      !forcePlaceholder
 
   val asyncLoadedBitmap by produceState<ImageBitmap?>(
     initialValue = null,
     key1 = activeUrl,
     key2 = shouldLoadAsync,
+    key3 = loadDelayMs,
   ) {
     if (!shouldLoadAsync || activeUrl == null) {
       value = null
       return@produceState
+    }
+    if (loadDelayMs > 0L) {
+      delay(loadDelayMs)
     }
     val loaded = ViturImageLoader.loadPreviewImageBitmap(context, activeUrl)
     if (loaded != null) {
