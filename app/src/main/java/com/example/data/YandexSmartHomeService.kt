@@ -81,12 +81,13 @@ class YandexSmartHomeService(context: Context) {
   private val prefs =
     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-  private val httpClient =
-    OkHttpClient.Builder()
+  private val httpClient: OkHttpClient by lazy {
+    SharedHttpClient.base.newBuilder()
       .connectTimeout(7, TimeUnit.SECONDS)
       .readTimeout(10, TimeUnit.SECONDS)
       .writeTimeout(10, TimeUnit.SECONDS)
       .build()
+  }
 
   @Volatile private var cachedToken: String? = null
   @Volatile private var tokenCacheLoaded: Boolean = false
@@ -95,6 +96,8 @@ class YandexSmartHomeService(context: Context) {
     if (tokenCacheLoaded) return !cachedToken.isNullOrBlank()
     return prefs.contains(KEY_TOKEN_ENC) || !prefs.getString(KEY_TOKEN_FALLBACK, null).isNullOrBlank()
   }
+
+  suspend fun readTokenAsync(): String? = withContext(Dispatchers.IO) { readToken() }
 
   fun readToken(): String? {
     if (tokenCacheLoaded) return cachedToken

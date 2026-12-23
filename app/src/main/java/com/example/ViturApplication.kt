@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.os.Process
 import com.example.data.AppIconDiskCache
+import com.example.ui.components.ScreensaverImageCache
 import com.example.ui.components.ViturImageLoader
 import com.example.ui.components.hydrateFavoriteSquareIconsFromDisk
 import com.example.ui.components.hydrateFavoriteTileArtworksFromDisk
@@ -69,8 +70,9 @@ class ViturApplication : Application() {
       level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
         level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
     ) {
-      // Drop transient carousel preview RAM bitmaps first; disk icon atlas stays preserved for instant return.
+      // Drop transient carousel preview and screensaver RAM bitmaps first; disk icon atlas stays preserved.
       ViturImageLoader.clearMemoryCacheIfInitialized()
+      ScreensaverImageCache.clear()
     }
   }
 }

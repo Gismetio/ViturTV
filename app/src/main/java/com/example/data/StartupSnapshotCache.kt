@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.model.AppItem
+import com.example.model.CameraEntry
 import com.example.model.HdmiInputItem
 import com.example.model.HdmiInputOverride
 import com.example.model.InputIconType
@@ -44,6 +45,15 @@ data class StartupSnapshot(
   val lastStorageTotalBytes: Long = 0L,
   val lastStorageFreeBytes: Long = 0L,
   val lastStorageUsedPercent: Int = 0,
+  val cachedCameraSourceUrl: String = "",
+  val cachedCameraPlaylist: List<CameraEntry> = emptyList(),
+  val cachedCameraActiveIndex: Int = 0,
+  val cachedCameraLastProbeMs: Long = 0L,
+  val cachedYandexHasToken: Boolean = false,
+  val cachedYandexRooms: List<YandexRoom> = emptyList(),
+  val cachedYandexDevices: List<YandexSmartDevice> = emptyList(),
+  val cachedYandexScenarios: List<YandexScenario> = emptyList(),
+  val cachedYandexUpdatedLabel: String = "",
 ) {
   fun toInitialLauncherSettings(): LauncherSettings =
     LauncherSettings(
@@ -290,6 +300,78 @@ class StartupSnapshotCache(context: Context) {
           lastStorageTotalBytes = root.optLong("lastStorageTotalBytes", 0L).coerceAtLeast(0L),
           lastStorageFreeBytes = root.optLong("lastStorageFreeBytes", 0L).coerceAtLeast(0L),
           lastStorageUsedPercent = root.optInt("lastStorageUsedPercent", 0).coerceIn(0, 100),
+          cachedCameraSourceUrl = root.optString("cachedCameraSourceUrl", ""),
+          cachedCameraPlaylist =
+            buildList {
+              val arr = root.optJSONArray("cachedCameraPlaylist") ?: JSONArray()
+              for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val title = o.optString("title")
+                val streamUrl = o.optString("streamUrl")
+                if (id.isNotBlank() && streamUrl.isNotBlank()) {
+                  add(CameraEntry(id = id, title = title, streamUrl = streamUrl))
+                }
+              }
+            },
+          cachedCameraActiveIndex = root.optInt("cachedCameraActiveIndex", 0).coerceAtLeast(0),
+          cachedCameraLastProbeMs = root.optLong("cachedCameraLastProbeMs", 0L).coerceAtLeast(0L),
+          cachedYandexHasToken = root.optBoolean("cachedYandexHasToken", false),
+          cachedYandexRooms =
+            buildList {
+              val arr = root.optJSONArray("cachedYandexRooms") ?: JSONArray()
+              for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val name = o.optString("name")
+                if (id.isNotBlank() && name.isNotBlank()) {
+                  add(YandexRoom(id = id, name = name))
+                }
+              }
+            },
+          cachedYandexDevices =
+            buildList {
+              val arr = root.optJSONArray("cachedYandexDevices") ?: JSONArray()
+              for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val name = o.optString("name")
+                if (id.isBlank() || name.isBlank()) continue
+                add(
+                  YandexSmartDevice(
+                    id = id,
+                    name = name,
+                    type = o.optString("type", ""),
+                    roomId = o.optString("roomId").takeIf { it.isNotBlank() },
+                    roomName = o.optString("roomName", "Без комнаты"),
+                    supportsOnOff = o.optBoolean("supportsOnOff", false),
+                    isOn = o.optBoolean("isOn", false),
+                    supportsBrightness = o.optBoolean("supportsBrightness", false),
+                    brightnessPercent =
+                      if (o.has("brightnessPercent") && !o.isNull("brightnessPercent")) {
+                        o.optInt("brightnessPercent")
+                      } else {
+                        null
+                      },
+                    brightnessMin = o.optInt("brightnessMin", 1),
+                    brightnessMax = o.optInt("brightnessMax", 100),
+                  )
+                )
+              }
+            },
+          cachedYandexScenarios =
+            buildList {
+              val arr = root.optJSONArray("cachedYandexScenarios") ?: JSONArray()
+              for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val name = o.optString("name")
+                if (id.isNotBlank() && name.isNotBlank()) {
+                  add(YandexScenario(id = id, name = name, isActive = o.optBoolean("isActive", true)))
+                }
+              }
+            },
+          cachedYandexUpdatedLabel = root.optString("cachedYandexUpdatedLabel", ""),
         )
       }
       .getOrNull()
@@ -461,6 +543,86 @@ class StartupSnapshotCache(context: Context) {
             put("lastStorageTotalBytes", snapshot.lastStorageTotalBytes)
             put("lastStorageFreeBytes", snapshot.lastStorageFreeBytes)
             put("lastStorageUsedPercent", snapshot.lastStorageUsedPercent)
+          }
+          if (snapshot.cachedCameraSourceUrl.isNotBlank()) {
+            put("cachedCameraSourceUrl", snapshot.cachedCameraSourceUrl)
+          }
+          if (snapshot.cachedCameraPlaylist.isNotEmpty()) {
+            put(
+              "cachedCameraPlaylist",
+              JSONArray().apply {
+                snapshot.cachedCameraPlaylist.take(30).forEach { cam ->
+                  put(
+                    JSONObject().apply {
+                      put("id", cam.id)
+                      put("title", cam.title)
+                      put("streamUrl", cam.streamUrl)
+                    }
+                  )
+                }
+              },
+            )
+            put("cachedCameraActiveIndex", snapshot.cachedCameraActiveIndex)
+            put("cachedCameraLastProbeMs", snapshot.cachedCameraLastProbeMs)
+          }
+          put("cachedYandexHasToken", snapshot.cachedYandexHasToken)
+          if (snapshot.cachedYandexRooms.isNotEmpty()) {
+            put(
+              "cachedYandexRooms",
+              JSONArray().apply {
+                snapshot.cachedYandexRooms.take(24).forEach { room ->
+                  put(
+                    JSONObject().apply {
+                      put("id", room.id)
+                      put("name", room.name)
+                    }
+                  )
+                }
+              },
+            )
+          }
+          if (snapshot.cachedYandexDevices.isNotEmpty()) {
+            put(
+              "cachedYandexDevices",
+              JSONArray().apply {
+                snapshot.cachedYandexDevices.take(40).forEach { dev ->
+                  put(
+                    JSONObject().apply {
+                      put("id", dev.id)
+                      put("name", dev.name)
+                      put("type", dev.type)
+                      if (!dev.roomId.isNullOrBlank()) put("roomId", dev.roomId)
+                      put("roomName", dev.roomName)
+                      put("supportsOnOff", dev.supportsOnOff)
+                      put("isOn", dev.isOn)
+                      put("supportsBrightness", dev.supportsBrightness)
+                      if (dev.brightnessPercent != null) put("brightnessPercent", dev.brightnessPercent)
+                      put("brightnessMin", dev.brightnessMin)
+                      put("brightnessMax", dev.brightnessMax)
+                    }
+                  )
+                }
+              },
+            )
+          }
+          if (snapshot.cachedYandexScenarios.isNotEmpty()) {
+            put(
+              "cachedYandexScenarios",
+              JSONArray().apply {
+                snapshot.cachedYandexScenarios.take(20).forEach { sc ->
+                  put(
+                    JSONObject().apply {
+                      put("id", sc.id)
+                      put("name", sc.name)
+                      put("isActive", sc.isActive)
+                    }
+                  )
+                }
+              },
+            )
+          }
+          if (snapshot.cachedYandexUpdatedLabel.isNotBlank()) {
+            put("cachedYandexUpdatedLabel", snapshot.cachedYandexUpdatedLabel)
           }
         }
       val encoded = root.toString()

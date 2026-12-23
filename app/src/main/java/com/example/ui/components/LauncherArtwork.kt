@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
 import com.example.data.AppIconDiskCache
+import com.example.data.SharedHttpClient
 import com.example.model.AppItem
 import com.example.model.PreviewArtKind
 import com.example.model.PreviewItem
@@ -80,7 +82,6 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 
 internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
   val trimmed = rawUrl?.trim().orEmpty()
@@ -117,16 +118,17 @@ internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
 
 object ViturImageLoader {
   @Volatile private var instance: ImageLoader? = null
-  // Holds up to 32 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~3.6 MB max)
-  // so flipping between Camera hero and Favorites draws synchronously on Frame 0 with zero eviction flicker.
-  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(32)
+  // Holds up to 48 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~5.5 MB max)
+  // so flipping between Camera hero and Favorites or scrolling forward/back draws synchronously with zero eviction flicker.
+  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(48)
 
   fun get(context: Context): ImageLoader {
     instance?.let { return it }
     return synchronized(this) {
       val lowRam = AppIconDiskCache.isLowRamDevice(context)
       val okHttp =
-        OkHttpClient.Builder()
+        SharedHttpClient.base
+          .newBuilder()
           .followRedirects(true)
           .followSslRedirects(true)
           .connectTimeout(8, TimeUnit.SECONDS)
@@ -926,6 +928,7 @@ fun PreviewCardBackdrop(
   modifier: Modifier = Modifier,
   deferNetworkLoad: Boolean = false,
   forcePlaceholder: Boolean = false,
+  loadDelayMs: Long = 0L,
 ) {
   val context = LocalContext.current
   val colors = ViturTheme.colors
@@ -949,6 +952,19 @@ fun PreviewCardBackdrop(
       ViturImageLoader.getCachedPreviewImageBitmap(context, activeUrl)
     }
 
+  var delayGateOpen by remember(activeUrl, loadDelayMs) {
+    mutableStateOf(loadDelayMs <= 0L || cachedImageBitmap != null)
+  }
+  LaunchedEffect(activeUrl, loadDelayMs, deferNetworkLoad, forcePlaceholder) {
+    if (cachedImageBitmap != null || activeUrl == null || deferNetworkLoad || forcePlaceholder) {
+      return@LaunchedEffect
+    }
+    if (loadDelayMs > 0L && !delayGateOpen) {
+      delay(loadDelayMs)
+      delayGateOpen = true
+    }
+  }
+
   val fallbackBrush =
     remember(preview.accentStartHex, preview.accentEndHex, colors.cardGradientStart, colors.cardGradientEnd) {
       if (preview.accentStartHex == 0xFF0F294A && preview.accentEndHex == 0xFF1E3A8A) {
@@ -971,8 +987,8 @@ fun PreviewCardBackdrop(
         filterQuality = FilterQuality.Low,
         modifier = Modifier.fillMaxSize(),
       )
-    } else if (activeUrl != null && (deferNetworkLoad || forcePlaceholder)) {
-      // Clean silent card gradient instead of flashing text churn while scrolling or transitioning
+    } else if (activeUrl != null && (deferNetworkLoad || forcePlaceholder || !delayGateOpen)) {
+      // Clean silent card gradient instead of firing 3 simultaneous uncached decodes on the same frame
       Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
     } else if (activeUrl != null) {
       val imageLoader = remember(context) { ViturImageLoader.get(context) }

@@ -1473,6 +1473,7 @@ fun MacOsHomeContent(
     var allowSpotlightBridgeFocus by remember { mutableStateOf(false) }
     var pendingSpotlightFocusAfterLoad by remember { mutableStateOf(false) }
     var pendingSourceMenuFocus by remember { mutableStateOf(false) }
+    val sourceMenuClosedAtMs = remember { longArrayOf(0L) }
     var spotlightEnterTick by remember { mutableIntStateOf(0) }
 
     val cameraRestoreTick = remember { mutableIntStateOf(0) }
@@ -1549,21 +1550,28 @@ fun MacOsHomeContent(
 
     val focusInitialPinnedHero = remember {
       {
-        holdingGroupBridgeFocus = false
-        allowSpotlightBridgeFocus = false
-        pendingSpotlightFocusAfterLoad = false
-        pendingSourceMenuFocus = false
-        currentPage = 0
-        rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
-        focusedZone = ThemedZone.PREVIEW
-        if (latestHasPinnedCameraHero) {
-          runCatching { cameraHeroFocusRequester.requestFocus() }
-          heroGroupState = HeroGroupState.CAMERA_FOCUSED
-          cameraEnterTick.intValue++
-        } else {
-          heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
-          rightCardFocusTick++
+        val inSourceMenuGuard =
+          pendingSourceMenuFocus ||
+            (sourceMenuClosedAtMs[0] > 0L &&
+              android.os.SystemClock.uptimeMillis() - sourceMenuClosedAtMs[0] < 650L)
+        if (!inSourceMenuGuard) {
+          holdingGroupBridgeFocus = false
+          allowSpotlightBridgeFocus = false
+          pendingSpotlightFocusAfterLoad = false
+          pendingSourceMenuFocus = false
+          currentPage = 0
+          rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
+          focusedZone = ThemedZone.PREVIEW
+          if (latestHasPinnedCameraHero) {
+            runCatching { cameraHeroFocusRequester.requestFocus() }
+            heroGroupState = HeroGroupState.CAMERA_FOCUSED
+            cameraEnterTick.intValue++
+          } else {
+            heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+            rightCardFocusTick++
+          }
         }
+        Unit
       }
     }
 
@@ -1651,41 +1659,47 @@ fun MacOsHomeContent(
 
     val triggerHomeBackReset = remember {
       {
-        if (latestHasPinnedSpecialHero) {
-          when (latestHeroGroupState) {
-            HeroGroupState.INNER_CONTROL -> {
-              runCatching { cameraHeroFocusRequester.requestFocus() }
-              heroGroupState = HeroGroupState.CAMERA_FOCUSED
-              cameraEnterTick.intValue++
-            }
-            HeroGroupState.RIGHT_CARD_INNER -> {
-              exitRightInnerToOutline()
-            }
-            HeroGroupState.RIGHT_CARD_OUTLINE -> {
-              if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
-                rightHeroPage = 0
-              } else if (latestHasPinnedCameraHero) {
+        val inSourceMenuGuard =
+          pendingSourceMenuFocus ||
+            (sourceMenuClosedAtMs[0] > 0L &&
+              android.os.SystemClock.uptimeMillis() - sourceMenuClosedAtMs[0] < 650L)
+        if (!inSourceMenuGuard) {
+          if (latestHasPinnedSpecialHero) {
+            when (latestHeroGroupState) {
+              HeroGroupState.INNER_CONTROL -> {
                 runCatching { cameraHeroFocusRequester.requestFocus() }
                 heroGroupState = HeroGroupState.CAMERA_FOCUSED
                 cameraEnterTick.intValue++
-              } else {
+              }
+              HeroGroupState.RIGHT_CARD_INNER -> {
+                exitRightInnerToOutline()
+              }
+              HeroGroupState.RIGHT_CARD_OUTLINE -> {
+                if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
+                  rightHeroPage = 0
+                } else if (latestHasPinnedCameraHero) {
+                  runCatching { cameraHeroFocusRequester.requestFocus() }
+                  heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                  cameraEnterTick.intValue++
+                } else {
+                  focusInitialPinnedHero()
+                  onHomeBack()
+                }
+              }
+              HeroGroupState.CAMERA_FOCUSED -> {
+                onHomeBack()
+              }
+              HeroGroupState.APP_PREVIEW -> {
                 focusInitialPinnedHero()
                 onHomeBack()
               }
             }
-            HeroGroupState.CAMERA_FOCUSED -> {
-              onHomeBack()
-            }
-            HeroGroupState.APP_PREVIEW -> {
-              focusInitialPinnedHero()
-              onHomeBack()
-            }
+          } else {
+            focusedZone = ThemedZone.DOCK
+            dockResetTick++
+            runCatching { dockFocusRequester.requestFocus() }
+            onHomeBack()
           }
-        } else {
-          focusedZone = ThemedZone.DOCK
-          dockResetTick++
-          runCatching { dockFocusRequester.requestFocus() }
-          onHomeBack()
         }
         Unit
       }
@@ -1815,8 +1829,16 @@ fun MacOsHomeContent(
       val closed = wasOverlayOpen && !isOverlayOpen
       wasOverlayOpen = isOverlayOpen
       if (closed) {
+        if (pendingSourceMenuFocus) {
+          sourceMenuClosedAtMs[0] = android.os.SystemClock.uptimeMillis()
+          if (latestHasPinnedSpecialHero) {
+            heroGroupState = HeroGroupState.APP_PREVIEW
+          }
+        }
         val inAppPreviewMode =
-          !latestHasPinnedSpecialHero || latestHeroGroupState == HeroGroupState.APP_PREVIEW
+          !latestHasPinnedSpecialHero ||
+            latestHeroGroupState == HeroGroupState.APP_PREVIEW ||
+            pendingSourceMenuFocus
         if (focusedZone == ThemedZone.PREVIEW && inAppPreviewMode && latestIsCarouselLoading) {
           allowSpotlightBridgeFocus = true
           pendingSpotlightFocusAfterLoad = true
@@ -1825,7 +1847,7 @@ fun MacOsHomeContent(
         }
         delay(60L)
         if (focusedZone == ThemedZone.PREVIEW) {
-          if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW) {
+          if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW && !pendingSourceMenuFocus) {
             when (latestHeroGroupState) {
               HeroGroupState.RIGHT_CARD_OUTLINE -> requestRightCardOutlineFocus()
               HeroGroupState.RIGHT_CARD_INNER ->
@@ -1877,7 +1899,7 @@ fun MacOsHomeContent(
         }
         return@LaunchedEffect
       }
-      if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW) {
+      if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW && !pendingSourceMenuFocus) {
         allowSpotlightBridgeFocus = false
         pendingSpotlightFocusAfterLoad = false
         pendingSourceMenuFocus = false
@@ -1925,6 +1947,9 @@ fun MacOsHomeContent(
 
     val triggerOpenSourceMenu = remember {
       {
+        if (latestHasPinnedSpecialHero) {
+          heroGroupState = HeroGroupState.APP_PREVIEW
+        }
         focusedZone = ThemedZone.PREVIEW
         pendingSourceMenuFocus = true
         pendingSpotlightFocusAfterLoad = true
@@ -2179,6 +2204,7 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
+                      isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) cameraRestoreTick.intValue else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
@@ -2239,6 +2265,7 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
+                      isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) cameraRestoreTick.intValue else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
@@ -2302,6 +2329,7 @@ fun MacOsHomeContent(
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
+                      isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = cameraEnterTick.intValue,
                       restoreCarouselTick = cameraRestoreTick.intValue,
                       onOpenFullscreen = onOpenCameraFullscreen,
@@ -2731,6 +2759,7 @@ private fun MacOsSpotlightRow(
               isCompact = isCompact,
               forcePlaceholder = isFastPreviewScrolling,
               deferNetworkLoad = isFastPreviewScrolling || deferInitialNetworkLoad || isLoading,
+              loadDelayMs = slot * 75L,
               onClick = {
                 selectedIndex = globalIndex
                 latestOnActivated(preview)
@@ -2754,6 +2783,7 @@ private fun MacOsSpotlightCard(
   isCompact: Boolean,
   forcePlaceholder: Boolean,
   deferNetworkLoad: Boolean = forcePlaceholder,
+  loadDelayMs: Long = 0L,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -2794,6 +2824,7 @@ private fun MacOsSpotlightCard(
         preview = preview,
         deferNetworkLoad = deferNetworkLoad,
         forcePlaceholder = forcePlaceholder,
+        loadDelayMs = loadDelayMs,
         modifier = Modifier.fillMaxSize(),
       )
     }
@@ -3681,6 +3712,7 @@ fun PlayStatoonHomeContent(
             selectedCameraCount = state.selectedCameras.size,
             hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
             suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+            isStreamDeferred = !state.isCameraStreamReady,
             enterCarouselTick = cameraEnterTick.intValue,
             restoreCarouselTick = cameraRestoreTick.intValue,
             onOpenFullscreen = onOpenCameraFullscreen,
@@ -3743,6 +3775,7 @@ fun PlayStatoonHomeContent(
           selectedCameraCount = state.selectedCameras.size,
           hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
           suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+          isStreamDeferred = !state.isCameraStreamReady,
           enterCarouselTick = cameraEnterTick.intValue,
           restoreCarouselTick = cameraRestoreTick.intValue,
           onOpenFullscreen = onOpenCameraFullscreen,

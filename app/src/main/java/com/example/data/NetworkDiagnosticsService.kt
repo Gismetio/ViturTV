@@ -77,21 +77,23 @@ data class DiagnosticsState(
 class NetworkDiagnosticsService(context: Context) {
 
   private val appContext = context.applicationContext
-  private val httpClient =
-    OkHttpClient.Builder()
+  private val httpClient: OkHttpClient by lazy {
+    SharedHttpClient.base.newBuilder()
       .connectTimeout(4, TimeUnit.SECONDS)
       .readTimeout(6, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()
+  }
 
-  private val cameraProbeClient =
-    OkHttpClient.Builder()
+  private val cameraProbeClient: OkHttpClient by lazy {
+    SharedHttpClient.base.newBuilder()
       .connectTimeout(3500, TimeUnit.MILLISECONDS)
       .readTimeout(3500, TimeUnit.MILLISECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()
+  }
 
   fun readConnectionInfo(): NetworkConnectionInfo {
     val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

@@ -1065,4 +1065,80 @@ class ExampleRobolectricTest {
       assertEquals(com.example.model.MacOsLiveWallpaper.COSMOS.id, afterSelect.settings.macOsLiveWallpaperId)
       prefs.resetDefaults()
     }
+
+  @Test
+  fun `startup snapshot cache round trips camera playlist and yandex smart home state`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val cache = com.example.data.StartupSnapshotCache(context)
+    val camEntry =
+      com.example.model.CameraEntry(
+        id = "cam-1",
+        title = "Двор",
+        streamUrl = "https://example.com/cam1.m3u8",
+      )
+    val room = com.example.data.YandexRoom(id = "r1", name = "Гостиная")
+    val device =
+      com.example.data.YandexSmartDevice(
+        id = "d1",
+        name = "Лампа",
+        type = "devices.types.light",
+        roomId = "r1",
+        isOn = true,
+        supportsOnOff = true,
+        supportsBrightness = true,
+        brightnessPercent = 75,
+      )
+    val scenario = com.example.data.YandexScenario(id = "s1", name = "Вечер", isActive = true)
+
+    cache.write(
+      com.example.data.StartupSnapshot(
+        allApps = emptyList(),
+        favoriteIds = LauncherDefaults.DEFAULT_FAVORITE_IDS,
+        hasCustomFavorites = true,
+        hdmiInputs = emptyList(),
+        hdmiOverrides = emptyMap(),
+        appPreviewSources = emptyMap(),
+        themeId = "standard",
+        layoutThemeId = "standard",
+        macOsWallpaperMode = "static",
+        macOsStaticWallpaperId = "midnight",
+        macOsLiveWallpaperId = "aurora",
+        macOsRandomWallpaperCategory = "auto",
+        macOsRandomWallpaperPools = emptyMap(),
+        weatherCity = LauncherDefaults.DEFAULT_WEATHER_CITY,
+        autoplayVideoPreviews = true,
+        showTrailers = true,
+        randomCarouselVideos = true,
+        maxPreviews = 15,
+        showWeatherTab = true,
+        disableCamera = false,
+        cameraInsteadOfCarousel = true,
+        yandexInsteadOfCarousel = true,
+        cachedCameraSourceUrl = "https://example.com/list.m3u",
+        cachedCameraPlaylist = listOf(camEntry),
+        cachedCameraActiveIndex = 0,
+        cachedCameraLastProbeMs = 123456L,
+        cachedYandexHasToken = true,
+        cachedYandexRooms = listOf(room),
+        cachedYandexDevices = listOf(device),
+        cachedYandexScenarios = listOf(scenario),
+        cachedYandexUpdatedLabel = "12:34",
+      )
+    )
+
+    val loaded = cache.read()
+    assertNotNull(loaded)
+    assertEquals("https://example.com/list.m3u", loaded!!.cachedCameraSourceUrl)
+    assertEquals(1, loaded.cachedCameraPlaylist.size)
+    assertEquals("Двор", loaded.cachedCameraPlaylist[0].title)
+    assertEquals(123456L, loaded.cachedCameraLastProbeMs)
+    assertTrue(loaded.cachedYandexHasToken)
+    assertEquals(1, loaded.cachedYandexRooms.size)
+    assertEquals("Гостиная", loaded.cachedYandexRooms[0].name)
+    assertEquals(1, loaded.cachedYandexDevices.size)
+    assertTrue(loaded.cachedYandexDevices[0].isOn)
+    assertEquals(75, loaded.cachedYandexDevices[0].brightnessPercent)
+    assertEquals(1, loaded.cachedYandexScenarios.size)
+    assertEquals("12:34", loaded.cachedYandexUpdatedLabel)
+  }
 }

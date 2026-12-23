@@ -50,19 +50,14 @@ import org.xmlpull.v1.XmlPullParserFactory
 
 class TvAppRepository(private val context: Context) {
 
-  private val httpClient =
-    OkHttpClient.Builder()
-      .dispatcher(
-        Dispatcher().apply {
-          maxRequests = 24
-          maxRequestsPerHost = 8
-        }
-      )
+  private val httpClient: OkHttpClient by lazy {
+    SharedHttpClient.base.newBuilder()
       .connectTimeout(5, TimeUnit.SECONDS)
       .readTimeout(7, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()
+  }
 
   private data class CachedPool(
     val sources: List<PreviewSourceOption>,

@@ -638,6 +638,9 @@ fun CarouselSourceMenuOverlay(
     }
   }
 
+  var pendingEnterSource by remember { mutableStateOf<PreviewSourceOption?>(null) }
+  var pendingDismiss by remember { mutableStateOf(false) }
+
   Box(modifier = modifier.fillMaxSize()) {
     Box(
       modifier =
@@ -665,10 +668,41 @@ fun CarouselSourceMenuOverlay(
           .onPreviewKeyEvent { keyEvent ->
             val k = keyEvent.key
             val nativeCode = keyEvent.nativeKeyEvent.keyCode
-            if (keyEvent.type != KeyEventType.KeyDown) {
-              return@onPreviewKeyEvent k == Key.Back ||
+            val isEnterKey =
+              k == Key.DirectionCenter ||
+                k == Key.Enter ||
+                k == Key.NumPadEnter ||
+                nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+            val isDismissKey =
+              k == Key.DirectionRight ||
+                k == Key.Back ||
                 k == Key.Escape ||
                 nativeCode == AndroidKeyEvent.KEYCODE_BACK
+            if (keyEvent.type != KeyEventType.KeyDown) {
+              if (keyEvent.type == KeyEventType.KeyUp) {
+                if (isEnterKey) {
+                  val chosen = pendingEnterSource
+                  pendingEnterSource = null
+                  if (chosen != null) {
+                    latestOnSelectSource(chosen)
+                    latestOnDismiss()
+                  }
+                  return@onPreviewKeyEvent true
+                }
+                if (isDismissKey) {
+                  val shouldDismiss = pendingDismiss
+                  pendingDismiss = false
+                  if (shouldDismiss) {
+                    latestOnDismiss()
+                  }
+                  return@onPreviewKeyEvent true
+                }
+              }
+              return@onPreviewKeyEvent isEnterKey ||
+                isDismissKey ||
+                k == Key.DirectionLeft ||
+                k == Key.DirectionUp ||
+                k == Key.DirectionDown
             }
             when {
               k == Key.DirectionDown -> {
@@ -679,21 +713,16 @@ fun CarouselSourceMenuOverlay(
                 selectedIndex = (selectedIndex - 1 + sources.size) % sources.size
                 true
               }
-              k == Key.DirectionCenter ||
-                k == Key.Enter ||
-                k == Key.NumPadEnter ||
-                nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER -> {
-                sources.getOrNull(selectedIndex)?.let { chosen ->
-                  latestOnSelectSource(chosen)
-                  latestOnDismiss()
+              isEnterKey -> {
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  pendingEnterSource = sources.getOrNull(selectedIndex)
                 }
                 true
               }
-              k == Key.DirectionRight ||
-                k == Key.Back ||
-                k == Key.Escape ||
-                nativeCode == AndroidKeyEvent.KEYCODE_BACK -> {
-                latestOnDismiss()
+              isDismissKey -> {
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  pendingDismiss = true
+                }
                 true
               }
               k == Key.DirectionLeft -> true
@@ -1019,6 +1048,7 @@ fun HomeDashboardContent(
   var allowCarouselBridgeFocus by remember { mutableStateOf(false) }
   var pendingCarouselFocusAfterLoad by remember { mutableStateOf(false) }
   var pendingSourceMenuFocus by remember { mutableStateOf(false) }
+  val sourceMenuClosedAtMs = remember { longArrayOf(0L) }
   val rightCardFocusRequester = remember { FocusRequester() }
   val cameraHeroFocusRequester = remember { FocusRequester() }
   var rightCardFocused by remember { mutableStateOf(false) }
@@ -1142,63 +1172,76 @@ fun HomeDashboardContent(
 
   val focusInitialPinnedHero = remember {
     {
-      holdingGroupBridgeFocus = false
-      currentPage = 0
-      rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
-      dockFocusRef.zone = HomeFocusZone.CAROUSEL
-      allowCarouselBridgeFocus = false
-      pendingCarouselFocusAfterLoad = false
-      if (latestHasPinnedCameraHero) {
-        runCatching { cameraHeroFocusRequester.requestFocus() }
-        heroGroupState = HeroGroupState.CAMERA_FOCUSED
-        enterCarouselTick++
-      } else {
-        heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
-        rightCardFocusTick++
+      val inSourceMenuGuard =
+        pendingSourceMenuFocus ||
+          (sourceMenuClosedAtMs[0] > 0L &&
+            android.os.SystemClock.uptimeMillis() - sourceMenuClosedAtMs[0] < 650L)
+      if (!inSourceMenuGuard) {
+        holdingGroupBridgeFocus = false
+        currentPage = 0
+        rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
+        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        allowCarouselBridgeFocus = false
+        pendingCarouselFocusAfterLoad = false
+        if (latestHasPinnedCameraHero) {
+          runCatching { cameraHeroFocusRequester.requestFocus() }
+          heroGroupState = HeroGroupState.CAMERA_FOCUSED
+          enterCarouselTick++
+        } else {
+          heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
+          rightCardFocusTick++
+        }
       }
+      Unit
     }
   }
 
   val triggerHomeBackReset: () -> Unit = remember {
     {
-      if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
-        when (latestHeroGroupState) {
-          HeroGroupState.INNER_CONTROL -> {
-            runCatching { cameraHeroFocusRequester.requestFocus() }
-            heroGroupState = HeroGroupState.CAMERA_FOCUSED
-            enterCarouselTick++
-          }
-          HeroGroupState.RIGHT_CARD_INNER -> {
-            exitRightInnerToOutline()
-          }
-          HeroGroupState.RIGHT_CARD_OUTLINE -> {
-            if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
-              rightHeroPage = 0
-            } else if (latestHasPinnedCameraHero) {
+      val inSourceMenuGuard =
+        pendingSourceMenuFocus ||
+          (sourceMenuClosedAtMs[0] > 0L &&
+            android.os.SystemClock.uptimeMillis() - sourceMenuClosedAtMs[0] < 650L)
+      if (!inSourceMenuGuard) {
+        if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+          when (latestHeroGroupState) {
+            HeroGroupState.INNER_CONTROL -> {
               runCatching { cameraHeroFocusRequester.requestFocus() }
               heroGroupState = HeroGroupState.CAMERA_FOCUSED
               enterCarouselTick++
-            } else {
+            }
+            HeroGroupState.RIGHT_CARD_INNER -> {
+              exitRightInnerToOutline()
+            }
+            HeroGroupState.RIGHT_CARD_OUTLINE -> {
+              if (latestHasPinnedYandexHero && latestRightHeroPage == 1) {
+                rightHeroPage = 0
+              } else if (latestHasPinnedCameraHero) {
+                runCatching { cameraHeroFocusRequester.requestFocus() }
+                heroGroupState = HeroGroupState.CAMERA_FOCUSED
+                enterCarouselTick++
+              } else {
+                focusInitialPinnedHero()
+                currentOnHomeBack()
+              }
+            }
+            HeroGroupState.CAMERA_FOCUSED -> {
+              currentOnHomeBack()
+            }
+            HeroGroupState.APP_PREVIEW -> {
               focusInitialPinnedHero()
               currentOnHomeBack()
             }
           }
-          HeroGroupState.CAMERA_FOCUSED -> {
-            currentOnHomeBack()
-          }
-          HeroGroupState.APP_PREVIEW -> {
-            focusInitialPinnedHero()
-            currentOnHomeBack()
-          }
+        } else {
+          dockFocusRef.zone = HomeFocusZone.DOCK
+          allowDockBridgeFocus = true
+          runCatching { dockBridgeFocusRequester.requestFocus() }
+          pendingDockFocusIndex = 0
+          dockTransitionTick++
+          currentPage = 0
+          currentOnHomeBack()
         }
-      } else {
-        dockFocusRef.zone = HomeFocusZone.DOCK
-        allowDockBridgeFocus = true
-        runCatching { dockBridgeFocusRequester.requestFocus() }
-        pendingDockFocusIndex = 0
-        dockTransitionTick++
-        currentPage = 0
-        currentOnHomeBack()
       }
       Unit
     }
@@ -1580,10 +1623,17 @@ fun HomeDashboardContent(
     val closed = wasOverlayOpen && !isOverlayOpen
     wasOverlayOpen = isOverlayOpen
     if (closed && state.activeTab == LauncherTab.HOME && currentLayoutId != LayoutThemeId.CINEMA) {
+      if (pendingSourceMenuFocus) {
+        sourceMenuClosedAtMs[0] = android.os.SystemClock.uptimeMillis()
+        if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+          heroGroupState = HeroGroupState.APP_PREVIEW
+        }
+      }
       val inAppPreviewMode =
         !latestHasPinnedSpecialHero ||
           currentLayoutId != LayoutThemeId.STANDARD ||
-          latestHeroGroupState == HeroGroupState.APP_PREVIEW
+          latestHeroGroupState == HeroGroupState.APP_PREVIEW ||
+          pendingSourceMenuFocus
       if (dockFocusRef.zone == HomeFocusZone.CAROUSEL &&
         inAppPreviewMode &&
         currentIsCarouselLoading
@@ -1617,7 +1667,16 @@ fun HomeDashboardContent(
                   allowCarouselBridgeFocus = false
                 }
               }
-              else -> restoreCarouselTick++
+              else ->
+                if (pendingSourceMenuFocus) {
+                  heroGroupState = HeroGroupState.APP_PREVIEW
+                  pendingSourceMenuFocus = false
+                  enterCarouselTick++
+                  withFrameNanos {}
+                  allowCarouselBridgeFocus = false
+                } else {
+                  restoreCarouselTick++
+                }
             }
           } else {
             val showingPinnedYandexNow =
@@ -1696,7 +1755,8 @@ fun HomeDashboardContent(
     }
     if (latestHasPinnedSpecialHero &&
       currentLayoutId == LayoutThemeId.STANDARD &&
-      latestHeroGroupState != HeroGroupState.APP_PREVIEW
+      latestHeroGroupState != HeroGroupState.APP_PREVIEW &&
+      !pendingSourceMenuFocus
     ) {
       allowCarouselBridgeFocus = false
       pendingCarouselFocusAfterLoad = false
@@ -1706,7 +1766,7 @@ fun HomeDashboardContent(
     val showingAppPreview =
       latestHasPinnedSpecialHero &&
         currentLayoutId == LayoutThemeId.STANDARD &&
-        latestHeroGroupState == HeroGroupState.APP_PREVIEW
+        (latestHeroGroupState == HeroGroupState.APP_PREVIEW || pendingSourceMenuFocus)
     val showingPinnedYandexNow = forceYandexHero && !isCameraMode && !showingAppPreview
     if (state.isCarouselLoading) {
       if (dockFocusRef.zone == HomeFocusZone.CAROUSEL) {
@@ -1753,6 +1813,9 @@ fun HomeDashboardContent(
   val currentOnOpenSourceMenu by rememberUpdatedState(onOpenSourceMenu)
   val triggerOpenSourceMenu = remember {
     {
+      if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+        heroGroupState = HeroGroupState.APP_PREVIEW
+      }
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
       pendingSourceMenuFocus = true
       pendingCarouselFocusAfterLoad = true
@@ -2103,6 +2166,7 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
+                      isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) restoreCarouselTick else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
@@ -2167,6 +2231,7 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
                       pauseStream = !showSpecialHeroNow,
+                      isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) restoreCarouselTick else 0,
                       onOpenFullscreen = onOpenCameraFullscreen,
@@ -2234,6 +2299,7 @@ fun HomeDashboardContent(
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen,
+                      isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = enterCarouselTick,
                       restoreCarouselTick = restoreCarouselTick,
                       onOpenFullscreen = onOpenCameraFullscreen,

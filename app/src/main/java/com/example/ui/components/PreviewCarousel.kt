@@ -372,7 +372,7 @@ fun AppVideoPreviewRow(
   // on a single IO decoder thread so flipping forward/back never hits a missing thumbnail or drops FPS.
   LaunchedEffect(windowStart, previews, isFastScrolling) {
     if (isFastScrolling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(260L)
+    delay(550L)
     val orderedCandidates =
       buildList {
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
@@ -385,23 +385,25 @@ fun AppVideoPreviewRow(
       val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(90L)
+      delay(180L)
     }
   }
 
   // Autoplay video preview only after sitting still on a card (never during navigation)
-  var activeVideoPreviewId by remember(previews) { mutableStateOf<String?>(null) }
-  LaunchedEffect(autoplayEnabled, previews) {
+  var activeVideoPreviewId by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(autoplayEnabled) {
     activeVideoPreviewId = null
-    if (!autoplayEnabled || previews.isEmpty()) return@LaunchedEffect
+    if (!autoplayEnabled) return@LaunchedEffect
     snapshotFlow {
-      Triple(carouselHasFocus, localFocusedIndex, hoveredPreviewId) to isFastScrolling
-    }.collectLatest { (focusState, fastScrolling) ->
+      Triple(carouselHasFocus, localFocusedIndex, hoveredPreviewId) to Pair(isFastScrolling, latestPreviews)
+    }.collectLatest { (focusState, scrollAndList) ->
       val (hasFocus, idx, hoveredId) = focusState
+      val (fastScrolling, list) = scrollAndList
       activeVideoPreviewId = null
+      if (list.isEmpty()) return@collectLatest
       val targetId =
         when {
-          hasFocus -> previews.getOrNull(idx.coerceIn(0, previews.lastIndex))?.id
+          hasFocus -> list.getOrNull(idx.coerceIn(0, list.lastIndex))?.id
           hoveredId != null -> hoveredId
           else -> null
         }
@@ -1005,6 +1007,7 @@ private fun PreviewVideoCard(
             preview = item,
             deferNetworkLoad = deferNetworkLoad,
             forcePlaceholder = forcePlaceholder,
+            loadDelayMs = slotIndex * 75L,
             modifier = Modifier.fillMaxSize(),
           )
         }
@@ -1098,6 +1101,7 @@ fun CameraPreviewHero(
   hasCustomCameraSelection: Boolean = false,
   suppressStream: Boolean = false,
   pauseStream: Boolean = false,
+  isStreamDeferred: Boolean = false,
   enterCarouselTick: Int,
   restoreCarouselTick: Int,
   onOpenFullscreen: () -> Unit,
@@ -1417,6 +1421,39 @@ fun CameraPreviewHero(
             tint = colors.cameraAccent.copy(alpha = 0.5f),
             modifier = Modifier.size(40.dp),
           )
+        }
+      } else if (isStreamDeferred) {
+        Box(
+          modifier = Modifier.fillMaxSize().background(colors.backgroundDeep.copy(alpha = 0.94f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(16.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Videocam,
+              contentDescription = null,
+              tint = colors.cameraAccent.copy(alpha = 0.72f),
+              modifier = Modifier.size(36.dp),
+            )
+            Text(
+              text = displayCameraTitle,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "Подключение после загрузки…",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.labelSmall,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       } else {
         CameraStreamSurface(

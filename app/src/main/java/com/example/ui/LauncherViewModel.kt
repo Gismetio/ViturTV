@@ -58,6 +58,7 @@ import com.example.model.QuickActionKind
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
 import com.example.model.WeatherInfo
+import com.example.ui.components.ScreensaverImageCache
 import com.example.ui.components.ViturImageLoader
 import com.example.ui.components.WeatherEffectType
 import com.example.ui.components.hydrateFavoriteSquareIconsFromDisk
@@ -154,6 +155,7 @@ data class LauncherUiState(
   val yandexSmartHome: YandexSmartHomeState = YandexSmartHomeState(),
   val isRefreshingRandomWallpapers: Boolean = false,
   val randomWallpaperRefreshTick: Int = 0,
+  val isCameraStreamReady: Boolean = false,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -214,12 +216,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val hasTvListingsPermission = MutableStateFlow(false)
   private val isDefaultHome = MutableStateFlow(false)
   private val requestTvPermissionTick = MutableStateFlow(0)
-  private val cameraResolution =
-    MutableStateFlow(
-      StreamResolution(url = LauncherDefaults.DEFAULT_CAMERA_URL, kind = StreamKind.PROBING)
-    )
-  private val cameraPlaylist = MutableStateFlow<List<CameraEntry>>(emptyList())
-  private val activeCameraIndex = MutableStateFlow(0)
+  private val initialCachedCameraPlaylist: List<CameraEntry> =
+    if (initialSnapshot != null &&
+      initialSnapshot.cachedCameraPlaylist.isNotEmpty() &&
+      initialSnapshot.cachedCameraSourceUrl == initialSettings.cameraUrl
+    ) {
+      initialSnapshot.cachedCameraPlaylist
+    } else {
+      emptyList()
+    }
+  private val initialSelectedCameras: List<CameraEntry> =
+    resolveSelectedCameras(initialCachedCameraPlaylist, initialSettings)
+  private val initialActiveCameraIndex: Int =
+    if (initialSelectedCameras.isEmpty()) 0
+    else (initialSnapshot?.cachedCameraActiveIndex ?: 0).coerceIn(0, initialSelectedCameras.lastIndex)
+  private val initialCameraResolution: StreamResolution =
+    initialSelectedCameras.getOrNull(initialActiveCameraIndex)?.let { entry ->
+      StreamResolution(
+        url = entry.streamUrl,
+        kind = streamKindForUrl(entry.streamUrl),
+      )
+    } ?: StreamResolution(url = initialSettings.cameraUrl, kind = StreamKind.PROBING)
+
+  private val cameraResolution = MutableStateFlow(initialCameraResolution)
+  private val cameraPlaylist = MutableStateFlow(initialCachedCameraPlaylist)
+  private val activeCameraIndex = MutableStateFlow(initialActiveCameraIndex)
+  private val isCameraStreamReady = MutableStateFlow(false)
   private val isCameraPlaylistLoading = MutableStateFlow(false)
   private val cameraPlaylistError = MutableStateFlow<String?>(null)
   private val isCameraFullscreen = MutableStateFlow(false)
@@ -266,7 +288,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           } ?: com.example.data.SystemMonitorSnapshot()
       )
     )
-  private val yandexSmartHomeState = MutableStateFlow(YandexSmartHomeState())
+  private val yandexSmartHomeState =
+    MutableStateFlow(
+      initialSnapshot?.let { snap ->
+        YandexSmartHomeState(
+          hasToken = snap.cachedYandexHasToken,
+          rooms = snap.cachedYandexRooms,
+          devices = snap.cachedYandexDevices,
+          scenarios = snap.cachedYandexScenarios,
+          lastUpdatedLabel = snap.cachedYandexUpdatedLabel,
+        )
+      } ?: YandexSmartHomeState()
+    )
   private val isRefreshingRandomWallpapers = MutableStateFlow(false)
   private val randomWallpaperRefreshTick = MutableStateFlow(0)
 
@@ -289,9 +322,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var lastInstallLaunchMs: Long = 0L
   private var dismissedUpdatePromptBuild: Int? = null
   private var lastGithubCheckMs: Long = 0L
-  private var lastCameraSourceUrl: String = ""
-  private var lastCameraProbeTimeMs: Long = 0L
+  private var lastCameraSourceUrl: String =
+    if (initialCachedCameraPlaylist.isNotEmpty()) initialSettings.cameraUrl else ""
+  private var lastCameraProbeTimeMs: Long =
+    if (initialCachedCameraPlaylist.isNotEmpty()) (initialSnapshot?.cachedCameraLastProbeMs ?: 0L) else 0L
   private var lastFallbackCameraResolution: StreamResolution? = null
+  private val phasedBootStarted = AtomicBoolean(false)
+  private val yandexPollingStarted = AtomicBoolean(false)
+  private var phasedBootJob: Job? = null
 
   private val tvInputManager: TvInputManager? =
     runCatching {
@@ -619,6 +657,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(isRefreshingRandomWallpapers.combine(randomWallpaperRefreshTick) { r, t -> r to t }) { state, (refreshing, tick) ->
         state.copy(isRefreshingRandomWallpapers = refreshing, randomWallpaperRefreshTick = tick)
       }
+      .combine(isCameraStreamReady) { state, ready -> state.copy(isCameraStreamReady = ready) }
       .distinctUntilChanged()
       .stateIn(
         viewModelScope,
@@ -631,15 +670,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           hdmiInputs = initialResolvedHdmi,
           weather = initialSnapshot?.weather ?: WeatherInfo(),
           settings = initialSettings,
+          cameraResolution = initialCameraResolution,
+          cameraPlaylist = initialCachedCameraPlaylist,
+          selectedCameras = initialSelectedCameras,
+          activeCameraIndex = initialActiveCameraIndex,
+          activeCameraEntry = initialSelectedCameras.getOrNull(initialActiveCameraIndex),
           githubBuildNumber = initialSnapshot?.cachedGithubBuild,
+          yandexSmartHome = yandexSmartHomeState.value,
+          isCameraStreamReady = false,
         ),
       )
 
   init {
-    // Hydrate cached carousel previews immediately on IO so frame 1 is ready with zero network stall
+    // Hydrate cached carousel previews & Frame-0 favorite icon disk fallback quietly off the main thread
     hydrateCarouselFromDiskCache()
-    // ViturApplication already loaded the active theme's favorite atlas synchronously on Frame 0;
-    // only touch disk asynchronously for the active theme format, deferring heavy preload until after boot frames.
     if (initialFavoriteApps.isNotEmpty()) {
       val usesSquareDock =
         initialSettings.layoutThemeId == "cinema" || initialSettings.layoutThemeId == "prism"
@@ -656,41 +700,114 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
           hydrateFavoriteTileArtworksFromDisk(appCtx, favPkgs)
         }
-        delay(1_200L)
-        if (usesSquareDock) {
-          preloadFavoriteSquareIcons(appCtx, initialFavoriteApps)
-        } else {
-          preloadAppArtworks(appCtx, initialFavoriteApps)
-        }
       }
-    }
-    refreshAppsAndInputs(deferHeavyScan = initialSnapshot != null)
-    // Defer non-visual system Binder registrations & sound synthesis so initial TV frames draw uninterrupted
-    viewModelScope.launch {
-      delay(350L)
-      registerTvInputCallback()
-      registerWifiMonitor()
-      registerVolumeMonitor()
-      delay(400L)
-      navSoundManager.warmUpAsync()
     }
     observeWeatherCity()
     observeCameraPreferences()
     observeYandexPreferences()
-    startYandexAutoPolling()
     observeSnapshotUpdates()
+    if (initialSnapshot == null) {
+      // Fresh install (no cached snapshot): load apps immediately so the dock isn't empty for 4s
+      refreshAppsAndInputs(deferHeavyScan = false)
+    }
+    // Safety fallback if Activity frame callback never fires (e.g., headless tests)
     viewModelScope.launch {
-      delay(4_500L)
-      checkGithubUpdateOnStartup()
+      delay(1_200L)
+      onFirstFrameRendered()
     }
-    viewModelScope.launch(Dispatchers.IO) {
-      delay(2_200L)
-      SystemMonitorService.enforceFrozenPackages(getApplication())
-    }
-    viewModelScope.launch(Dispatchers.IO) {
-      delay(6_000L)
-      appRepo.purgeExpiredCarouselCache()
-    }
+  }
+
+  /**
+   * 4-stage phased cold-start orchestrator triggered right after Frame 0 is drawn.
+   * Spreads Binder registrations, Camera ExoPlayer/probe, Yandex Smart Home, Weather,
+   * APK scan, and screensaver pre-warming apart so neither a 4K TV nor a budget TV stalls at boot.
+   */
+  fun onFirstFrameRendered() {
+    if (!phasedBootStarted.compareAndSet(false, true)) return
+    phasedBootJob?.cancel()
+    phasedBootJob =
+      viewModelScope.launch {
+        val appCtx = getApplication<Application>()
+        val lowRam = AppIconDiskCache.isLowRamDevice(appCtx)
+        val stage1Ms = if (lowRam) 400L else 250L
+        val stage2GapMs = if (lowRam) 800L else 600L
+        val stage3GapMs = if (lowRam) 1_000L else 750L
+        val stage4GapMs = if (lowRam) 1_800L else 1_600L
+
+        // Stage 1: Binder listeners, audio warm-up, and Keystore token decrypt off the main thread
+        delay(stage1Ms)
+        registerTvInputCallback()
+        registerWifiMonitor()
+        registerVolumeMonitor()
+        navSoundManager.warmUpAsync()
+        val hasYandexToken = runCatching { yandexSmartHomeService.readTokenAsync() != null }.getOrDefault(false)
+        if (yandexSmartHomeState.value.hasToken != hasYandexToken) {
+          yandexSmartHomeState.value = yandexSmartHomeState.value.copy(hasToken = hasYandexToken)
+        }
+
+        // Stage 2: Enable Camera ExoPlayer surface + single deduplicated playlist probe
+        delay(stage2GapMs)
+        isCameraStreamReady.value = true
+        val s2 = settingsFlow.value
+        val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+        if (!s2.disableCamera && (s2.cameraInsteadOfCarousel || activeApp?.isCamera == true)) {
+          probeCameraStream(force = false)
+        }
+
+        // Stage 3: Quiet Yandex Smart Home refresh (cached cards remain visible) + Weather refresh + polling
+        delay(stage3GapMs)
+        val s3 = settingsFlow.value
+        if (s3.yandexInsteadOfCarousel && hasYandexToken) {
+          refreshYandexSmartHome(silent = true)
+        }
+        val currentWeather = weather.value
+        val weatherCity = s3.weatherCity
+        val needWeatherFetch =
+          !currentWeather.isLive || !currentWeather.city.equals(weatherCity, ignoreCase = true)
+        if (needWeatherFetch) {
+          val fetched = appRepo.fetchWeather(weatherCity)
+          if (fetched.isLive || !weather.value.isLive) {
+            weather.value = fetched
+            scheduleSnapshotPersist()
+          }
+        }
+        startYandexAutoPolling()
+
+        // Stage 4: Deferred heavy APK/HDMI scan, icon preloads, screensaver pre-warm & maintenance
+        delay(stage4GapMs)
+        val s4 = settingsFlow.value
+        val usesSquareDock = s4.layoutThemeId == "cinema" || s4.layoutThemeId == "prism"
+        launch(Dispatchers.IO) {
+          val favApps = initialFavoriteApps
+          if (favApps.isNotEmpty()) {
+            if (usesSquareDock) {
+              preloadFavoriteSquareIcons(appCtx, favApps)
+            } else {
+              preloadAppArtworks(appCtx, favApps)
+            }
+          }
+          SystemMonitorService.enforceFrozenPackages(appCtx)
+          appRepo.purgeExpiredCarouselCache()
+          ScreensaverImageCache.warmFirstPhoto(
+            context = appCtx,
+            randomCategoryId = s4.macOsRandomWallpaperCategory,
+            selectedUrlsByCategory = s4.macOsRandomWallpaperSelectedUrls,
+            customPoolsByCategory = s4.macOsRandomWallpaperPools,
+          )
+        }
+        if (initialSnapshot != null) {
+          refreshAppsAndInputs(deferHeavyScan = false)
+        }
+        delay(1_200L)
+        if (needWeatherFetch.not()) {
+          val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
+          if (fetched.isLive) {
+            weather.value = fetched
+            scheduleSnapshotPersist()
+          }
+        }
+        checkGithubUpdateOnStartup()
+      }
   }
 
   private fun registerTvInputCallback() {
@@ -1077,12 +1194,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     snapshotPersistJob?.cancel()
     snapshotPersistJob =
       viewModelScope.launch(Dispatchers.IO) {
-        delay(220L)
+        delay(1_800L)
         val apps = allApps.value
         val s = settingsFlow.value
         if (apps.isEmpty() && rawHdmiInputs.value.isEmpty() && cachedGithubBuild.value == null) {
           return@launch
         }
+        val yh = yandexSmartHomeState.value
         startupCache.write(
           StartupSnapshot(
             allApps = apps,
@@ -1116,6 +1234,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             lastStorageTotalBytes = systemMonitorState.value.snapshot.storageTotalBytes,
             lastStorageFreeBytes = systemMonitorState.value.snapshot.storageFreeBytes,
             lastStorageUsedPercent = systemMonitorState.value.snapshot.storageUsedPercent,
+            cachedCameraSourceUrl = lastCameraSourceUrl,
+            cachedCameraPlaylist = cameraPlaylist.value,
+            cachedCameraActiveIndex = activeCameraIndex.value,
+            cachedCameraLastProbeMs = lastCameraProbeTimeMs,
+            cachedYandexHasToken = yh.hasToken,
+            cachedYandexRooms = yh.rooms,
+            cachedYandexDevices = yh.devices,
+            cachedYandexScenarios = yh.scenarios,
+            cachedYandexUpdatedLabel = yh.lastUpdatedLabel,
           )
         )
         val appMap = apps.associateBy { it.id }
@@ -1268,9 +1395,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         installPendingUpdateApk()
       }
     }
-    if (!currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
+    if (isCameraStreamReady.value && !currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
       probeCameraStream(force = false)
-    } else {
+    } else if (isCameraStreamReady.value) {
       val currentApp = allApps.value.find { it.id == settledAppId.value }
       if (currentApp != null && !currentApp.isCamera && activePreviews.value.isEmpty()) {
         loadFocusedAppContent(currentApp, immediate = true)
@@ -1312,12 +1439,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .collect { city ->
           if (isInitialColdEmission) {
             isInitialColdEmission = false
-            // If we already have cached live weather on cold start, avoid network/CPU contention during boot
-            if (initialSnapshot?.weather?.isLive == true &&
-              initialSnapshot.weather.city.equals(city, ignoreCase = true)
-            ) {
-              delay(2_500L)
-            }
+            // Initial weather fetch is scheduled in phased boot Stage 3
+            return@collect
           }
           val fetched = appRepo.fetchWeather(city)
           val sameCity = weather.value.city.equals(city, ignoreCase = true)
@@ -1344,9 +1467,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .collect { (disableCamera, cameraInsteadOfCarousel, _) ->
           if (isInitialColdEmission) {
             isInitialColdEmission = false
-            if (initialSnapshot != null) {
-              delay(700L)
-            }
+            // Initial camera probe is scheduled in phased boot Stage 2
+            return@collect
           }
           prefsRepo.syncCameraFavoritePosition()
           if (disableCamera) {
@@ -1377,7 +1499,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 focusedAppId.value = fallback?.id
                 settledAppId.value = fallback?.id
               }
-              probeCameraStream(force = false)
+              if (isCameraStreamReady.value) {
+                probeCameraStream(force = false)
+              }
             }
           }
         }
@@ -1393,11 +1517,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         .collect { enabled ->
           if (isInitialColdEmission) {
             isInitialColdEmission = false
-            if (initialSnapshot != null) {
-              delay(800L)
-            }
+            // Initial Yandex token decrypt & refresh are scheduled in phased boot Stages 1 & 3
+            return@collect
           }
-          val hasToken = yandexSmartHomeService.hasToken()
+          val hasToken = yandexSmartHomeService.readTokenAsync() != null
           if (yandexSmartHomeState.value.hasToken != hasToken) {
             yandexSmartHomeState.value =
               yandexSmartHomeState.value.copy(hasToken = hasToken)
@@ -1410,12 +1533,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   private fun startYandexAutoPolling() {
+    if (!yandexPollingStarted.compareAndSet(false, true)) return
     viewModelScope.launch {
       while (true) {
         delay(8_000L)
         val st = yandexSmartHomeState.value
         val panelVisible = settingsFlow.value.yandexInsteadOfCarousel
-        if (yandexSmartHomeService.hasToken() &&
+        if (st.hasToken &&
           (st.isOpen || panelVisible) &&
           st.busyDeviceIds.isEmpty() &&
           !st.isLoading
@@ -1576,7 +1700,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
         settledAppId.value = app.id
         focusedPreviewId.value = null
-        scheduleSnapshotPersist()
         if (app.isCamera && !settingsFlow.value.disableCamera) {
           carouselPreloadJob?.cancel()
           isCarouselLoading.value = false
@@ -1804,6 +1927,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         } else {
           cameraPlaylistError.value = null
           syncResolutionWithSelection(result.fallbackResolution)
+          scheduleSnapshotPersist()
         }
       }
   }
@@ -2714,6 +2838,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 selectedRoomId = validRoom,
                 lastUpdatedLabel = yandexSmartHomeService.currentTimeLabel(),
               )
+            scheduleSnapshotPersist()
           }
           .onFailure { err ->
             if (!silent) {

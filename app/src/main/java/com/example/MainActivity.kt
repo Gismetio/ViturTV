@@ -231,6 +231,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
           withFrameNanos {}
           runCatching { reportFullyDrawn() }
+          vm.onFirstFrameRendered()
         }
         AeroTvLauncherScreen(viewModel = vm)
       }
