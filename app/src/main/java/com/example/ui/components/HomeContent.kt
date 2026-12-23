@@ -3,17 +3,11 @@ package com.example.ui.components
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -446,8 +440,8 @@ fun SettingsMenuOverlay(
   if (selectedIndex >= entries.size) selectedIndex = 0
   var panelHasFocus by remember { mutableStateOf(false) }
   val panelFocusRequester = remember { FocusRequester() }
+  val lastNavStepMsRef = remember { longArrayOf(0L) }
   val panelShape = remember { RoundedCornerShape(16.dp) }
-  val rowShape = remember { RoundedCornerShape(10.dp) }
   val panelBg =
     when {
       isMacOs -> Color(0xF0141926)
@@ -476,11 +470,10 @@ fun SettingsMenuOverlay(
   }
 
   Box(modifier = modifier.fillMaxSize()) {
-    // Soft backdrop scrim matching CarouselSourceMenuOverlay
+    // Transparent outside-click catcher: zero 4K full-screen alpha scrim overdraw during scrolling
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(Color.Black.copy(alpha = 0.24f))
           .focusProperties { canFocus = false }
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -494,6 +487,7 @@ fun SettingsMenuOverlay(
         Modifier.align(Alignment.TopEnd)
           .padding(top = 56.dp, end = 28.dp)
           .width(if (isMacOs) 256.dp else 276.dp)
+          .graphicsLayer {}
           .background(panelBg, panelShape)
           .border(1.dp, panelBorder, panelShape)
           .padding(6.dp)
@@ -523,13 +517,22 @@ fun SettingsMenuOverlay(
                 k == Key.Escape ||
                 nativeCode == AndroidKeyEvent.KEYCODE_BACK
             }
+            val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
             when {
               k == Key.DirectionDown -> {
-                selectedIndex = (selectedIndex + 1) % entries.size
+                val now = SystemClock.uptimeMillis()
+                if (!isRepeat || now - lastNavStepMsRef[0] >= 90L) {
+                  lastNavStepMsRef[0] = now
+                  selectedIndex = (selectedIndex + 1) % entries.size
+                }
                 true
               }
               k == Key.DirectionUp -> {
-                selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
+                val now = SystemClock.uptimeMillis()
+                if (!isRepeat || now - lastNavStepMsRef[0] >= 90L) {
+                  lastNavStepMsRef[0] = now
+                  selectedIndex = (selectedIndex - 1 + entries.size) % entries.size
+                }
                 true
               }
               k == Key.DirectionRight -> {
@@ -542,7 +545,7 @@ fun SettingsMenuOverlay(
                 }
               }
               k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter -> {
-                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                if (!isRepeat) {
                   pendingEnterTarget = entries.getOrNull(selectedIndex)
                 }
                 true
@@ -571,7 +574,6 @@ fun SettingsMenuOverlay(
           modifier =
             Modifier.fillMaxWidth()
               .defaultMinSize(minHeight = 48.dp)
-              .clip(rowShape)
               .focusProperties { canFocus = false }
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -615,86 +617,117 @@ fun SettingsMenuOverlay(
         color = Color.White.copy(alpha = 0.10f),
       )
 
-      AnimatedContent(
-        targetState = Pair(currentSubmenu, entries),
-        transitionSpec = {
-          fadeIn(tween(130, easing = FastOutSlowInEasing)) togetherWith
-            fadeOut(tween(80, easing = FastOutSlowInEasing))
-        },
-        contentKey = { it.first },
-        label = "settings_submenu_transition",
-      ) { (_, visibleEntries) ->
+      val onSelectRow =
+        remember(entries) {
+          { idx: Int, entry: SettingsMenuEntry ->
+            selectedIndex = idx
+            if (entry.hasSubmenu) {
+              entry.onClick()
+            } else {
+              latestOnDismiss(false)
+              entry.onClick()
+            }
+          }
+        }
+      key(currentSubmenu) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          visibleEntries.forEachIndexed { idx, entry ->
+          entries.forEachIndexed { idx, entry ->
             if (entry.dividerBefore) {
               HorizontalDivider(
                 color = Color.White.copy(alpha = 0.10f),
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
               )
             }
-            val active = idx == selectedIndex
-            Row(
-              modifier =
-                Modifier.fillMaxWidth()
-                  .defaultMinSize(minHeight = 48.dp)
-                  .clip(rowShape)
-                  .background(if (active) highlightBg else Color.Transparent, rowShape)
-                  .border(
-                    width = if (active) 1.5.dp else 0.dp,
-                    color = if (active) focusStrokeColor else Color.Transparent,
-                    shape = rowShape,
-                  )
-                  .focusProperties { canFocus = false }
-                  .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {
-                      selectedIndex = idx
-                      if (entry.hasSubmenu) {
-                        entry.onClick()
-                      } else {
-                        latestOnDismiss(false)
-                        entry.onClick()
-                      }
-                    },
-                  )
-                  .padding(horizontal = 12.dp, vertical = 10.dp)
-                  .testTag(entry.testTag),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Icon(
-                imageVector = entry.icon,
-                contentDescription = entry.label,
-                tint =
-                  when {
-                    active && isMacOs -> Color(0xFF0284C7)
-                    active -> Color.White
-                    else -> accentTint
-                  },
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = entry.label,
-                color = if (active) activeText else idleText,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              if (entry.hasSubmenu) {
-                Icon(
-                  imageVector = Icons.Rounded.ChevronRight,
-                  contentDescription = null,
-                  tint = if (active) activeText else colors.textSecondary,
-                  modifier = Modifier.size(18.dp),
-                )
-              }
-            }
+            SettingsMenuRow(
+              index = idx,
+              entry = entry,
+              active = idx == selectedIndex,
+              highlightBg = highlightBg,
+              focusStrokeColor = focusStrokeColor,
+              activeText = activeText,
+              idleText = idleText,
+              accentTint = accentTint,
+              secondaryText = colors.textSecondary,
+              isMacOs = isMacOs,
+              onSelectRow = onSelectRow,
+            )
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun SettingsMenuRow(
+  index: Int,
+  entry: SettingsMenuEntry,
+  active: Boolean,
+  highlightBg: Color,
+  focusStrokeColor: Color,
+  activeText: Color,
+  idleText: Color,
+  accentTint: Color,
+  secondaryText: Color,
+  isMacOs: Boolean,
+  onSelectRow: (Int, SettingsMenuEntry) -> Unit,
+) {
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .defaultMinSize(minHeight = 48.dp)
+        .drawBehind {
+          if (active) {
+            val r = 10.dp.toPx()
+            drawRoundRect(
+              color = highlightBg,
+              cornerRadius = CornerRadius(r, r),
+            )
+            drawRoundRect(
+              color = focusStrokeColor,
+              cornerRadius = CornerRadius(r, r),
+              style = Stroke(width = 1.5.dp.toPx()),
+            )
+          }
+        }
+        .focusProperties { canFocus = false }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = { onSelectRow(index, entry) },
+        )
+        .padding(horizontal = 12.dp, vertical = 10.dp)
+        .testTag(entry.testTag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Icon(
+      imageVector = entry.icon,
+      contentDescription = entry.label,
+      tint =
+        when {
+          active && isMacOs -> Color(0xFF0284C7)
+          active -> Color.White
+          else -> accentTint
+        },
+      modifier = Modifier.size(18.dp),
+    )
+    Text(
+      text = entry.label,
+      color = if (active) activeText else idleText,
+      style = MaterialTheme.typography.bodyMedium,
+      fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (entry.hasSubmenu) {
+      Icon(
+        imageVector = Icons.Rounded.ChevronRight,
+        contentDescription = null,
+        tint = if (active) activeText else secondaryText,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }

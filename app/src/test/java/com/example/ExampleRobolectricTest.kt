@@ -1340,4 +1340,23 @@ class ExampleRobolectricTest {
     assertTrue(arcTimeoutMs >= 420L)
     assertTrue(tvRepeatMs < arcRepeatMs)
   }
+
+  @Test
+  fun `carousel fast scroll throttles repeat rate and settles cleanly`() {
+    assertTrue(com.example.ui.components.CAROUSEL_REPEAT_STEP_MIN_INTERVAL_MS >= 80L)
+    assertTrue(
+      com.example.ui.components.CAROUSEL_FAST_SCROLL_IDLE_MS >=
+        com.example.ui.components.CAROUSEL_REPEAT_STEP_MIN_INTERVAL_MS * 2
+    )
+    val stepped =
+      com.example.ui.components.stepCarouselWindow(
+        currentWindowStart = 0,
+        currentFocusedIndex = 2,
+        delta = 1,
+        totalCount = 12,
+        visibleCount = 3,
+      )
+    assertEquals(1, stepped.windowStart)
+    assertEquals(3, stepped.focusedIndex)
+  }
 }

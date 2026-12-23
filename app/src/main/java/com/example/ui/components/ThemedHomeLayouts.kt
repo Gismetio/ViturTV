@@ -2608,8 +2608,8 @@ private fun MacOsSpotlightRow(
   LaunchedEffect(isFastPreviewScrolling) {
     if (!isFastPreviewScrolling) return@LaunchedEffect
     while (true) {
-      delay(80L)
-      if (SystemClock.uptimeMillis() - lastStepMsRef[0] >= 220L) {
+      delay(70L)
+      if (SystemClock.uptimeMillis() - lastStepMsRef[0] >= CAROUSEL_FAST_SCROLL_IDLE_MS) {
         isFastPreviewScrolling = false
         break
       }
@@ -2630,11 +2630,15 @@ private fun MacOsSpotlightRow(
   fun stepCarousel(delta: Int, isRepeat: Boolean) {
     val list = latestPreviews
     if (list.isEmpty()) return
+    val now = SystemClock.uptimeMillis()
+    if (isRepeat && (now - lastStepMsRef[0]) in 0L until CAROUSEL_REPEAT_STEP_MIN_INTERVAL_MS) {
+      if (!isFastPreviewScrolling) isFastPreviewScrolling = true
+      return
+    }
     val next = (selectedIndex + delta).coerceIn(0, list.lastIndex)
     if (next == selectedIndex) return
 
-    val now = SystemClock.uptimeMillis()
-    val rapid = isRepeat || (now - lastStepMsRef[0]) in 1L..280L
+    val rapid = isRepeat || (now - lastStepMsRef[0]) in 1L..240L
     lastStepMsRef[0] = now
     if (rapid && !isFastPreviewScrolling) {
       isFastPreviewScrolling = true
@@ -2798,6 +2802,33 @@ private fun MacOsSpotlightCard(
   val cardHeight = if (isCompact) 88.dp else 110.dp
   val thumbWidth = if (isCompact) 114.dp else 142.dp
 
+  if (forcePlaceholder) {
+    Box(
+      modifier =
+        modifier
+          .height(cardHeight)
+          .background(bgColor, MacOsSpotlightCardShape)
+          .border(1.dp, borderColor, MacOsSpotlightCardShape)
+          .focusProperties { canFocus = false }
+          .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = { latestOnClick() },
+          )
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = "Загрузка...",
+        color = titleColor.copy(alpha = 0.85f),
+        fontSize = if (isCompact) 12.sp else 13.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+      )
+    }
+    return
+  }
+
   Row(
     modifier =
       modifier
@@ -2823,7 +2854,7 @@ private fun MacOsSpotlightCard(
       PreviewCardBackdrop(
         preview = preview,
         deferNetworkLoad = deferNetworkLoad,
-        forcePlaceholder = forcePlaceholder,
+        forcePlaceholder = false,
         loadDelayMs = loadDelayMs,
         modifier = Modifier.fillMaxSize(),
       )
@@ -2835,7 +2866,7 @@ private fun MacOsSpotlightCard(
       Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
           text = appBadge,
-          color = badgeColor.copy(alpha = if (forcePlaceholder) 0.55f else 1f),
+          color = badgeColor,
           fontSize = 9.sp,
           fontWeight = FontWeight.Bold,
           letterSpacing = 0.6.sp,
@@ -2844,7 +2875,7 @@ private fun MacOsSpotlightCard(
         )
         Text(
           text = preview.title,
-          color = titleColor.copy(alpha = if (forcePlaceholder) 0.68f else 1f),
+          color = titleColor,
           fontSize = if (isCompact) 12.sp else 13.5.sp,
           lineHeight = if (isCompact) 15.sp else 17.sp,
           fontWeight = FontWeight.Bold,
@@ -2854,7 +2885,7 @@ private fun MacOsSpotlightCard(
       }
       Text(
         text = preview.subtitle,
-        color = subColor.copy(alpha = if (forcePlaceholder) 0.5f else 1f),
+        color = subColor,
         fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
         maxLines = 1,

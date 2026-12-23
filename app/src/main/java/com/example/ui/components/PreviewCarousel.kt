@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonChecked
@@ -104,6 +105,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 private val PreviewMediaShape = RoundedCornerShape(14.dp)
+internal const val CAROUSEL_REPEAT_STEP_MIN_INTERVAL_MS = 95L
+internal const val CAROUSEL_FAST_SCROLL_IDLE_MS = 240L
 
 @Composable
 fun PreviewSkeletonRow(
@@ -245,8 +248,8 @@ fun AppVideoPreviewRow(
   LaunchedEffect(isFastScrolling) {
     if (!isFastScrolling) return@LaunchedEffect
     while (true) {
-      delay(80L)
-      if (SystemClock.uptimeMillis() - lastStepTimeMsRef[0] >= 220L) {
+      delay(70L)
+      if (SystemClock.uptimeMillis() - lastStepTimeMsRef[0] >= CAROUSEL_FAST_SCROLL_IDLE_MS) {
         isFastScrolling = false
         break
       }
@@ -429,6 +432,13 @@ fun AppVideoPreviewRow(
   fun stepDirection(delta: Int, isRepeat: Boolean) {
     val list = latestPreviews
     if (list.isEmpty()) return
+
+    val nowMs = SystemClock.uptimeMillis()
+    if (isRepeat && (nowMs - lastStepTimeMsRef[0]) in 0L until CAROUSEL_REPEAT_STEP_MIN_INTERVAL_MS) {
+      if (!isFastScrolling) isFastScrolling = true
+      return
+    }
+
     val next =
       stepCarouselWindow(
         currentWindowStart = windowStart,
@@ -439,8 +449,7 @@ fun AppVideoPreviewRow(
       )
     if (next.focusedIndex == localFocusedIndex && next.windowStart == windowStart) return
 
-    val nowMs = SystemClock.uptimeMillis()
-    val isRapidTap = (nowMs - lastStepTimeMsRef[0]) in 1L..160L
+    val isRapidTap = (nowMs - lastStepTimeMsRef[0]) in 1L..230L
     lastStepTimeMsRef[0] = nowMs
 
     if (isRepeat || isRapidTap) {
@@ -936,7 +945,8 @@ private fun PreviewVideoCard(
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
       animationSpec =
-        if (instantFocus) snap() else tween(durationMillis = 55, easing = FastOutSlowInEasing),
+        if (instantFocus || forcePlaceholder) snap()
+        else tween(durationMillis = 55, easing = FastOutSlowInEasing),
       label = "preview_card_focus",
     )
   val subtleBorder = colors.borderSubtle
@@ -947,7 +957,7 @@ private fun PreviewVideoCard(
   val cardShape = layoutTheme.previewShape
   val cardCorner = layoutTheme.previewCornerRadius
   val cardSmallCorner = if (layoutTheme.asymmetricShapes) 8.dp else cardCorner
-  val showVideo = isVideoActive && canAutoplay && !item.videoUrl.isNullOrBlank() && !videoFailed
+  val showVideo = !forcePlaceholder && isVideoActive && canAutoplay && !item.videoUrl.isNullOrBlank() && !videoFailed
 
   Column(modifier = modifier.zIndex(if (active) 1f else 0f)) {
     Box(
@@ -955,13 +965,19 @@ private fun PreviewVideoCard(
         Modifier.fillMaxWidth()
           .height(mediaHeight)
           .graphicsLayer {
-            val p = focusProgressState.value
-            val s = 1f + 0.026f * p
-            scaleX = s
-            scaleY = s
-            translationY = -1.5.dp.toPx() * p
+            if (!forcePlaceholder) {
+              val p = focusProgressState.value
+              val s = 1f + 0.026f * p
+              scaleX = s
+              scaleY = s
+              translationY = -1.5.dp.toPx() * p
+            }
           }
-          .border(width = 1.dp, color = subtleBorder, shape = cardShape)
+          .border(
+            width = if (forcePlaceholder && active) 2.dp else 1.dp,
+            color = if (forcePlaceholder && active) focusBorder else subtleBorder,
+            shape = cardShape,
+          )
           .focusRequester(focusRequester)
           .focusProperties {
             left = FocusRequester.Cancel
@@ -994,111 +1010,167 @@ private fun PreviewVideoCard(
           )
           .testTag("preview_card_${item.id}")
     ) {
-      Box(modifier = Modifier.fillMaxSize().clip(cardShape)) {
-        if (showVideo) {
-          Media3VideoBox(
-            videoUrl = item.videoUrl!!,
-            forceHlsMimeType = item.videoUrl.contains(".m3u8", ignoreCase = true),
-            muted = true,
-            autoPlay = true,
-            loop = true,
-            useTextureView = true,
-            modifier = Modifier.fillMaxSize(),
-            onPlaybackReady = { videoReady = true },
-            onPlaybackError = {
-              videoFailed = true
-              videoReady = false
-            },
-          )
-        }
-
-        if (!showVideo || !videoReady) {
-          PreviewCardBackdrop(
-            preview = item,
-            deferNetworkLoad = deferNetworkLoad,
-            forcePlaceholder = forcePlaceholder,
-            loadDelayMs = slotIndex * 180L,
-            modifier = Modifier.fillMaxSize(),
-          )
-        }
-
-        if (!deferNetworkLoad && !forcePlaceholder) {
-          NewYearSnowCap(
-            cornerRadius = cardCorner,
-            modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
-          )
-        }
-
-        if (!item.badge.isNullOrBlank()) {
-          val isLive = item.badge.contains("LIVE", ignoreCase = true)
-          Box(
+      if (forcePlaceholder) {
+        // Ultra-fast placeholder mode: zero bitmaps, zero clip layers, zero FocusHighlightOverlay, constant cached string
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(
+                color = if (active) colors.surfaceGlassStrong else colors.surfaceGlass,
+                shape = cardShape,
+              ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Row(
             modifier =
-              Modifier.align(Alignment.TopEnd)
-                .padding(8.dp)
-                .background(
-                  color = if (isLive) colors.liveRed else colors.surfaceElevated.copy(alpha = 0.86f),
-                  shape = RoundedCornerShape(6.dp),
-                )
-                .padding(horizontal = 7.dp, vertical = 2.dp)
-          ) {
-            Text(
-              text = item.badge,
-              color = Color.White,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-
-        val hasPlayablePreview = canAutoplay && !item.videoUrl.isNullOrBlank()
-        if (!videoReady && hasPlayablePreview) {
-          Box(
-            modifier =
-              Modifier.align(Alignment.BottomStart)
-                .padding(start = 8.dp, bottom = 8.dp)
-                .background(Color.Black.copy(alpha = 0.58f), CircleShape)
-                .padding(5.dp)
+              Modifier.background(
+                color = colors.surfaceElevated.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(10.dp),
+              )
+                .border(1.dp, subtleBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Icon(
-              imageVector = Icons.Rounded.PlayArrow,
-              contentDescription = item.title,
-              tint = Color.White,
-              modifier = Modifier.size(14.dp),
+              imageVector = Icons.Rounded.HourglassEmpty,
+              contentDescription = "Загрузка",
+              tint = glowAccent,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Загрузка...",
+              color = Color.White.copy(alpha = 0.92f),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
             )
           }
         }
-      }
+      } else {
+        Box(modifier = Modifier.fillMaxSize().clip(cardShape)) {
+          if (showVideo) {
+            Media3VideoBox(
+              videoUrl = item.videoUrl!!,
+              forceHlsMimeType = item.videoUrl.contains(".m3u8", ignoreCase = true),
+              muted = true,
+              autoPlay = true,
+              loop = true,
+              useTextureView = true,
+              modifier = Modifier.fillMaxSize(),
+              onPlaybackReady = { videoReady = true },
+              onPlaybackError = {
+                videoFailed = true
+                videoReady = false
+              },
+            )
+          }
 
-      if (active || focusProgressState.value > 0.001f) {
-        FocusHighlightOverlay(
-          focusProgressState = focusProgressState,
-          cornerRadius = cardCorner,
-          smallCornerRadius = cardSmallCorner,
-          accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
-          borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
-          borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
-          outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
-        )
+          if (!showVideo || !videoReady) {
+            PreviewCardBackdrop(
+              preview = item,
+              deferNetworkLoad = deferNetworkLoad,
+              forcePlaceholder = false,
+              loadDelayMs = slotIndex * 180L,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+
+          if (!deferNetworkLoad) {
+            NewYearSnowCap(
+              cornerRadius = cardCorner,
+              modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
+            )
+          }
+
+          if (!item.badge.isNullOrBlank()) {
+            val isLive = item.badge.contains("LIVE", ignoreCase = true)
+            Box(
+              modifier =
+                Modifier.align(Alignment.TopEnd)
+                  .padding(8.dp)
+                  .background(
+                    color = if (isLive) colors.liveRed else colors.surfaceElevated.copy(alpha = 0.86f),
+                    shape = RoundedCornerShape(6.dp),
+                  )
+                  .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+              Text(
+                text = item.badge,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+
+          val hasPlayablePreview = canAutoplay && !item.videoUrl.isNullOrBlank()
+          if (!videoReady && hasPlayablePreview) {
+            Box(
+              modifier =
+                Modifier.align(Alignment.BottomStart)
+                  .padding(start = 8.dp, bottom = 8.dp)
+                  .background(Color.Black.copy(alpha = 0.58f), CircleShape)
+                  .padding(5.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = item.title,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+              )
+            }
+          }
+        }
+
+        if (active || focusProgressState.value > 0.001f) {
+          FocusHighlightOverlay(
+            focusProgressState = focusProgressState,
+            cornerRadius = cardCorner,
+            smallCornerRadius = cardSmallCorner,
+            accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
+            borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
+            borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
+            outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
+          )
+        }
       }
     }
 
     Spacer(modifier = Modifier.height(5.dp))
 
-    Text(
-      text = item.title,
-      color = colors.textPrimary.copy(alpha = if (forcePlaceholder) 0.7f else 1f),
-      style = MaterialTheme.typography.bodyMedium,
-      fontWeight = FontWeight.SemiBold,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-    Text(
-      text = item.subtitle,
-      color = colors.textSecondary.copy(alpha = if (forcePlaceholder) 0.55f else 1f),
-      style = MaterialTheme.typography.labelSmall,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+    if (forcePlaceholder) {
+      // Static skeleton bars during rapid hold-scroll: zero CPU text shaping per step
+      Box(
+        modifier =
+          Modifier.fillMaxWidth(0.72f)
+            .height(14.dp)
+            .background(colors.surfaceGlassStrong, RoundedCornerShape(5.dp)),
+      )
+      Spacer(modifier = Modifier.height(6.dp))
+      Box(
+        modifier =
+          Modifier.fillMaxWidth(0.45f)
+            .height(11.dp)
+            .background(colors.surfaceGlass, RoundedCornerShape(4.dp)),
+      )
+    } else {
+      Text(
+        text = item.title,
+        color = colors.textPrimary,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = item.subtitle,
+        color = colors.textSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 

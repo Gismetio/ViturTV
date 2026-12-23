@@ -662,8 +662,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         }
 
       if (activeWeatherOverlayEffect != null) {
+        val weatherAnimationsEnabled =
+          !isSettingsMenuOpen && !isCarouselSourceMenuOpen && !anyDialogOpen
         WeatherAnimatedOverlay(
           effect = activeWeatherOverlayEffect,
+          animationsEnabled = weatherAnimationsEnabled,
           modifier = Modifier.fillMaxSize(),
         )
       }

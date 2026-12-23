@@ -1569,7 +1569,9 @@ private fun ThreeDayForecastCard(
         ),
   ) {
     Column(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
+      modifier =
+        Modifier.fillMaxSize()
+          .padding(horizontal = if (isCompact) 14.dp else 18.dp, vertical = if (isCompact) 12.dp else 14.dp),
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
       // Top: Day name + date + precipitation badge
@@ -1625,11 +1627,11 @@ private fun ThreeDayForecastCard(
       Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp),
       ) {
         Box(
           modifier =
-            Modifier.size(if (isCompact) 58.dp else 72.dp)
+            Modifier.size(if (isCompact) 50.dp else 62.dp)
               .background(visual.glowColor, CircleShape),
           contentAlignment = Alignment.Center,
         ) {
@@ -1637,7 +1639,7 @@ private fun ThreeDayForecastCard(
             imageVector = visual.icon,
             contentDescription = day.condition,
             tint = visual.tint,
-            modifier = Modifier.size(if (isCompact) 34.dp else 44.dp),
+            modifier = Modifier.size(if (isCompact) 28.dp else 36.dp),
           )
         }
         Text(
@@ -1651,11 +1653,11 @@ private fun ThreeDayForecastCard(
         )
         Row(
           verticalAlignment = Alignment.Bottom,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Text(
             text = formatSignedTemp(day.tempMax),
-            fontSize = if (isCompact) 32.sp else 40.sp,
+            fontSize = if (isCompact) 28.sp else 36.sp,
             color = Color.White,
             fontWeight = FontWeight.Bold,
           )
@@ -1664,7 +1666,7 @@ private fun ThreeDayForecastCard(
             style = MaterialTheme.typography.titleLarge,
             color = colors.textSecondary,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 5.dp),
+            modifier = Modifier.padding(bottom = 4.dp),
           )
         }
         TemperatureRangeBar(
@@ -1672,7 +1674,7 @@ private fun ThreeDayForecastCard(
           dayMax = day.tempMax,
           weekMin = weekMin,
           weekMax = weekMax,
-          modifier = Modifier.fillMaxWidth().height(8.dp),
+          modifier = Modifier.fillMaxWidth().height(7.dp),
         )
       }
 
@@ -1683,13 +1685,13 @@ private fun ThreeDayForecastCard(
           formatDaylightDuration(resolvedSunrise, resolvedSunset)
         }
       val daylightText =
-        if (daylightDuration != null) "$resolvedSunrise – $resolvedSunset  •  $daylightDuration"
-        else "$resolvedSunrise – $resolvedSunset"
+        if (daylightDuration != null) "$resolvedSunrise–$resolvedSunset • $daylightDuration"
+        else "$resolvedSunrise–$resolvedSunset"
 
-      // Bottom useful weather detail grid (Wind + Precip + full-width Daylight)
+      // Bottom useful weather detail grid (Wind + Precip + full-width horizontal Daylight bar)
       Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1708,12 +1710,39 @@ private fun ThreeDayForecastCard(
             modifier = Modifier.weight(1f),
           )
         }
-        ForecastStatTile(
-          icon = Icons.Rounded.WbTwilight,
-          label = "Световой день",
-          value = daylightText,
-          modifier = Modifier.fillMaxWidth(),
-        )
+        val daylightTileShape = remember { RoundedCornerShape(12.dp) }
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .background(Color.White.copy(alpha = 0.08f), daylightTileShape)
+              .border(1.dp, Color.White.copy(alpha = 0.12f), daylightTileShape)
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.WbTwilight,
+            contentDescription = "Световой день",
+            tint = colors.glowAccent,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = "Световой день",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Text(
+            text = daylightText,
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            softWrap = false,
+            maxLines = 1,
+          )
+        }
       }
     }
     NewYearSnowCap(
@@ -1737,9 +1766,9 @@ private fun ForecastStatTile(
       modifier
         .background(Color.White.copy(alpha = 0.08f), tileShape)
         .border(1.dp, Color.White.copy(alpha = 0.12f), tileShape)
-        .padding(horizontal = 10.dp, vertical = 8.dp),
+        .padding(horizontal = 10.dp, vertical = 6.dp),
   ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
