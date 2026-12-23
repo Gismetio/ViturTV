@@ -111,6 +111,8 @@ data class WeatherHourPoint(
   val time: String,
   val temp: Int,
   val condition: String,
+  val pop: Int = 0,
+  val windSpeedMs: Int = -1,
 )
 
 @Immutable
@@ -121,6 +123,11 @@ data class WeatherDayPoint(
   val tempMin: Int,
   val condition: String,
   val pop: Int,
+  val windSpeedMs: Int = -1,
+  val precipMm: Float = 0f,
+  val uvIndex: Float = -1f,
+  val sunrise: String = "",
+  val sunset: String = "",
 )
 
 @Immutable
@@ -132,6 +139,8 @@ data class WeatherInfo(
   val apparentCelsius: Int = temperatureCelsius,
   val windSpeedMs: Int = 4,
   val humidityPercent: Int = 78,
+  val pressureMmHg: Int = 0,
+  val cloudCoverPercent: Int = -1,
   val hourly: List<WeatherHourPoint> = emptyList(),
   val daily: List<WeatherDayPoint> = emptyList(),
 )

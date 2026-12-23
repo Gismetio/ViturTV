@@ -3029,9 +3029,9 @@ class TvAppRepository(private val context: Context) {
             Request.Builder()
               .url(
                 "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                  "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code" +
-                  "&hourly=temperature_2m,weather_code" +
-                  "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+                  "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,pressure_msl,cloud_cover" +
+                  "&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m" +
+                  "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,uv_index_max,sunrise,sunset" +
                   "&wind_speed_unit=ms&forecast_days=7&timezone=auto"
               )
               .build()
@@ -3047,6 +3047,16 @@ class TvAppRepository(private val context: Context) {
           val humidity = Math.round(current.optDouble("relative_humidity_2m", 78.0)).toInt().coerceIn(0, 100)
           val windMs = Math.round(current.optDouble("wind_speed_10m", 4.0)).toInt().coerceAtLeast(0)
           val code = current.optInt("weather_code", 3)
+          val pressureHpa = current.optDouble("pressure_msl", Double.NaN)
+          val pressureMmHg =
+            if (!pressureHpa.isNaN() && pressureHpa > 0.0) {
+              Math.round(pressureHpa * 0.750062).toInt()
+            } else {
+              0
+            }
+          val cloudCoverRaw = current.optDouble("cloud_cover", Double.NaN)
+          val cloudCoverPercent =
+            if (!cloudCoverRaw.isNaN()) Math.round(cloudCoverRaw).toInt().coerceIn(0, 100) else -1
 
           val ruLocale = Locale.forLanguageTag("ru-RU")
           val dateFmt = SimpleDateFormat("d MMM", ruLocale)
@@ -3060,6 +3070,8 @@ class TvAppRepository(private val context: Context) {
             val hTimes = hourlyObj.optJSONArray("time")
             val hTemps = hourlyObj.optJSONArray("temperature_2m")
             val hCodes = hourlyObj.optJSONArray("weather_code")
+            val hPops = hourlyObj.optJSONArray("precipitation_probability")
+            val hWinds = hourlyObj.optJSONArray("wind_speed_10m")
             if (hTimes != null && hTemps != null && hCodes != null) {
               val nowStr = nowHourFmt.format(Date())
               var startIdx = 0
@@ -3070,14 +3082,42 @@ class TvAppRepository(private val context: Context) {
                   break
                 }
               }
-              hourlyPoints.add(WeatherHourPoint("Сейчас", temp, weatherCodeToRussian(code)))
+              val startPop = hPops?.optInt(startIdx, 0)?.coerceIn(0, 100) ?: 0
+              val startWind =
+                hWinds?.optDouble(startIdx, Double.NaN)
+                  ?.takeIf { !it.isNaN() }
+                  ?.let { Math.round(it).toInt().coerceAtLeast(0) }
+                  ?: windMs
+              hourlyPoints.add(
+                WeatherHourPoint(
+                  time = "Сейчас",
+                  temp = temp,
+                  condition = weatherCodeToRussian(code),
+                  pop = startPop,
+                  windSpeedMs = startWind,
+                )
+              )
               var idx = startIdx + 3
               while (idx < hTimes.length() && hourlyPoints.size < 9) {
                 val rawTime = hTimes.optString(idx)
                 val label = rawTime.substringAfter('T', rawTime).take(5)
                 val hTemp = Math.round(hTemps.optDouble(idx, temp.toDouble())).toInt()
                 val hCode = hCodes.optInt(idx, code)
-                hourlyPoints.add(WeatherHourPoint(label, hTemp, weatherCodeToRussian(hCode)))
+                val hPop = hPops?.optInt(idx, 0)?.coerceIn(0, 100) ?: 0
+                val hWind =
+                  hWinds?.optDouble(idx, Double.NaN)
+                    ?.takeIf { !it.isNaN() }
+                    ?.let { Math.round(it).toInt().coerceAtLeast(0) }
+                    ?: -1
+                hourlyPoints.add(
+                  WeatherHourPoint(
+                    time = label,
+                    temp = hTemp,
+                    condition = weatherCodeToRussian(hCode),
+                    pop = hPop,
+                    windSpeedMs = hWind,
+                  )
+                )
                 idx += 3
               }
             }
@@ -3091,6 +3131,11 @@ class TvAppRepository(private val context: Context) {
             val dMax = dailyObj.optJSONArray("temperature_2m_max")
             val dMin = dailyObj.optJSONArray("temperature_2m_min")
             val dPop = dailyObj.optJSONArray("precipitation_probability_max")
+            val dPrecipSum = dailyObj.optJSONArray("precipitation_sum")
+            val dWindMax = dailyObj.optJSONArray("wind_speed_10m_max")
+            val dUvMax = dailyObj.optJSONArray("uv_index_max")
+            val dSunrise = dailyObj.optJSONArray("sunrise")
+            val dSunset = dailyObj.optJSONArray("sunset")
             if (dTimes != null && dCodes != null && dMax != null && dMin != null) {
               for (i in 0 until minOf(7, dTimes.length())) {
                 val parsedDate = runCatching { ymdFmt.parse(dTimes.optString(i)) }.getOrNull()
@@ -3107,6 +3152,17 @@ class TvAppRepository(private val context: Context) {
                 val minT = Math.round(dMin.optDouble(i, (temp - 3).toDouble())).toInt()
                 val dCode = dCodes.optInt(i, code)
                 val pop = dPop?.optInt(i, 10) ?: 10
+                val precipRaw = dPrecipSum?.optDouble(i, 0.0) ?: 0.0
+                val precipMm = if (!precipRaw.isNaN() && precipRaw > 0.0) precipRaw.toFloat() else 0f
+                val windMaxRaw = dWindMax?.optDouble(i, Double.NaN) ?: Double.NaN
+                val windMaxMs =
+                  if (!windMaxRaw.isNaN()) Math.round(windMaxRaw).toInt().coerceAtLeast(0) else -1
+                val uvRaw = dUvMax?.optDouble(i, Double.NaN) ?: Double.NaN
+                val uvIndex = if (!uvRaw.isNaN() && uvRaw >= 0.0) uvRaw.toFloat() else -1f
+                val sunriseRaw = dSunrise?.optString(i).orEmpty()
+                val sunrise = sunriseRaw.substringAfter('T', "").take(5)
+                val sunsetRaw = dSunset?.optString(i).orEmpty()
+                val sunset = sunsetRaw.substringAfter('T', "").take(5)
                 dailyPoints.add(
                   WeatherDayPoint(
                     dayName = dayLabel,
@@ -3115,6 +3171,11 @@ class TvAppRepository(private val context: Context) {
                     tempMin = minT,
                     condition = weatherCodeToRussian(dCode),
                     pop = pop.coerceIn(0, 100),
+                    windSpeedMs = windMaxMs,
+                    precipMm = precipMm,
+                    uvIndex = uvIndex,
+                    sunrise = sunrise,
+                    sunset = sunset,
                   )
                 )
               }
@@ -3129,6 +3190,8 @@ class TvAppRepository(private val context: Context) {
             apparentCelsius = apparent,
             windSpeedMs = windMs,
             humidityPercent = humidity,
+            pressureMmHg = pressureMmHg,
+            cloudCoverPercent = cloudCoverPercent,
             hourly = hourlyPoints,
             daily = dailyPoints,
           )

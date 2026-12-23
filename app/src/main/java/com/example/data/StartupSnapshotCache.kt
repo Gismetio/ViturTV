@@ -181,7 +181,15 @@ class StartupSnapshotCache(context: Context) {
                     val o = hArr.optJSONObject(i) ?: continue
                     val t = o.optString("time")
                     if (t.isNotBlank()) {
-                      add(WeatherHourPoint(t, o.optInt("temp", 0), o.optString("condition", "Облачно")))
+                      add(
+                        WeatherHourPoint(
+                          time = t,
+                          temp = o.optInt("temp", 0),
+                          condition = o.optString("condition", "Облачно"),
+                          pop = o.optInt("pop", 0),
+                          windSpeedMs = o.optInt("windMs", -1),
+                        )
+                      )
                     }
                   }
                 }
@@ -200,6 +208,11 @@ class StartupSnapshotCache(context: Context) {
                           tempMin = o.optInt("tempMin", 0),
                           condition = o.optString("condition", "Облачно"),
                           pop = o.optInt("pop", 0),
+                          windSpeedMs = o.optInt("windMs", -1),
+                          precipMm = o.optDouble("precipMm", 0.0).toFloat(),
+                          uvIndex = o.optDouble("uvIndex", -1.0).toFloat(),
+                          sunrise = o.optString("sunrise", ""),
+                          sunset = o.optString("sunset", ""),
                         )
                       )
                     }
@@ -213,6 +226,8 @@ class StartupSnapshotCache(context: Context) {
                 apparentCelsius = w.optInt("apparent", w.optInt("temp", -2)),
                 windSpeedMs = w.optInt("windMs", 4),
                 humidityPercent = w.optInt("humidity", 78),
+                pressureMmHg = w.optInt("pressureMmHg", 0),
+                cloudCoverPercent = w.optInt("cloudCover", -1),
                 hourly = hourly,
                 daily = daily,
               )
@@ -387,6 +402,8 @@ class StartupSnapshotCache(context: Context) {
                 put("apparent", w.apparentCelsius)
                 put("windMs", w.windSpeedMs)
                 put("humidity", w.humidityPercent)
+                put("pressureMmHg", w.pressureMmHg)
+                put("cloudCover", w.cloudCoverPercent)
                 if (w.hourly.isNotEmpty()) {
                   put(
                     "hourly",
@@ -397,6 +414,8 @@ class StartupSnapshotCache(context: Context) {
                             put("time", h.time)
                             put("temp", h.temp)
                             put("condition", h.condition)
+                            put("pop", h.pop)
+                            put("windMs", h.windSpeedMs)
                           }
                         )
                       }
@@ -416,6 +435,11 @@ class StartupSnapshotCache(context: Context) {
                             put("tempMin", d.tempMin)
                             put("condition", d.condition)
                             put("pop", d.pop)
+                            put("windMs", d.windSpeedMs)
+                            put("precipMm", d.precipMm.toDouble())
+                            put("uvIndex", d.uvIndex.toDouble())
+                            put("sunrise", d.sunrise)
+                            put("sunset", d.sunset)
                           }
                         )
                       }
