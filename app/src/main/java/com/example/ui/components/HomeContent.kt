@@ -2128,15 +2128,6 @@ fun HomeDashboardContent(
       forceYandexHero = forceYandexHero,
       activePreviews = state.activePreviews,
     )
-  val hasDockCameraTile =
-    !hasPinnedSpecialHeroInit &&
-      !state.settings.disableCamera &&
-      state.favoriteApps.any { it.isCamera }
-  val showDockCameraNow =
-    hasDockCameraTile &&
-      !showSpecialHeroNow &&
-      !showDockBrowsingPlaceholder &&
-      previewApp?.isCamera == true
 
   val activeAmbientPreview =
     remember(state.activePreviews, state.focusedPreviewId) {
@@ -2478,84 +2469,7 @@ fun HomeDashboardContent(
           }
         }
 
-        // Keep non-pinned dock Camera + stats panel permanently mounted while a Camera tile exists
-        // in favorites so switching onto/off Camera never creates or destroys ExoPlayer/MediaCodec.
-        if (hasDockCameraTile) {
-          val latestShowDockCamera by rememberUpdatedState(showDockCameraNow)
-          Box(
-            modifier =
-              Modifier.fillMaxSize()
-                .zIndex(if (showDockCameraNow) 2f else 0f)
-                .graphicsLayer { alpha = if (showDockCameraNow) 1f else 0f }
-                .focusProperties {
-                  enter = {
-                    if (latestShowDockCamera) FocusRequester.Default else FocusRequester.Cancel
-                  }
-                }
-                .focusGroup(),
-          ) {
-            Row(
-              modifier =
-                Modifier.fillMaxSize()
-                  .padding(horizontal = 4.dp, vertical = 4.dp)
-                  .testTag("home_camera_stats_dock_split_container"),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Box(
-                modifier = Modifier.weight(1f).fillMaxHeight().graphicsLayer {},
-              ) {
-                CameraPreviewHero(
-                  cameraResolution = state.cameraResolution,
-                  activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-                  activeCameraIndex = state.activeCameraIndex,
-                  selectedCameraCount = state.selectedCameras.size,
-                  hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-                  suppressStream =
-                    state.isCameraSelectionOpen ||
-                      state.isCameraReorderOpen ||
-                      state.isCameraFullscreen,
-                  pauseStream = !showDockCameraNow,
-                  isStreamDeferred = !state.isCameraStreamReady,
-                  enterCarouselTick = if (showDockCameraNow) enterCarouselTick else 0,
-                  restoreCarouselTick = if (showDockCameraNow) restoreCarouselTick else 0,
-                  onOpenFullscreen = onOpenCameraFullscreen,
-                  onRetry = onRetryCamera,
-                  onPrevCamera = onPrevCamera,
-                  onNextCamera = onNextCamera,
-                  onNavigateUpToTopBar = onCarouselUpAction,
-                  onReturnToDock = onCarouselDownAction,
-                  onHomeBack = triggerHomeBackReset,
-                  onCarouselFocusChanged = onCarouselFocusChanged,
-                  isCompact = isCompact,
-                  isSplitCompact = true,
-                  onNavigateRight = { enterStatsTick++ },
-                  modifier = Modifier.fillMaxSize(),
-                )
-              }
-              HomeSystemStatsBoostPanel(
-                snapshot = state.systemMonitor.snapshot,
-                isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
-                boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
-                lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
-                isCompact = isCompact,
-                enterTick = if (showDockCameraNow) enterStatsTick else 0,
-                restoreTick = if (showDockCameraNow) restoreStatsTick else 0,
-                onRefresh = onRefreshSystemStats,
-                onBoost = onBoostTv,
-                onNavigateUp = onCarouselUpAction,
-                onNavigateDown = onCarouselDownAction,
-                onNavigateLeft = { enterCarouselTick++ },
-                onHomeBack = triggerHomeBackReset,
-                onPanelFocusChanged = onCarouselFocusChanged,
-                isVisible = showDockCameraNow,
-                modifier = Modifier.weight(1f).graphicsLayer {},
-              )
-            }
-          }
-        }
-
-        if (!showSpecialHeroNow && !showDockCameraNow) {
+        if (!showSpecialHeroNow) {
           Box(
             modifier = Modifier.fillMaxSize().zIndex(2f),
             contentAlignment = Alignment.Center,
@@ -2567,6 +2481,64 @@ fun HomeDashboardContent(
                   isCompact = isCompact,
                   alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
                 )
+              }
+              !state.settings.disableCamera && previewApp?.isCamera == true -> {
+                Row(
+                  modifier =
+                    Modifier.fillMaxSize()
+                      .padding(horizontal = 4.dp, vertical = 4.dp)
+                      .testTag("home_camera_stats_dock_split_container"),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                  ) {
+                    CameraPreviewHero(
+                      cameraResolution = state.cameraResolution,
+                      activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                      activeCameraIndex = state.activeCameraIndex,
+                      selectedCameraCount = state.selectedCameras.size,
+                      hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                      suppressStream =
+                        state.isCameraSelectionOpen ||
+                          state.isCameraReorderOpen ||
+                          state.isCameraFullscreen,
+                      isStreamDeferred = !state.isCameraStreamReady,
+                      enterCarouselTick = enterCarouselTick,
+                      restoreCarouselTick = restoreCarouselTick,
+                      onOpenFullscreen = onOpenCameraFullscreen,
+                      onRetry = onRetryCamera,
+                      onPrevCamera = onPrevCamera,
+                      onNextCamera = onNextCamera,
+                      onNavigateUpToTopBar = onCarouselUpAction,
+                      onReturnToDock = onCarouselDownAction,
+                      onHomeBack = triggerHomeBackReset,
+                      onCarouselFocusChanged = onCarouselFocusChanged,
+                      isCompact = isCompact,
+                      isSplitCompact = true,
+                      onNavigateRight = { enterStatsTick++ },
+                      modifier = Modifier.fillMaxSize(),
+                    )
+                  }
+                  HomeSystemStatsBoostPanel(
+                    snapshot = state.systemMonitor.snapshot,
+                    isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
+                    boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
+                    lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                    isCompact = isCompact,
+                    enterTick = enterStatsTick,
+                    restoreTick = restoreStatsTick,
+                    onRefresh = onRefreshSystemStats,
+                    onBoost = onBoostTv,
+                    onNavigateUp = onCarouselUpAction,
+                    onNavigateDown = onCarouselDownAction,
+                    onNavigateLeft = { enterCarouselTick++ },
+                    onHomeBack = triggerHomeBackReset,
+                    onPanelFocusChanged = onCarouselFocusChanged,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
               }
               state.isCarouselLoading && state.activePreviews.isEmpty() -> {
                 PreviewSkeletonRow(

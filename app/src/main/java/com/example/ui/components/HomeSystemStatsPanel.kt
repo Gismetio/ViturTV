@@ -247,10 +247,7 @@ fun HomeSystemStatsBoostPanel(
         .then(
           if (suppressOuterBorder) Modifier
           else
-            Modifier.graphicsLayer {
-              clip = true
-              this.shape = shape
-            }
+            Modifier.clip(shape)
               .background(surfaceColor, shape)
               .border(
                 width = if (panelHasFocus) 2.5.dp else 1.5.dp,

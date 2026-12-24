@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
@@ -506,7 +505,7 @@ fun AppVideoPreviewRow(
   // avoiding competition with visible slots 0..2 while keeping scroll transitions 100% RAM-cached.
   LaunchedEffect(windowStart, previews, isFastScrolling, isAppSwitchSettling) {
     if (isFastScrolling || isAppSwitchSettling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(250L)
+    delay(950L)
     val orderedCandidates =
       buildList {
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
@@ -519,7 +518,7 @@ fun AppVideoPreviewRow(
       val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(60L)
+      delay(180L)
     }
   }
 
@@ -755,10 +754,7 @@ fun AppVideoPreviewRow(
           CarouselCounterBadge(
             indexProvider = { localFocusedIndex },
             total = previews.size,
-            modifier =
-              Modifier.align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 12.dp)
-                .graphicsLayer {},
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
           )
         }
       }
@@ -1172,14 +1168,7 @@ private fun PreviewVideoCard(
           }
         }
       } else {
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .graphicsLayer {
-                clip = true
-                shape = cardShape
-              }
-        ) {
+        Box(modifier = Modifier.fillMaxSize().clip(cardShape)) {
           if (showVideo) {
             Media3VideoBox(
               videoUrl = item.videoUrl!!,
@@ -1478,10 +1467,7 @@ fun CameraPreviewHero(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .graphicsLayer {
-            clip = true
-            shape = heroShape
-          }
+          .clip(heroShape)
           .border(
             width = if (innerActive || isFocused) 3.dp else 1.5.dp,
             color =
@@ -1677,8 +1663,7 @@ fun CameraPreviewHero(
           resolution = cameraResolution,
           isMuted = true,
           reloadNonce = 0,
-          useTextureView = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
-          cornerRadiusDp = 16f,
+          useTextureView = true,
           isPaused = pauseStream,
           enableTelemetry = false,
           switchDebounceMs = 110L,

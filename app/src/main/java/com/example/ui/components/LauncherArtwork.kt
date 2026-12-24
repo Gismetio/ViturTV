@@ -559,12 +559,12 @@ internal fun selectCarouselPreloadTargets(
 suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
   withContext(Dispatchers.IO) {
     if (previews.isEmpty()) return@withContext
-    delay(250L)
+    delay(500L)
     for (preview in previews) {
       val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, preview)
-      delay(60L)
+      delay(180L)
     }
   }
 
