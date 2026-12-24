@@ -3,11 +3,13 @@ package com.example.ui.components
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.graphics.Outline
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -91,6 +93,7 @@ fun Media3VideoBox(
   loop: Boolean,
   modifier: Modifier = Modifier,
   useTextureView: Boolean = false,
+  cornerRadiusDp: Float = 0f,
   resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
@@ -215,14 +218,20 @@ fun Media3VideoBox(
     exoPlayer.volume = if (muted) 0f else 1f
     exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
     exoPlayer.setMediaItem(itemBuilder.build(), /* resetPosition = */ true)
-    exoPlayer.prepare()
+    if (!latestIsPaused) {
+      exoPlayer.prepare()
+    }
   }
 
   LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
 
   LaunchedEffect(exoPlayer, autoPlay, isPaused) {
     if (loadTracker.loadedUrl == videoUrl) {
-      exoPlayer.playWhenReady = autoPlay && !isPaused
+      val shouldPlay = autoPlay && !isPaused
+      exoPlayer.playWhenReady = shouldPlay
+      if (!isPaused && exoPlayer.playbackState == Player.STATE_IDLE) {
+        exoPlayer.prepare()
+      }
     }
   }
 
@@ -310,6 +319,15 @@ fun Media3VideoBox(
         isFocusable = false
         isFocusableInTouchMode = false
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (cornerRadiusDp > 0f) {
+          val radiusPx = cornerRadiusDp * ctx.resources.displayMetrics.density
+          outlineProvider =
+            object : ViewOutlineProvider() {
+              override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+              }
+            }
+        }
         clipToOutline = true
         visibility = if (isPaused) View.INVISIBLE else View.VISIBLE
         player = exoPlayer
@@ -437,6 +455,7 @@ fun CameraStreamSurface(
   reloadNonce: Int,
   modifier: Modifier = Modifier,
   useTextureView: Boolean = false,
+  cornerRadiusDp: Float = 0f,
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
   switchDebounceMs: Long = 0L,
@@ -479,6 +498,7 @@ fun CameraStreamSurface(
           autoPlay = true,
           loop = false,
           useTextureView = useTextureView,
+          cornerRadiusDp = cornerRadiusDp,
           isPaused = isPaused,
           enableTelemetry = enableTelemetry,
           switchDebounceMs = switchDebounceMs,

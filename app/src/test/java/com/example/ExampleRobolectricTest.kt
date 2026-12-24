@@ -1421,4 +1421,113 @@ class ExampleRobolectricTest {
         prefs.resetDefaults()
       }
     }
+
+  @Test
+  fun `preview bitmap cache capacity expands on standard TV and stays compact on low RAM`() {
+    assertEquals(128, com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(false))
+    assertEquals(64, com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(true))
+  }
+
+  @Test
+  fun `carousel preload targets include cards past index 3 up to cache capacity`() {
+    val previews =
+      (0 until 20).map { idx ->
+        com.example.model.PreviewItem(
+          id = "p_$idx",
+          appId = "app_a",
+          title = "Card $idx",
+          subtitle = "Sub $idx",
+          accentStartHex = 0xFF1E3A8A,
+          accentEndHex = 0xFF0F172A,
+          imageUrl = "https://example.com/$idx.jpg",
+        )
+      }
+    val visibleTargets =
+      com.example.ui.components.selectCarouselPreloadTargets(
+        previews = previews,
+        heroCoversCarousel = false,
+        maxCount = 128,
+      )
+    assertEquals(17, visibleTargets.size)
+    assertEquals("p_3", visibleTargets.first().id)
+    assertEquals("p_19", visibleTargets.last().id)
+
+    val hiddenHeroTargets =
+      com.example.ui.components.selectCarouselPreloadTargets(
+        previews = previews,
+        heroCoversCarousel = true,
+        maxCount = 128,
+      )
+    assertEquals(listOf("p_0", "p_1", "p_2"), hiddenHeroTargets.map { it.id })
+  }
+
+  @Test
+  fun `dock browsing placeholder triggers immediately when browsing app differs from settled app`() {
+    val appA = com.example.model.AppItem(id = "a", title = "App A")
+    val camera = com.example.model.AppItem(id = "cam", title = "Camera", isCamera = true)
+    val previewsA =
+      listOf(
+        com.example.model.PreviewItem(
+          id = "pa_1",
+          appId = "a",
+          title = "Movie",
+          subtitle = "Sub",
+          accentStartHex = 0xFF1E3A8A,
+          accentEndHex = 0xFF0F172A,
+        )
+      )
+
+    // Stepping from settled App A onto Camera shows placeholder immediately
+    assertTrue(
+      com.example.ui.components.shouldShowDockBrowsingPlaceholder(
+        showSpecialHeroNow = false,
+        isDockZoneActive = true,
+        browsingApp = camera,
+        settledApp = appA,
+        isCarouselLoading = false,
+        forceCameraHero = false,
+        forceYandexHero = false,
+        activePreviews = previewsA,
+      )
+    )
+    // Stepping from settled Camera onto App A also shows placeholder immediately
+    assertTrue(
+      com.example.ui.components.shouldShowDockBrowsingPlaceholder(
+        showSpecialHeroNow = false,
+        isDockZoneActive = true,
+        browsingApp = appA,
+        settledApp = camera,
+        isCarouselLoading = false,
+        forceCameraHero = false,
+        forceYandexHero = false,
+        activePreviews = emptyList(),
+      )
+    )
+    // Once settled on App A with matching previews, placeholder hides
+    assertFalse(
+      com.example.ui.components.shouldShowDockBrowsingPlaceholder(
+        showSpecialHeroNow = false,
+        isDockZoneActive = true,
+        browsingApp = appA,
+        settledApp = appA,
+        isCarouselLoading = false,
+        forceCameraHero = false,
+        forceYandexHero = false,
+        activePreviews = previewsA,
+      )
+    )
+    // Special pinned hero suppresses dock browsing placeholder
+    assertFalse(
+      com.example.ui.components.shouldShowDockBrowsingPlaceholder(
+        showSpecialHeroNow = true,
+        isDockZoneActive = true,
+        browsingApp = camera,
+        settledApp = appA,
+        isCarouselLoading = false,
+        forceCameraHero = true,
+        forceYandexHero = false,
+        activePreviews = previewsA,
+      )
+    )
+  }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
@@ -175,6 +176,27 @@ fun PreviewSkeletonRow(
     }
   }
 }
+
+internal fun shouldShowDockBrowsingPlaceholder(
+  showSpecialHeroNow: Boolean,
+  isDockZoneActive: Boolean,
+  browsingApp: AppItem?,
+  settledApp: AppItem?,
+  isCarouselLoading: Boolean,
+  forceCameraHero: Boolean,
+  forceYandexHero: Boolean,
+  activePreviews: List<PreviewItem>,
+): Boolean =
+  !showSpecialHeroNow &&
+    isDockZoneActive &&
+    browsingApp != null &&
+    (browsingApp.id != settledApp?.id ||
+      isCarouselLoading ||
+      (!browsingApp.isCamera &&
+        !forceCameraHero &&
+        !forceYandexHero &&
+        activePreviews.isNotEmpty() &&
+        activePreviews.firstOrNull()?.appId != browsingApp.id))
 
 @Composable
 internal fun DockBrowsingCompactPlaceholder(
@@ -484,20 +506,20 @@ fun AppVideoPreviewRow(
   // avoiding competition with visible slots 0..2 while keeping scroll transitions 100% RAM-cached.
   LaunchedEffect(windowStart, previews, isFastScrolling, isAppSwitchSettling) {
     if (isFastScrolling || isAppSwitchSettling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(1100L)
+    delay(250L)
     val orderedCandidates =
       buildList {
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
         previews.getOrNull(windowStart - 1)?.let { add(it) }
         previews.getOrNull(windowStart + visibleCount + 1)?.let { add(it) }
-        previews.drop(visibleCount).take(12).forEach { add(it) }
+        previews.drop(visibleCount).forEach { add(it) }
       }.distinctBy { it.id }
     for (candidate in orderedCandidates) {
       if (isFastScrolling || isAppSwitchSettling) break
       val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(240L)
+      delay(60L)
     }
   }
 
@@ -733,7 +755,10 @@ fun AppVideoPreviewRow(
           CarouselCounterBadge(
             indexProvider = { localFocusedIndex },
             total = previews.size,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
+            modifier =
+              Modifier.align(Alignment.TopEnd)
+                .padding(top = 10.dp, end = 12.dp)
+                .graphicsLayer {},
           )
         }
       }
@@ -1147,7 +1172,14 @@ private fun PreviewVideoCard(
           }
         }
       } else {
-        Box(modifier = Modifier.fillMaxSize().clip(cardShape)) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .graphicsLayer {
+                clip = true
+                shape = cardShape
+              }
+        ) {
           if (showVideo) {
             Media3VideoBox(
               videoUrl = item.videoUrl!!,
@@ -1442,10 +1474,14 @@ fun CameraPreviewHero(
           onCarouselFocusChanged(it.hasFocus)
         },
   ) {
+    val heroShape = remember { RoundedCornerShape(16.dp) }
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .clip(RoundedCornerShape(16.dp))
+          .graphicsLayer {
+            clip = true
+            shape = heroShape
+          }
           .border(
             width = if (innerActive || isFocused) 3.dp else 1.5.dp,
             color =
@@ -1454,7 +1490,7 @@ fun CameraPreviewHero(
                 isFocused -> colors.borderFocus
                 else -> colors.cameraAccent.copy(alpha = 0.65f)
               },
-            shape = RoundedCornerShape(16.dp),
+            shape = heroShape,
           )
           .focusProperties { canFocus = !pauseStream }
           .focusRequester(cameraCardFocusRequester)
@@ -1641,7 +1677,8 @@ fun CameraPreviewHero(
           resolution = cameraResolution,
           isMuted = true,
           reloadNonce = 0,
-          useTextureView = true,
+          useTextureView = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+          cornerRadiusDp = 16f,
           isPaused = pauseStream,
           enableTelemetry = false,
           switchDebounceMs = 110L,

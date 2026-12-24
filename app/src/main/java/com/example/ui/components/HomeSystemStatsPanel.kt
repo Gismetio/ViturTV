@@ -153,7 +153,7 @@ fun HomeSystemStatsBoostPanel(
   // Periodically refresh real device stats ONLY while this panel is actually visible
   LaunchedEffect(isVisible) {
     if (!isVisible) return@LaunchedEffect
-    delay(if (snapshot.totalRamMb > 0L) 1_400L else 450L)
+    delay(if (snapshot.totalRamMb > 0L) 2_000L else 900L)
     if (!latestIsBoosting) {
       latestOnRefresh()
     }
@@ -247,7 +247,10 @@ fun HomeSystemStatsBoostPanel(
         .then(
           if (suppressOuterBorder) Modifier
           else
-            Modifier.clip(shape)
+            Modifier.graphicsLayer {
+              clip = true
+              this.shape = shape
+            }
               .background(surfaceColor, shape)
               .border(
                 width = if (panelHasFocus) 2.5.dp else 1.5.dp,

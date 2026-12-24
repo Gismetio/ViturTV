@@ -118,15 +118,31 @@ internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
 
 object ViturImageLoader {
   @Volatile private var instance: ImageLoader? = null
-  // Holds up to 64 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~7.3 MB max)
-  // so flipping between Favorite apps, Camera hero, and scrolling draws synchronously with zero FPS drop.
-  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(64)
+  internal const val STANDARD_PREVIEW_CACHE_CAPACITY = 128
+  internal const val LOW_RAM_PREVIEW_CACHE_CAPACITY = 64
+
+  internal fun resolvePreviewBitmapCacheCapacity(isLowRamDevice: Boolean): Int =
+    if (isLowRamDevice) LOW_RAM_PREVIEW_CACHE_CAPACITY else STANDARD_PREVIEW_CACHE_CAPACITY
+
+  // Holds up to 128 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~14.7 MB max)
+  // on standard TVs (64 on low-RAM devices) so scrolling from card 3 to the last card reads straight from RAM.
+  private val previewImageBitmapCache = LruCache<String, ImageBitmap>(STANDARD_PREVIEW_CACHE_CAPACITY)
+  @Volatile private var cacheCapacityConfigured = false
   private val previewLoadSemaphore = Semaphore(1)
+
+  internal fun previewBitmapCacheMaxSize(): Int = previewImageBitmapCache.maxSize()
 
   fun get(context: Context): ImageLoader {
     instance?.let { return it }
     return synchronized(this) {
       val lowRam = AppIconDiskCache.isLowRamDevice(context)
+      if (!cacheCapacityConfigured) {
+        cacheCapacityConfigured = true
+        val targetCap = resolvePreviewBitmapCacheCapacity(lowRam)
+        if (previewImageBitmapCache.maxSize() != targetCap) {
+          previewImageBitmapCache.resize(targetCap)
+        }
+      }
       val okHttp =
         SharedHttpClient.base
           .newBuilder()
@@ -159,7 +175,7 @@ object ViturImageLoader {
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
-              .maxSizePercent(if (lowRam) 0.08 else 0.12)
+              .maxSizePercent(if (lowRam) 0.08 else 0.14)
               .build()
           }
           .diskCache {
@@ -532,15 +548,23 @@ suspend fun refreshStaleAppIconsInBackground(context: Context, apps: List<AppIte
     }
   }
 
+internal fun selectCarouselPreloadTargets(
+  previews: List<PreviewItem>,
+  heroCoversCarousel: Boolean,
+  maxCount: Int = ViturImageLoader.STANDARD_PREVIEW_CACHE_CAPACITY,
+): List<PreviewItem> =
+  if (heroCoversCarousel) previews.take(3)
+  else previews.drop(3).take(maxCount.coerceAtLeast(0))
+
 suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>) =
   withContext(Dispatchers.IO) {
     if (previews.isEmpty()) return@withContext
-    delay(900L)
-    previews.take(3).forEach { preview ->
-      val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: return@forEach
-      if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) return@forEach
+    delay(250L)
+    for (preview in previews) {
+      val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: continue
+      if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, preview)
-      delay(220L)
+      delay(60L)
     }
   }
 

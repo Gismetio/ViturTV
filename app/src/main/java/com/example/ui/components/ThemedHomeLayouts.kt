@@ -1432,6 +1432,7 @@ fun MacOsHomeContent(
     val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+    var localBrowsingApp by remember { mutableStateOf<AppItem?>(settledApp) }
     val hasPinnedCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
     val hasPinnedYandexHero = state.settings.yandexInsteadOfCarousel
     val hasPinnedSpecialHeroInit = hasPinnedCameraHero || hasPinnedYandexHero
@@ -1718,18 +1719,18 @@ fun MacOsHomeContent(
       Unit
     }
 
-    val browsingApp = state.focusedApp
+    val browsingApp = localBrowsingApp ?: state.focusedApp
     val showDockBrowsingPlaceholder =
-      !showSpecialHeroNow &&
-        focusedZone == ThemedZone.DOCK &&
-        browsingApp != null &&
-        (browsingApp.id != settledApp?.id ||
-          state.isCarouselLoading ||
-          (!browsingApp.isCamera &&
-            !forceCameraHero &&
-            !forceYandexHero &&
-            previews.isNotEmpty() &&
-            previews.firstOrNull()?.appId != browsingApp.id))
+      shouldShowDockBrowsingPlaceholder(
+        showSpecialHeroNow = showSpecialHeroNow,
+        isDockZoneActive = focusedZone == ThemedZone.DOCK,
+        browsingApp = browsingApp,
+        settledApp = settledApp,
+        isCarouselLoading = state.isCarouselLoading,
+        forceCameraHero = forceCameraHero,
+        forceYandexHero = forceYandexHero,
+        activePreviews = previews,
+      )
 
     // Ambient wallpaper update ONLY when user explicitly selects AMBIENT mode
     val ambientEnabled =
@@ -2481,6 +2482,7 @@ fun MacOsHomeContent(
           resetTick = dockResetTick,
           onPageChange = { targetPage -> currentPage = targetPage.coerceIn(0, totalPages - 1) },
           onAppFocused = { slot, app ->
+            localBrowsingApp = app
             if (!latestHoldingGroupBridge && !latestAllowSpotlightBridge && !latestPendingSpotlight) {
               focusedZone = ThemedZone.DOCK
               if (latestHasPinnedSpecialHero) {
@@ -3351,6 +3353,7 @@ fun PlayStatoonHomeContent(
     val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
+    var localBrowsingApp by remember { mutableStateOf<AppItem?>(settledApp) }
     val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
     val forceYandexHero = state.settings.yandexInsteadOfCarousel
     val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
@@ -3393,17 +3396,18 @@ fun PlayStatoonHomeContent(
         null
       }
 
-    val browsingApp = state.focusedApp
+    val browsingApp = localBrowsingApp ?: state.focusedApp
     val showDockBrowsingPlaceholder =
-      !forceCameraHero &&
-        !forceYandexHero &&
-        focusedZone == ThemedZone.DOCK &&
-        browsingApp != null &&
-        (browsingApp.id != settledApp?.id ||
-          state.isCarouselLoading ||
-          (!browsingApp.isCamera &&
-            previews.isNotEmpty() &&
-            previews.firstOrNull()?.appId != browsingApp.id))
+      shouldShowDockBrowsingPlaceholder(
+        showSpecialHeroNow = forceCameraHero || forceYandexHero,
+        isDockZoneActive = focusedZone == ThemedZone.DOCK,
+        browsingApp = browsingApp,
+        settledApp = settledApp,
+        isCarouselLoading = state.isCarouselLoading,
+        forceCameraHero = forceCameraHero,
+        forceYandexHero = forceYandexHero,
+        activePreviews = previews,
+      )
 
     // Update full-screen PlayStatoon right-side poster backdrop
     val activeBackdropUrl =
@@ -3590,6 +3594,7 @@ fun PlayStatoonHomeContent(
                 iconSize = iconSize,
                 isSettled = app.id == settledApp?.id,
                 onFocused = {
+                  localBrowsingApp = app
                   focusedZone = ThemedZone.DOCK
                   lastDockAppId = app.id
                   lastDockSlot = slot
@@ -3838,6 +3843,17 @@ fun PlayStatoonHomeContent(
           onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
           modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
         )
+      } else if (showDockBrowsingPlaceholder && browsingApp != null) {
+        Box(
+          modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp).graphicsLayer {},
+          contentAlignment = Alignment.CenterStart,
+        ) {
+          DockBrowsingCompactPlaceholder(
+            app = browsingApp,
+            isCompact = isCompact,
+            alignBottom = false,
+          )
+        }
       } else if (isCameraMode) {
         CameraPreviewHero(
           cameraResolution = state.cameraResolution,
@@ -3859,17 +3875,6 @@ fun PlayStatoonHomeContent(
           onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
           isCompact = isCompact,
         )
-      } else if (showDockBrowsingPlaceholder && browsingApp != null) {
-        Box(
-          modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp).graphicsLayer {},
-          contentAlignment = Alignment.CenterStart,
-        ) {
-          DockBrowsingCompactPlaceholder(
-            app = browsingApp,
-            isCompact = isCompact,
-            alignBottom = false,
-          )
-        }
       } else if (state.isCarouselLoading) {
         Row(
           modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp),

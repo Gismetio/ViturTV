@@ -1537,11 +1537,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val s = settingsFlow.value
     val heroCoversCarousel =
       (!s.disableCamera && s.cameraInsteadOfCarousel) || s.yandexInsteadOfCarousel
-    // When carousel is visible, visible slots 0..2 load sequentially inside AppVideoPreviewRow;
-    // only warm hidden-behind-hero covers (0..2) OR off-screen indices (3..5) to avoid duplicate decodes.
+    val lowRam = com.example.data.AppIconDiskCache.isLowRamDevice(getApplication())
+    val maxTargets = com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(lowRam)
     val targets =
-      if (heroCoversCarousel) previews.take(3)
-      else previews.drop(3).take(3)
+      com.example.ui.components.selectCarouselPreloadTargets(
+        previews = previews,
+        heroCoversCarousel = heroCoversCarousel,
+        maxCount = maxTargets,
+      )
     if (targets.isEmpty()) return
     carouselPreloadJob =
       viewModelScope.launch {
