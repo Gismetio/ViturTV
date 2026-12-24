@@ -1865,8 +1865,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     focusLoadJob?.cancel()
     focusLoadJob =
       viewModelScope.launch {
-        // Wait 340ms before switching preview carousel / instantiating Camera ExoPlayer while browsing dock
-        if (!immediate) delay(340L)
+        // Wait 520ms before switching preview carousel / instantiating Camera ExoPlayer so normal
+        // single-step remote taps never collide with heavy image decode or stream teardown mid-scroll
+        if (!immediate) delay(DOCK_FOCUS_SETTLE_DELAY_MS)
         if (focusedAppId.value != null && focusedAppId.value != app.id) return@launch
         settledAppId.value = app.id
         focusedPreviewId.value = null
@@ -3803,6 +3804,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       "https://raw.githubusercontent.com/Gismetio/ViturTV/main/README.md"
     const val GITHUB_README_MASTER_URL =
       "https://raw.githubusercontent.com/Gismetio/ViturTV/master/README.md"
+    internal const val DOCK_FOCUS_SETTLE_DELAY_MS = 520L
 
     private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
     private val REMOTE_BUILD_REGEX = Regex("""(?iu)сборка\s*:\s*#?\s*(\d+)""")

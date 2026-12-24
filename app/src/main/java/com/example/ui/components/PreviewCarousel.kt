@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,9 +40,12 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
@@ -94,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.model.AppItem
 import com.example.model.PreviewItem
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
@@ -167,6 +172,100 @@ fun PreviewSkeletonRow(
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+internal fun DockBrowsingCompactPlaceholder(
+  app: AppItem,
+  isCompact: Boolean,
+  alignBottom: Boolean = false,
+  modifier: Modifier = Modifier,
+) {
+  val colors = ViturTheme.colors
+  val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
+  val cardShape = layoutTheme.previewShape
+  val cardBg =
+    when {
+      layoutTheme.isMacOsStyle -> Color(0xCC131722)
+      layoutTheme.isPlayStationStyle -> Color(0xCC0D1730)
+      else -> colors.surfaceGlassStrong.copy(alpha = 0.88f)
+    }
+  val borderColor =
+    if (layoutTheme.isMacOsStyle || layoutTheme.isPlayStationStyle) Color.White.copy(alpha = 0.16f)
+    else colors.borderSubtle
+  val icon =
+    when {
+      app.isCamera -> Icons.Rounded.Videocam
+      app.presetKey == "tv_bro" -> Icons.Rounded.Public
+      app.presetKey == "live_tv" -> Icons.Rounded.Tv
+      else -> Icons.Rounded.Movie
+    }
+  val statusText =
+    when {
+      app.isCamera -> "Камера  •  Подготовка трансляции..."
+      app.categoryLabel.isNotBlank() -> "${app.categoryLabel}  •  Подготовка превью..."
+      else -> "Подготовка превью..."
+    }
+
+  Box(
+    modifier =
+      modifier
+        .fillMaxSize()
+        .padding(horizontal = if (isCompact) 8.dp else 12.dp, vertical = if (alignBottom) 6.dp else 4.dp)
+        .testTag("dock_browsing_placeholder"),
+    contentAlignment = if (alignBottom) Alignment.BottomStart else Alignment.CenterStart,
+  ) {
+    Row(
+      modifier =
+        Modifier.fillMaxWidth(if (isCompact) 1f else 0.62f)
+          .widthIn(min = 260.dp, max = 560.dp)
+          .background(cardBg, cardShape)
+          .border(1.dp, borderColor, cardShape)
+          .padding(horizontal = if (isCompact) 14.dp else 18.dp, vertical = if (isCompact) 10.dp else 13.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Box(
+        modifier =
+          Modifier.size(if (isCompact) 34.dp else 40.dp)
+            .background(colors.glowAccent.copy(alpha = 0.16f), CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = app.title,
+          tint = colors.glowAccent,
+          modifier = Modifier.size(if (isCompact) 18.dp else 22.dp),
+        )
+      }
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = app.title,
+          color = Color.White,
+          style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = statusText,
+          color = colors.textSecondary,
+          style = MaterialTheme.typography.labelMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Icon(
+        imageVector = Icons.Rounded.HourglassEmpty,
+        contentDescription = null,
+        tint = colors.glowAccent.copy(alpha = 0.82f),
+        modifier = Modifier.size(if (isCompact) 16.dp else 18.dp),
+      )
     }
   }
 }

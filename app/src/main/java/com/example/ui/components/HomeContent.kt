@@ -80,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -1214,6 +1215,7 @@ fun HomeDashboardContent(
         zone = HomeFocusZone.DOCK,
       )
     }
+  var isDockZoneActive by remember { mutableStateOf(true) }
 
   val isOverlayOpen =
     isExternalOverlayOpen ||
@@ -1316,6 +1318,7 @@ fun HomeDashboardContent(
       holdingGroupBridgeFocus = true
       heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      isDockZoneActive = false
       rightCardFocusTick++
     }
   }
@@ -1331,6 +1334,7 @@ fun HomeDashboardContent(
         currentPage = 0
         rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
         dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        isDockZoneActive = false
         allowCarouselBridgeFocus = false
         pendingCarouselFocusAfterLoad = false
         if (latestHasPinnedCameraHero) {
@@ -1385,6 +1389,7 @@ fun HomeDashboardContent(
           }
         } else {
           dockFocusRef.zone = HomeFocusZone.DOCK
+          isDockZoneActive = true
           allowDockBridgeFocus = true
           runCatching { dockBridgeFocusRequester.requestFocus() }
           pendingDockFocusIndex = 0
@@ -1437,6 +1442,7 @@ fun HomeDashboardContent(
         }
       } else {
         dockFocusRef.zone = HomeFocusZone.DOCK
+        isDockZoneActive = true
         dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
         allowDockBridgeFocus = true
         runCatching { dockBridgeFocusRequester.requestFocus() }
@@ -1518,6 +1524,7 @@ fun HomeDashboardContent(
       allowCarouselBridgeFocus = false
       pendingCarouselFocusAfterLoad = false
       dockFocusRef.zone = HomeFocusZone.TOP_BAR
+      isDockZoneActive = false
       runCatching { appsTabFocusRequester.requestFocus() }
       Unit
     }
@@ -1526,19 +1533,24 @@ fun HomeDashboardContent(
   val onReturnToDockFromCarousel = remember {
     {
       dockFocusRef.zone = HomeFocusZone.DOCK
+      isDockZoneActive = true
       returnToSelectedDockTile()
     }
   }
 
   val onCarouselFocusChanged = remember {
     { hasFocus: Boolean ->
-      if (hasFocus) dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      if (hasFocus) {
+        dockFocusRef.zone = HomeFocusZone.CAROUSEL
+        isDockZoneActive = false
+      }
     }
   }
 
   val onDockPageChange = remember {
     { newPage: Int, focusIndex: Int ->
       dockFocusRef.zone = HomeFocusZone.DOCK
+      isDockZoneActive = true
       val target = newPage.coerceIn(0, currentTotalPages - 1)
       // Temporarily enable bridge node only during cross-page transition so focus never escapes
       allowDockBridgeFocus = true
@@ -1560,6 +1572,7 @@ fun HomeDashboardContent(
     {
       val willSwitchApp = dockFocusRef.appId != null && dockFocusRef.appId != currentSettledAppId
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      isDockZoneActive = false
       if (willSwitchApp || currentIsCarouselLoading) {
         allowCarouselBridgeFocus = true
         pendingCarouselFocusAfterLoad = true
@@ -1573,6 +1586,7 @@ fun HomeDashboardContent(
   val onFocusQuickInputsFromDock = remember {
     { dockSlot: Int ->
       dockFocusRef.zone = HomeFocusZone.DOCK
+      isDockZoneActive = true
       lastFocusedDockSlot = dockSlot.coerceIn(0, pageSize - 1)
       val targetQuickIdx = mapDockSlotToQuickIndex(lastFocusedDockSlot, currentQuickInputCount)
       runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
@@ -1583,6 +1597,7 @@ fun HomeDashboardContent(
   val onFocusFirstQuickInput = remember {
     {
       dockFocusRef.zone = HomeFocusZone.DOCK
+      isDockZoneActive = true
       val targetQuickIdx = mapDockSlotToQuickIndex(lastFocusedDockSlot, currentQuickInputCount)
       runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
       Unit
@@ -1594,6 +1609,7 @@ fun HomeDashboardContent(
       dockFocusRef.appId = app.id
       if (!latestHoldingGroupBridge && !latestAllowCarouselBridge) {
         dockFocusRef.zone = HomeFocusZone.DOCK
+        isDockZoneActive = true
         if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
           heroGroupState = HeroGroupState.APP_PREVIEW
         }
@@ -1642,6 +1658,7 @@ fun HomeDashboardContent(
         }
         LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
+          isDockZoneActive = true
           returnToSelectedDockTile()
         }
         LayoutThemeId.HORIZON -> onFocusFirstQuickInput()
@@ -1734,35 +1751,43 @@ fun HomeDashboardContent(
           if (latestHasPinnedSpecialHero && latestHeroGroupState == HeroGroupState.APP_PREVIEW) {
             if (latestCanEnterPreviewCarousel) {
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
+              isDockZoneActive = false
               restoreCarouselTick++
             } else {
               dockFocusRef.zone = HomeFocusZone.DOCK
+              isDockZoneActive = true
               returnToSelectedDockTile()
             }
           } else if (latestHasPinnedSpecialHero) {
             if (latestHeroGroupState == HeroGroupState.RIGHT_CARD_OUTLINE) {
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
+              isDockZoneActive = false
               requestRightCardOutlineFocus()
             } else if (latestHasPinnedCameraHero) {
               heroGroupState = HeroGroupState.CAMERA_FOCUSED
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
+              isDockZoneActive = false
               restoreCarouselTick++
             } else {
               heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
+              isDockZoneActive = false
               requestRightCardOutlineFocus()
             }
           } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
+            isDockZoneActive = false
             if (forceYandexHero && !isCameraMode) restoreYandexTick++
             else restoreCarouselTick++
           } else {
             dockFocusRef.zone = HomeFocusZone.DOCK
+            isDockZoneActive = true
             returnToSelectedDockTile()
           }
         }
         LayoutThemeId.CINEMA, LayoutThemeId.HORIZON, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
+          isDockZoneActive = true
           returnToSelectedDockTile()
         }
       }
@@ -1947,6 +1972,7 @@ fun HomeDashboardContent(
         pendingCarouselFocusAfterLoad = false
         pendingSourceMenuFocus = false
         dockFocusRef.zone = HomeFocusZone.DOCK
+        isDockZoneActive = true
         returnToSelectedDockTile()
       }
     } else {
@@ -1967,6 +1993,7 @@ fun HomeDashboardContent(
         heroGroupState = HeroGroupState.APP_PREVIEW
       }
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
+      isDockZoneActive = false
       pendingSourceMenuFocus = true
       pendingCarouselFocusAfterLoad = true
       allowCarouselBridgeFocus = true
@@ -2082,6 +2109,22 @@ fun HomeDashboardContent(
     return
   }
 
+  val showSpecialHeroNow =
+    hasPinnedSpecialHeroInit &&
+      (layoutTheme.layoutId != LayoutThemeId.STANDARD || heroGroupState != HeroGroupState.APP_PREVIEW)
+  val browsingApp = state.focusedApp
+  val showDockBrowsingPlaceholder =
+    !showSpecialHeroNow &&
+      isDockZoneActive &&
+      browsingApp != null &&
+      (browsingApp.id != state.settledApp?.id ||
+        state.isCarouselLoading ||
+        (!browsingApp.isCamera &&
+          !forceCameraHero &&
+          !forceYandexHero &&
+          state.activePreviews.isNotEmpty() &&
+          state.activePreviews.firstOrNull()?.appId != browsingApp.id))
+
   val activeAmbientPreview =
     remember(state.activePreviews, state.focusedPreviewId) {
       state.activePreviews.firstOrNull { it.id == state.focusedPreviewId }
@@ -2091,16 +2134,14 @@ fun HomeDashboardContent(
     activeAmbientPreview?.imageUrl?.takeIf { it.isNotBlank() }
       ?: activeAmbientPreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
   val hasAmbientPreviews = state.activePreviews.isNotEmpty()
-  LaunchedEffect(activeAmbientUrl, previewApp?.id, hasAmbientPreviews) {
+  LaunchedEffect(activeAmbientUrl, previewApp?.id, hasAmbientPreviews, showDockBrowsingPlaceholder) {
+    if (showDockBrowsingPlaceholder) return@LaunchedEffect
     delay(150L)
     onAmbientArtworkChanged(activeAmbientUrl, previewApp, hasAmbientPreviews)
   }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val isCompact = maxWidth < 680.dp
-    val showSpecialHeroNow =
-      hasPinnedSpecialHeroInit &&
-        (layoutTheme.layoutId != LayoutThemeId.STANDARD || heroGroupState != HeroGroupState.APP_PREVIEW)
     var isHeroToCarouselSettling by remember { mutableStateOf(false) }
     var prevShowSpecialHero by remember { mutableStateOf(showSpecialHeroNow) }
     LaunchedEffect(showSpecialHeroNow) {
@@ -2122,19 +2163,21 @@ fun HomeDashboardContent(
           holdingGroupBridgeFocus)
 
     val headerSlot: @Composable () -> Unit = {
-      HeaderClockWeatherRow(
-        focusedApp = previewApp,
-        isCameraMode =
-          if (showSpecialHeroNow) isCameraMode
-          else !state.settings.disableCamera && previewApp?.isCamera == true,
-        isYandexMode = showSpecialHeroNow && forceYandexHero,
-        activeCameraTitle = state.activeCameraEntry?.title,
-        activePreviewSources = state.activePreviewSources,
-        activePreviewSourceId = state.activePreviewSourceId,
-        weather = state.weather,
-        isWifiConnected = state.isWifiConnected,
-        isCompact = isCompact || layoutTheme.useCompactHeader,
-      )
+      Box(modifier = Modifier.graphicsLayer {}) {
+        HeaderClockWeatherRow(
+          focusedApp = previewApp,
+          isCameraMode =
+            if (showSpecialHeroNow) isCameraMode
+            else !state.settings.disableCamera && previewApp?.isCamera == true,
+          isYandexMode = showSpecialHeroNow && forceYandexHero,
+          activeCameraTitle = state.activeCameraEntry?.title,
+          activePreviewSources = state.activePreviewSources,
+          activePreviewSourceId = state.activePreviewSourceId,
+          weather = state.weather,
+          isWifiConnected = state.isWifiConnected,
+          isCompact = isCompact || layoutTheme.useCompactHeader,
+        )
+      }
     }
     val heroSlot: @Composable (Modifier) -> Unit = { heroModifier ->
       Box(
@@ -2428,6 +2471,13 @@ fun HomeDashboardContent(
             contentAlignment = Alignment.Center,
           ) {
             when {
+              showDockBrowsingPlaceholder && browsingApp != null -> {
+                DockBrowsingCompactPlaceholder(
+                  app = browsingApp,
+                  isCompact = isCompact,
+                  alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
+                )
+              }
               !state.settings.disableCamera && previewApp?.isCamera == true -> {
                 Row(
                   modifier =
@@ -2539,6 +2589,12 @@ fun HomeDashboardContent(
         onFocusUpFromDock = onDockUpAction,
         onFocusDownFromDock = onDockDownAction,
         onDockSlotFocused = { lastFocusedDockSlot = it },
+        onDockFocusChanged = { focused ->
+          if (focused) {
+            dockFocusRef.zone = HomeFocusZone.DOCK
+            isDockZoneActive = true
+          }
+        },
         onAppFocused = onDockAppFocused,
         onAppActivated = onAppActivated,
         onOpenTileConfig = onOpenTileConfig,
@@ -2547,22 +2603,24 @@ fun HomeDashboardContent(
       )
     }
     val quickInputsSlot: @Composable () -> Unit = {
-      QuickInputsBar(
-        hdmiInputs = visibleHdmiInputs,
-        volumePercent = state.systemVolumePercent,
-        isWifiConnected = state.isWifiConnected,
-        wifiNetworkName = state.wifiNetworkName,
-        quickInputFocusRequesters = quickInputFocusRequesters,
-        canFocusInputs = !lockDockAndQuickInputs,
-        onNavigateUp = onQuickUpAction,
-        onNavigateDown = onQuickDownAction,
-        onHdmiClick = onHdmiClick,
-        onOpenHdmiConfig = onOpenHdmiConfig,
-        onAdjustVolume = onAdjustVolume,
-        onStopVolumeAdjust = onStopVolumeAdjust,
-        onOpenWifiSettings = onOpenWifiSettings,
-        isCompact = isCompact,
-      )
+      Box(modifier = Modifier.graphicsLayer {}) {
+        QuickInputsBar(
+          hdmiInputs = visibleHdmiInputs,
+          volumePercent = state.systemVolumePercent,
+          isWifiConnected = state.isWifiConnected,
+          wifiNetworkName = state.wifiNetworkName,
+          quickInputFocusRequesters = quickInputFocusRequesters,
+          canFocusInputs = !lockDockAndQuickInputs,
+          onNavigateUp = onQuickUpAction,
+          onNavigateDown = onQuickDownAction,
+          onHdmiClick = onHdmiClick,
+          onOpenHdmiConfig = onOpenHdmiConfig,
+          onAdjustVolume = onAdjustVolume,
+          onStopVolumeAdjust = onStopVolumeAdjust,
+          onOpenWifiSettings = onOpenWifiSettings,
+          isCompact = isCompact,
+        )
+      }
     }
 
     Column(
@@ -2573,7 +2631,7 @@ fun HomeDashboardContent(
         LayoutThemeId.STANDARD -> {
           headerSlot()
           Spacer(modifier = Modifier.height(10.dp))
-          heroSlot(Modifier.weight(1f))
+          heroSlot(Modifier.weight(1f).graphicsLayer {})
           Spacer(modifier = Modifier.height(10.dp))
           dockSlot()
           Spacer(modifier = Modifier.height(6.dp))
@@ -2584,7 +2642,7 @@ fun HomeDashboardContent(
           Spacer(modifier = Modifier.height(8.dp))
           headerSlot()
           Spacer(modifier = Modifier.height(4.dp))
-          heroSlot(Modifier.weight(1f))
+          heroSlot(Modifier.weight(1f).graphicsLayer {})
           Spacer(modifier = Modifier.height(8.dp))
           quickInputsSlot()
         }
@@ -2593,7 +2651,7 @@ fun HomeDashboardContent(
           Spacer(modifier = Modifier.height(10.dp))
           headerSlot()
           Spacer(modifier = Modifier.height(6.dp))
-          heroSlot(Modifier.weight(1f))
+          heroSlot(Modifier.weight(1f).graphicsLayer {})
           Spacer(modifier = Modifier.height(10.dp))
           quickInputsSlot()
         }
@@ -2604,7 +2662,7 @@ fun HomeDashboardContent(
           Spacer(modifier = Modifier.height(6.dp))
           quickInputsSlot()
           Spacer(modifier = Modifier.height(8.dp))
-          heroSlot(Modifier.weight(1f))
+          heroSlot(Modifier.weight(1f).graphicsLayer {})
         }
       }
 
@@ -3221,6 +3279,7 @@ private fun FavoritesDockBar(
   onFocusUpFromDock: () -> Unit,
   onFocusDownFromDock: (Int) -> Unit,
   onDockSlotFocused: (Int) -> Unit,
+  onDockFocusChanged: (Boolean) -> Unit = {},
   onAppFocused: (AppItem) -> Unit,
   onAppActivated: (AppItem) -> Unit,
   onOpenTileConfig: (AppItem) -> Unit,
@@ -3233,7 +3292,7 @@ private fun FavoritesDockBar(
   val coroutineScope = rememberCoroutineScope()
   var isAddTileFocused by remember(showAddTileButton) { mutableStateOf(false) }
   var dockHasFocus by remember { mutableStateOf(false) }
-  var focusedSlotIndex by remember { mutableIntStateOf(0) }
+  val focusedSlotIndexRef = remember { intArrayOf(0) }
   var isFastScrolling by remember { mutableStateOf(false) }
   var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
   val dockPageShiftPx = remember { Animatable(0f) }
@@ -3269,7 +3328,7 @@ private fun FavoritesDockBar(
   }
 
   Surface(
-    modifier = Modifier.fillMaxWidth().testTag("favorites_dock"),
+    modifier = Modifier.fillMaxWidth().graphicsLayer {}.testTag("favorites_dock"),
     shape = layoutTheme.dockShape,
     color =
       if (layoutTheme.dockShowContainer) colors.surfaceGlass.copy(alpha = layoutTheme.dockContainerAlpha)
@@ -3309,6 +3368,7 @@ private fun FavoritesDockBar(
             .focusGroup()
             .onFocusChanged {
               dockHasFocus = it.hasFocus
+              onDockFocusChanged(it.hasFocus)
               if (!it.hasFocus) {
                 fastScrollResetJob?.cancel()
                 isFastScrolling = false
@@ -3330,7 +3390,7 @@ private fun FavoritesDockBar(
                     true
                   }
                   Key.DirectionDown -> {
-                    onFocusDownFromDock(focusedSlotIndex)
+                    onFocusDownFromDock(focusedSlotIndexRef[0])
                     true
                   }
                   else -> false
@@ -3364,7 +3424,7 @@ private fun FavoritesDockBar(
               val tileOnFocused = remember(app.id, index) {
                 {
                   isAddTileFocused = false
-                  focusedSlotIndex = index
+                  focusedSlotIndexRef[0] = index
                   onDockSlotFocused(index)
                   onAppFocused(app)
                 }
@@ -3411,7 +3471,7 @@ private fun FavoritesDockBar(
                     onFocusedChanged = { focused ->
                       isAddTileFocused = focused
                       if (focused) {
-                        focusedSlotIndex = addSlot
+                        focusedSlotIndexRef[0] = addSlot
                         onDockSlotFocused(addSlot)
                       }
                     },
@@ -3452,7 +3512,7 @@ private fun FavoritesDockBar(
                   val tileOnFocused = remember(app.id, index) {
                     {
                       isAddTileFocused = false
-                      focusedSlotIndex = index
+                      focusedSlotIndexRef[0] = index
                       onDockSlotFocused(index)
                       onAppFocused(app)
                     }
@@ -3512,7 +3572,7 @@ private fun FavoritesDockBar(
                   onFocusedChanged = { focused ->
                     isAddTileFocused = focused
                     if (focused) {
-                      focusedSlotIndex = addSlot
+                      focusedSlotIndexRef[0] = addSlot
                       onDockSlotFocused(addSlot)
                     }
                   },
@@ -3657,6 +3717,10 @@ private fun FavoriteAppTile(
     }
   val focusScaleDelta = if (isPsStyle) 0.06f else 0.048f
 
+  val showFocusHighlight by remember {
+    derivedStateOf { isFocused || isHovered || focusProgressState.value > 0.001f }
+  }
+
   Box(
     modifier =
       modifier
@@ -3667,9 +3731,10 @@ private fun FavoriteAppTile(
           scaleX = s
           scaleY = s
           translationY = -3.dp.toPx() * p
+          clip = true
+          shape = tileShape
         }
-        .clip(tileShape)
-        .background(colors.backgroundDeep.copy(alpha = 0.85f), tileShape)
+        .background(colors.backgroundDeep.copy(alpha = 0.85f))
         .border(width = baseBorderDp, color = baseBorderColor, shape = tileShape)
         .onFocusChanged {
           isFocused = it.isFocused
@@ -3741,7 +3806,7 @@ private fun FavoriteAppTile(
       app = app,
       modifier = Modifier.fillMaxSize(),
     )
-    if (directlyFocused || focusProgressState.value > 0.001f) {
+    if (showFocusHighlight) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = tileCorner,

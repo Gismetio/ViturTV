@@ -73,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -1717,13 +1718,28 @@ fun MacOsHomeContent(
       Unit
     }
 
+    val browsingApp = state.focusedApp
+    val showDockBrowsingPlaceholder =
+      !showSpecialHeroNow &&
+        focusedZone == ThemedZone.DOCK &&
+        browsingApp != null &&
+        (browsingApp.id != settledApp?.id ||
+          state.isCarouselLoading ||
+          (!browsingApp.isCamera &&
+            !forceCameraHero &&
+            !forceYandexHero &&
+            previews.isNotEmpty() &&
+            previews.firstOrNull()?.appId != browsingApp.id))
+
     // Ambient wallpaper update ONLY when user explicitly selects AMBIENT mode
     val ambientEnabled =
       remember(state.settings.macOsWallpaperMode) {
         MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode) == MacOsWallpaperMode.AMBIENT
       }
-    LaunchedEffect(ambientEnabled, isCameraMode, settledApp?.id, previews.firstOrNull()?.id, focusedZone) {
-      if (!ambientEnabled || isCameraMode || focusedZone == ThemedZone.PREVIEW) return@LaunchedEffect
+    LaunchedEffect(ambientEnabled, isCameraMode, settledApp?.id, previews.firstOrNull()?.id, focusedZone, showDockBrowsingPlaceholder) {
+      if (!ambientEnabled || isCameraMode || focusedZone == ThemedZone.PREVIEW || showDockBrowsingPlaceholder) {
+        return@LaunchedEffect
+      }
       delay(320L)
       val firstPreview = previews.firstOrNull()
       val url =
@@ -1972,7 +1988,7 @@ fun MacOsHomeContent(
         else null
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
+        modifier = Modifier.graphicsLayer {}.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
       ) {
         Text(
           text = dateText,
@@ -2014,7 +2030,7 @@ fun MacOsHomeContent(
 
       // 2. Isolated Spotlight Carousel Row (or Pinned Camera / RightHeroPagerCard with Smart Home & System Stats)
       Box(
-        modifier = Modifier.fillMaxWidth().weight(1f),
+        modifier = Modifier.fillMaxWidth().weight(1f).graphicsLayer {},
         contentAlignment = Alignment.Center,
       ) {
         Box(
@@ -2309,6 +2325,13 @@ fun MacOsHomeContent(
             contentAlignment = Alignment.Center,
           ) {
             when {
+              showDockBrowsingPlaceholder && browsingApp != null -> {
+                DockBrowsingCompactPlaceholder(
+                  app = browsingApp,
+                  isCompact = isCompact,
+                  alignBottom = false,
+                )
+              }
               !state.settings.disableCamera && settledApp?.isCamera == true -> {
                 Row(
                   modifier =
@@ -2445,50 +2468,54 @@ fun MacOsHomeContent(
       }
 
       // 3. Isolated Opaque MacOS Dock Capsule (single focusable node, decoupled from Spotlight)
-      MacOsDockCapsule(
-        pageItems = pageItems,
-        currentPage = currentPage,
-        totalPages = totalPages,
-        maxDockPerPage = maxDockPerPage,
-        activeAppId = settledApp?.id,
-        canFocusDock = !lockDockAndQuickInputs && !allowSpotlightBridgeFocus,
-        isCompact = isCompact,
-        focusRequester = dockFocusRequester,
-        resetTick = dockResetTick,
-        onPageChange = { targetPage -> currentPage = targetPage.coerceIn(0, totalPages - 1) },
-        onAppFocused = { slot, app ->
-          if (!latestHoldingGroupBridge && !latestAllowSpotlightBridge && !latestPendingSpotlight) {
-            focusedZone = ThemedZone.DOCK
-            if (latestHasPinnedSpecialHero) {
-              heroGroupState = HeroGroupState.APP_PREVIEW
+      Box(modifier = Modifier.graphicsLayer {}) {
+        MacOsDockCapsule(
+          pageItems = pageItems,
+          currentPage = currentPage,
+          totalPages = totalPages,
+          maxDockPerPage = maxDockPerPage,
+          activeAppId = settledApp?.id,
+          canFocusDock = !lockDockAndQuickInputs && !allowSpotlightBridgeFocus,
+          isCompact = isCompact,
+          focusRequester = dockFocusRequester,
+          resetTick = dockResetTick,
+          onPageChange = { targetPage -> currentPage = targetPage.coerceIn(0, totalPages - 1) },
+          onAppFocused = { slot, app ->
+            if (!latestHoldingGroupBridge && !latestAllowSpotlightBridge && !latestPendingSpotlight) {
+              focusedZone = ThemedZone.DOCK
+              if (latestHasPinnedSpecialHero) {
+                heroGroupState = HeroGroupState.APP_PREVIEW
+              }
+              lastDockAppIdRef[0] = app.id
+              lastDockSlotRef[0] = slot
             }
-            lastDockAppIdRef[0] = app.id
-            lastDockSlotRef[0] = slot
-          }
-          onAppFocused(app)
-        },
-        onAppActivated = onAppActivated,
-        onOpenTileConfig = onOpenTileConfig,
-        onOpenAddTile = onOpenAddTile,
-        onNavigateUp = {
-          when {
-            latestHasPinnedSpecialHero &&
-              latestHeroGroupState == HeroGroupState.APP_PREVIEW &&
-              latestCanEnterAppPreview -> {
-              focusAppPreviewFromDock()
+            onAppFocused(app)
+          },
+          onAppActivated = onAppActivated,
+          onOpenTileConfig = onOpenTileConfig,
+          onOpenAddTile = onOpenAddTile,
+          onNavigateUp = {
+            when {
+              latestHasPinnedSpecialHero &&
+                latestHeroGroupState == HeroGroupState.APP_PREVIEW &&
+                latestCanEnterAppPreview -> {
+                focusAppPreviewFromDock()
+              }
+              latestHasPinnedSpecialHero -> {
+                focusInitialPinnedHero()
+              }
+              hasPreviewArea -> focusPreviewArea()
+              else -> runCatching { appsTabFocusRequester.requestFocus() }
             }
-            latestHasPinnedSpecialHero -> {
-              focusInitialPinnedHero()
-            }
-            hasPreviewArea -> focusPreviewArea()
-            else -> runCatching { appsTabFocusRequester.requestFocus() }
-          }
-        },
-        onNavigateDown = focusQuickInputsFromDock,
-      )
+          },
+          onNavigateDown = focusQuickInputsFromDock,
+        )
+      }
 
       // 4. Slim Bottom Control Bar (real HDMI/Volume/Wi-Fi quick inputs)
-      quickInputsSlot(focusDock, dockRequesterList, lastDockSlotRef[0], !lockDockAndQuickInputs)
+      Box(modifier = Modifier.graphicsLayer {}) {
+        quickInputsSlot(focusDock, dockRequesterList, lastDockSlotRef[0], !lockDockAndQuickInputs)
+      }
     }
   }
 }
@@ -3366,11 +3393,24 @@ fun PlayStatoonHomeContent(
         null
       }
 
+    val browsingApp = state.focusedApp
+    val showDockBrowsingPlaceholder =
+      !forceCameraHero &&
+        !forceYandexHero &&
+        focusedZone == ThemedZone.DOCK &&
+        browsingApp != null &&
+        (browsingApp.id != settledApp?.id ||
+          state.isCarouselLoading ||
+          (!browsingApp.isCamera &&
+            previews.isNotEmpty() &&
+            previews.firstOrNull()?.appId != browsingApp.id))
+
     // Update full-screen PlayStatoon right-side poster backdrop
     val activeBackdropUrl =
       activePreview?.imageUrl?.takeIf { it.isNotBlank() }
         ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
-    LaunchedEffect(activeBackdropUrl, settledApp?.id, hasPreviews) {
+    LaunchedEffect(activeBackdropUrl, settledApp?.id, hasPreviews, showDockBrowsingPlaceholder) {
+      if (showDockBrowsingPlaceholder) return@LaunchedEffect
       onAmbientArtworkChanged(activeBackdropUrl, settledApp, hasPreviews)
     }
 
@@ -3534,7 +3574,7 @@ fun PlayStatoonHomeContent(
     ) {
       // 1. Top row: Bare PS5 square app strip on left + crisp clock & weather on right
       Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        modifier = Modifier.fillMaxWidth().graphicsLayer {}.padding(top = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top,
       ) {
@@ -3661,7 +3701,7 @@ fun PlayStatoonHomeContent(
           targetState = Triple(heroKicker, heroTitle, heroSubtitle),
           transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
           label = "ps_hero_text",
-          modifier = Modifier.fillMaxWidth(0.62f).padding(vertical = 4.dp),
+          modifier = Modifier.fillMaxWidth(0.62f).graphicsLayer {}.padding(vertical = 4.dp),
         ) { (kicker, title, subtitle) ->
           Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
@@ -3819,6 +3859,17 @@ fun PlayStatoonHomeContent(
           onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
           isCompact = isCompact,
         )
+      } else if (showDockBrowsingPlaceholder && browsingApp != null) {
+        Box(
+          modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp).graphicsLayer {},
+          contentAlignment = Alignment.CenterStart,
+        ) {
+          DockBrowsingCompactPlaceholder(
+            app = browsingApp,
+            isCompact = isCompact,
+            alignBottom = false,
+          )
+        }
       } else if (state.isCarouselLoading) {
         Row(
           modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp),
@@ -3837,7 +3888,7 @@ fun PlayStatoonHomeContent(
       } else if (previews.isNotEmpty()) {
         val windowSlice = previews.drop(previewWindowStart).take(visibleCardCount)
         Row(
-          modifier = Modifier.fillMaxWidth().focusGroup(),
+          modifier = Modifier.fillMaxWidth().graphicsLayer {}.focusGroup(),
           horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
           windowSlice.forEachIndexed { slot, preview ->
@@ -3910,13 +3961,15 @@ fun PlayStatoonHomeContent(
       }
 
       // 4. Bottom PS5 Control Center Pills (expanded tall cards when app has no previews!)
-      quickInputsSlot(
-        {
-          if (hasPreviews) focusPreviewArea()
-          else focusDockByAppId()
-        },
-        !hasPreviews,
-      )
+      Box(modifier = Modifier.graphicsLayer {}) {
+        quickInputsSlot(
+          {
+            if (hasPreviews) focusPreviewArea()
+            else focusDockByAppId()
+          },
+          !hasPreviews,
+        )
+      }
     }
   }
 }
@@ -3944,7 +3997,10 @@ private fun PlayStatoonAppIconTile(
     animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
     label = "ps_icon_halo",
   )
-  val shape = remember { RoundedCornerShape(14.dp) }
+  val tileShape = remember { RoundedCornerShape(14.dp) }
+  val showFocusHighlight by remember {
+    derivedStateOf { isFocused || focusProgress.value > 0.001f }
+  }
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3957,12 +4013,13 @@ private fun PlayStatoonAppIconTile(
             val s = 1f + 0.18f * focusProgress.value
             scaleX = s
             scaleY = s
+            clip = true
+            shape = tileShape
           }
-          .clip(shape)
           .border(
             width = if (isSettled && !active) 1.5.dp else 1.dp,
             color = if (isSettled && !active) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
-            shape = shape,
+            shape = tileShape,
           )
           .onFocusChanged {
             isFocused = it.isFocused
@@ -4026,15 +4083,17 @@ private fun PlayStatoonAppIconTile(
           ),
     ) {
       SquareAppIconArtwork(app = app, cornerRadius = 14.dp, modifier = Modifier.fillMaxSize())
-      FocusHighlightOverlay(
-        focusProgressState = focusProgress,
-        cornerRadius = 14.dp,
-        accentColor = Color(0xFFDBEAFE),
-        borderColor = Color.White,
-        borderWidth = 2.5.dp,
-        focusFillColor = Color.White.copy(alpha = 0.08f),
-        outerHaloColor = Color(0x8893C5FD),
-      )
+      if (showFocusHighlight) {
+        FocusHighlightOverlay(
+          focusProgressState = focusProgress,
+          cornerRadius = 14.dp,
+          accentColor = Color(0xFFDBEAFE),
+          borderColor = Color.White,
+          borderWidth = 2.5.dp,
+          focusFillColor = Color.White.copy(alpha = 0.08f),
+          outerHaloColor = Color(0x8893C5FD),
+        )
+      }
     }
     Spacer(modifier = Modifier.height(6.dp))
     if (active) {

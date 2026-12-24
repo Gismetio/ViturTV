@@ -1359,4 +1359,66 @@ class ExampleRobolectricTest {
     assertEquals(1, stepped.windowStart)
     assertEquals(3, stepped.focusedIndex)
   }
+
+  @Test
+  fun `dock focus debounce delays heavy settle on single taps and commits immediately on carousel entry`() =
+    runBlocking {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val prefs = LauncherPreferencesRepository(app)
+      prefs.resetDefaults()
+      val pkg = "top.rootu.lampa"
+      val spm = org.robolectric.Shadows.shadowOf(app.packageManager)
+      val appInfo =
+        android.content.pm.ApplicationInfo().apply {
+          packageName = pkg
+          name = "LAMPA"
+          nonLocalizedLabel = "LAMPA"
+          icon = android.R.drawable.sym_def_app_icon
+        }
+      val resolveInfo =
+        android.content.pm.ResolveInfo().apply {
+          nonLocalizedLabel = "LAMPA"
+          activityInfo =
+            android.content.pm.ActivityInfo().apply {
+              packageName = pkg
+              name = "$pkg.MainActivity"
+              nonLocalizedLabel = "LAMPA"
+              icon = android.R.drawable.sym_def_app_icon
+              applicationInfo = appInfo
+            }
+        }
+      spm.addResolveInfoForIntent(
+        android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(
+          android.content.Intent.CATEGORY_LAUNCHER
+        ),
+        resolveInfo,
+      )
+      try {
+        val vm = createViewModel(app)
+        val initial =
+          withTimeout(5000) {
+            vm.uiState.first { s ->
+              s.allApps.any { it.id == LauncherDefaults.CAMERA_APP_ID } &&
+                s.allApps.any { it.id == pkg }
+            }
+          }
+        val camApp = initial.allApps.first { it.id == LauncherDefaults.CAMERA_APP_ID }
+        val lampaApp = initial.allApps.first { it.id == pkg }
+
+        vm.onAppFocused(camApp)
+        vm.settleFocusedAppOnCarouselEnter()
+        withTimeout(5000) { vm.uiState.first { it.settledApp?.id == camApp.id } }
+
+        assertTrue(LauncherViewModel.DOCK_FOCUS_SETTLE_DELAY_MS >= 450L)
+        vm.onAppFocused(lampaApp)
+        val duringBrowse = withTimeout(3000) { vm.uiState.first { it.focusedApp?.id == lampaApp.id } }
+        assertEquals(camApp.id, duringBrowse.settledApp?.id)
+
+        vm.settleFocusedAppOnCarouselEnter()
+        val entered = withTimeout(3000) { vm.uiState.first { it.settledApp?.id == lampaApp.id } }
+        assertEquals(lampaApp.id, entered.settledApp?.id)
+      } finally {
+        prefs.resetDefaults()
+      }
+    }
 }
