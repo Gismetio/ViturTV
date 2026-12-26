@@ -419,6 +419,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     prefsRepo.settingsFlow
       .onEach { settings ->
         RemoteKeyAccessibilityService.cachedBindings = settings.remoteButtonBindings
+        val persistedBrightness =
+          NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - settings.nightDimPercent.coerceIn(0, 80)
+        RemoteKeyAccessibilityService.applyBrightnessFromApp(persistedBrightness)
       }
       .stateIn(
         viewModelScope,
@@ -2527,6 +2530,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun setNightBrightnessPercent(percent: Int) {
     val clamped = NightBrightnessDefaults.clampBrightnessPercent(percent)
     nightBrightnessOverride.value = clamped
+    RemoteKeyAccessibilityService.applyBrightnessFromApp(clamped)
     val dimPercent = NightBrightnessDefaults.dimPercentForBrightness(clamped)
     nightDimSaveJob?.cancel()
     nightDimSaveJob =
@@ -2543,6 +2547,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun cycleOrOpenBrightnessSlider() {
+    if (RemoteKeyAccessibilityService.requestOpenOrCycleBrightness()) {
+      isBrightnessSliderOpen.value = false
+      return
+    }
     if (!isBrightnessSliderOpen.value) {
       isBrightnessSliderOpen.value = true
     } else {

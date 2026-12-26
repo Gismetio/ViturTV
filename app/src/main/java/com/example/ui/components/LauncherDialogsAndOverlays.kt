@@ -4245,6 +4245,19 @@ fun FullscreenCameraOverlay(
   val infoCloseFocusRequester = remember { FocusRequester() }
   // Remember last focused control so auto-hiding and re-showing controls keeps the cursor where the user left it.
   var lastFocusedControl by remember { mutableStateOf(FullscreenCameraControl.CLOSE) }
+  // Guard against the opening OK/Enter press leaking its KeyUp/repeat into the newly created dialog window
+  // and against Compose auto-focusing the first control ("Пред.") before target focus is applied.
+  val openedAtUptimeMs = remember { SystemClock.uptimeMillis() }
+  var allowNextSelectKeyUp by remember { mutableStateOf(false) }
+  var allowControlFocusTracking by remember { mutableStateOf(false) }
+  val resolvedTargetControl =
+    when (lastFocusedControl) {
+      FullscreenCameraControl.PREV ->
+        if (selectedCameraCount > 1) FullscreenCameraControl.PREV else FullscreenCameraControl.CLOSE
+      FullscreenCameraControl.NEXT ->
+        if (selectedCameraCount > 1) FullscreenCameraControl.NEXT else FullscreenCameraControl.CLOSE
+      else -> lastFocusedControl
+    }
 
   LaunchedEffect(showControls, controlsInteractionTick, showInfoDialog) {
     if (showControls && !showInfoDialog) {
@@ -4254,22 +4267,36 @@ fun FullscreenCameraOverlay(
   }
 
   LaunchedEffect(showControls, showInfoDialog) {
-    delay(80L)
     if (showInfoDialog) {
-      runCatching { infoCloseFocusRequester.requestFocus() }
+      allowNextSelectKeyUp = false
+      repeat(6) {
+        withFrameNanos {}
+        if (runCatching { infoCloseFocusRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+        delay(20L)
+      }
     } else if (showControls) {
+      allowControlFocusTracking = false
+      allowNextSelectKeyUp = false
       val target =
-        when (lastFocusedControl) {
-          FullscreenCameraControl.PREV ->
-            if (selectedCameraCount > 1) prevFocusRequester else closeFocusRequester
-          FullscreenCameraControl.NEXT ->
-            if (selectedCameraCount > 1) nextFocusRequester else closeFocusRequester
+        when (resolvedTargetControl) {
+          FullscreenCameraControl.PREV -> prevFocusRequester
+          FullscreenCameraControl.NEXT -> nextFocusRequester
           FullscreenCameraControl.INFO -> infoFocusRequester
           FullscreenCameraControl.RELOAD -> reloadFocusRequester
           FullscreenCameraControl.CLOSE -> closeFocusRequester
         }
-      runCatching { target.requestFocus() }
+      repeat(6) {
+        withFrameNanos {}
+        if (runCatching { target.requestFocus() }.isSuccess) {
+          allowControlFocusTracking = true
+          return@LaunchedEffect
+        }
+        delay(20L)
+      }
+      allowControlFocusTracking = true
     } else {
+      allowControlFocusTracking = false
+      allowNextSelectKeyUp = false
       runCatching { idleFocusRequester.requestFocus() }
     }
   }
@@ -4309,37 +4336,74 @@ fun FullscreenCameraOverlay(
         Modifier.fillMaxSize()
           .background(colors.backgroundDeep)
           .onPreviewKeyEvent { keyEvent ->
-            if (keyEvent.type == KeyEventType.KeyDown) {
-              when (keyEvent.key) {
-                Key.Back, Key.Escape -> {
-                  if (showInfoDialog) {
-                    showInfoDialog = false
-                    controlsInteractionTick++
-                  } else {
-                    onClose()
-                  }
+            val k = keyEvent.key
+            val nativeCode = keyEvent.nativeKeyEvent.keyCode
+            val isBackKey =
+              k == Key.Back ||
+                k == Key.Escape ||
+                nativeCode == AndroidKeyEvent.KEYCODE_BACK
+            val isSelectKey =
+              k == Key.DirectionCenter ||
+                k == Key.Enter ||
+                k == Key.NumPadEnter ||
+                nativeCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+                nativeCode == AndroidKeyEvent.KEYCODE_ENTER ||
+                nativeCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+            val isArrowKey =
+              k == Key.DirectionUp ||
+                k == Key.DirectionDown ||
+                k == Key.DirectionLeft ||
+                k == Key.DirectionRight
+
+            if (isBackKey) {
+              if (keyEvent.type == KeyEventType.KeyDown) {
+                if (showInfoDialog) {
+                  showInfoDialog = false
+                  controlsInteractionTick++
+                } else {
+                  onClose()
+                }
+                true
+              } else {
+                false
+              }
+            } else if (showInfoDialog) {
+              false
+            } else if (isSelectKey) {
+              val now = SystemClock.uptimeMillis()
+              if (keyEvent.type == KeyEventType.KeyDown) {
+                controlsInteractionTick++
+                if (!showControls) {
+                  allowNextSelectKeyUp = false
+                  showControls = true
                   true
+                } else if (now - openedAtUptimeMs < 240L) {
+                  allowNextSelectKeyUp = false
+                  true
+                } else if (keyEvent.nativeKeyEvent.repeatCount > 0) {
+                  true
+                } else {
+                  allowNextSelectKeyUp = true
+                  false
                 }
-                Key.DirectionUp,
-                Key.DirectionDown,
-                Key.DirectionLeft,
-                Key.DirectionRight,
-                Key.DirectionCenter,
-                Key.Enter,
-                Key.NumPadEnter -> {
-                  if (showInfoDialog) {
-                    false
-                  } else {
-                    controlsInteractionTick++
-                    if (!showControls) {
-                      showControls = true
-                      true
-                    } else {
-                      false
-                    }
-                  }
+              } else if (keyEvent.type == KeyEventType.KeyUp) {
+                if (!allowNextSelectKeyUp || !showControls) {
+                  allowNextSelectKeyUp = false
+                  true
+                } else {
+                  allowNextSelectKeyUp = false
+                  false
                 }
-                else -> false
+              } else {
+                false
+              }
+            } else if (isArrowKey && keyEvent.type == KeyEventType.KeyDown) {
+              controlsInteractionTick++
+              if (!showControls) {
+                showControls = true
+                true
+              } else {
+                false
               }
             } else {
               false
@@ -4479,9 +4543,16 @@ fun FullscreenCameraOverlay(
                     onPrevCamera()
                   },
                   modifier =
-                    Modifier.focusRequester(prevFocusRequester)
+                    Modifier.focusProperties {
+                        canFocus =
+                          allowControlFocusTracking ||
+                            resolvedTargetControl == FullscreenCameraControl.PREV
+                      }
+                      .focusRequester(prevFocusRequester)
                       .onFocusChanged {
-                        if (it.isFocused) lastFocusedControl = FullscreenCameraControl.PREV
+                        if (it.isFocused && allowControlFocusTracking) {
+                          lastFocusedControl = FullscreenCameraControl.PREV
+                        }
                       }
                       .testTag("camera_fullscreen_prev"),
                 )
@@ -4493,9 +4564,16 @@ fun FullscreenCameraOverlay(
                     onNextCamera()
                   },
                   modifier =
-                    Modifier.focusRequester(nextFocusRequester)
+                    Modifier.focusProperties {
+                        canFocus =
+                          allowControlFocusTracking ||
+                            resolvedTargetControl == FullscreenCameraControl.NEXT
+                      }
+                      .focusRequester(nextFocusRequester)
                       .onFocusChanged {
-                        if (it.isFocused) lastFocusedControl = FullscreenCameraControl.NEXT
+                        if (it.isFocused && allowControlFocusTracking) {
+                          lastFocusedControl = FullscreenCameraControl.NEXT
+                        }
                       }
                       .testTag("camera_fullscreen_next"),
                 )
@@ -4509,9 +4587,16 @@ fun FullscreenCameraOverlay(
                   showInfoDialog = true
                 },
                 modifier =
-                  Modifier.focusRequester(infoFocusRequester)
+                  Modifier.focusProperties {
+                      canFocus =
+                        allowControlFocusTracking ||
+                          resolvedTargetControl == FullscreenCameraControl.INFO
+                    }
+                    .focusRequester(infoFocusRequester)
                     .onFocusChanged {
-                      if (it.isFocused) lastFocusedControl = FullscreenCameraControl.INFO
+                      if (it.isFocused && allowControlFocusTracking) {
+                        lastFocusedControl = FullscreenCameraControl.INFO
+                      }
                     }
                     .testTag("camera_fullscreen_info"),
               )
@@ -4525,9 +4610,16 @@ fun FullscreenCameraOverlay(
                   onRetry()
                 },
                 modifier =
-                  Modifier.focusRequester(reloadFocusRequester)
+                  Modifier.focusProperties {
+                      canFocus =
+                        allowControlFocusTracking ||
+                          resolvedTargetControl == FullscreenCameraControl.RELOAD
+                    }
+                    .focusRequester(reloadFocusRequester)
                     .onFocusChanged {
-                      if (it.isFocused) lastFocusedControl = FullscreenCameraControl.RELOAD
+                      if (it.isFocused && allowControlFocusTracking) {
+                        lastFocusedControl = FullscreenCameraControl.RELOAD
+                      }
                     }
                     .testTag("camera_fullscreen_reload"),
               )
@@ -4536,9 +4628,16 @@ fun FullscreenCameraOverlay(
                 label = "Закрыть",
                 onClick = onClose,
                 modifier =
-                  Modifier.focusRequester(closeFocusRequester)
+                  Modifier.focusProperties {
+                      canFocus =
+                        allowControlFocusTracking ||
+                          resolvedTargetControl == FullscreenCameraControl.CLOSE
+                    }
+                    .focusRequester(closeFocusRequester)
                     .onFocusChanged {
-                      if (it.isFocused) lastFocusedControl = FullscreenCameraControl.CLOSE
+                      if (it.isFocused && allowControlFocusTracking) {
+                        lastFocusedControl = FullscreenCameraControl.CLOSE
+                      }
                     }
                     .testTag("camera_fullscreen_close"),
               )

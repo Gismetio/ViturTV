@@ -130,6 +130,7 @@ import com.example.ui.components.ScreensaverOverlay
 import com.example.ui.components.ScreensaverSettingsDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SettingsMenuOverlay
+import com.example.ui.components.SettingsSubmenu
 import com.example.ui.components.WallpaperDialog
 import com.example.ui.components.YandexSmartHomeDialog
 import com.example.ui.theme.LocalIsRandomWallpaperActive
@@ -443,6 +444,12 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   val appsTabFocusRequester = remember { FocusRequester() }
   val settingsButtonFocusRequester = remember { FocusRequester() }
   var isSettingsMenuOpen by remember { mutableStateOf(false) }
+  var savedSettingsSubmenu by remember { mutableStateOf(SettingsSubmenu.ROOT) }
+  var savedSettingsSelectedIndex by remember { mutableIntStateOf(0) }
+  var savedSettingsLastRootIndex by remember { mutableIntStateOf(1) }
+  var restoreSettingsMenuAfterDialog by remember { mutableStateOf(false) }
+  var sawSettingsDialogActuallyOpen by remember { mutableStateOf(false) }
+  var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
   var isScreensaverSettingsOpen by remember { mutableStateOf(false) }
   var isScreensaverActive by remember { mutableStateOf(false) }
   var returnToScreensaverSettingsAfterPreview by remember { mutableStateOf(false) }
@@ -543,18 +550,47 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
   var wasSettingsDialogOpen by remember { mutableStateOf(false) }
 
-  LaunchedEffect(state.homeResetTick, anyDialogOpen) {
-    if (state.homeResetTick > 0 || anyDialogOpen) {
+  LaunchedEffect(state.homeResetTick) {
+    if (state.homeResetTick > lastHandledHomeResetTick) {
+      lastHandledHomeResetTick = state.homeResetTick
+      restoreSettingsMenuAfterDialog = false
+      sawSettingsDialogActuallyOpen = false
+      wasSettingsDialogOpen = false
+      savedSettingsSubmenu = SettingsSubmenu.ROOT
+      savedSettingsSelectedIndex = 0
+      savedSettingsLastRootIndex = 1
       isSettingsMenuOpen = false
       isCarouselSourceMenuOpen = false
     }
   }
 
-  LaunchedEffect(anySettingsDialogOpen, isSettingsMenuOpen) {
+  LaunchedEffect(anyDialogOpen) {
+    if (anyDialogOpen) {
+      isSettingsMenuOpen = false
+      isCarouselSourceMenuOpen = false
+    }
+  }
+
+  LaunchedEffect(anySettingsDialogOpen, isSettingsMenuOpen, isScreensaverActive) {
     if (anySettingsDialogOpen) {
       wasSettingsDialogOpen = true
-    } else if (wasSettingsDialogOpen && !isSettingsMenuOpen) {
+      sawSettingsDialogActuallyOpen = true
+    } else if (!isScreensaverActive &&
+      restoreSettingsMenuAfterDialog &&
+      sawSettingsDialogActuallyOpen &&
+      !isSettingsMenuOpen
+    ) {
+      restoreSettingsMenuAfterDialog = false
+      sawSettingsDialogActuallyOpen = false
       wasSettingsDialogOpen = false
+      isSettingsMenuOpen = true
+    } else if (wasSettingsDialogOpen &&
+      sawSettingsDialogActuallyOpen &&
+      !isSettingsMenuOpen &&
+      !isScreensaverActive
+    ) {
+      wasSettingsDialogOpen = false
+      sawSettingsDialogActuallyOpen = false
       delay(60L)
       repeat(3) {
         withFrameNanos { }
@@ -813,6 +849,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           appsTabFocusRequester = appsTabFocusRequester,
           settingsButtonFocusRequester = settingsButtonFocusRequester,
           onSelectTab = {
+            restoreSettingsMenuAfterDialog = false
             isSettingsMenuOpen = false
             isCarouselSourceMenuOpen = false
             viewModel.selectTab(it)
@@ -820,6 +857,12 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onMoveDownToCarousel = moveDownToCarouselCallback,
           onToggleSettingsMenu = {
             isCarouselSourceMenuOpen = false
+            restoreSettingsMenuAfterDialog = false
+            if (!isSettingsMenuOpen) {
+              savedSettingsSubmenu = SettingsSubmenu.ROOT
+              savedSettingsSelectedIndex = 0
+              savedSettingsLastRootIndex = 1
+            }
             isSettingsMenuOpen = !isSettingsMenuOpen
           },
           modifier = Modifier.graphicsLayer {},
@@ -1190,62 +1233,97 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
       if (isSettingsMenuOpen) {
         SettingsMenuOverlay(
+          initialSubmenu = savedSettingsSubmenu,
+          initialSelectedIndex = savedSettingsSelectedIndex,
+          initialLastRootIndex = savedSettingsLastRootIndex,
+          onStateChanged = { submenu, selectedIdx, lastRoot ->
+            savedSettingsSubmenu = submenu
+            savedSettingsSelectedIndex = selectedIdx
+            savedSettingsLastRootIndex = lastRoot
+          },
           onOpenSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openSettings()
           },
           onOpenCameraSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openCameraSettings()
           },
           onOpenWeatherSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openWeatherSettings()
           },
           onOpenScreensaverSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             isSettingsMenuOpen = false
             isScreensaverSettingsOpen = true
           },
           onOpenCarouselSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openCarouselSettings()
           },
           onOpenRemoteButtonsSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openRemoteButtonsSettings()
           },
           onOpenThemes = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openThemes()
           },
           onOpenWallpaper = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openWallpaperSettings()
           },
           onOpenNetworkDiagnostics = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openNetworkDiagnostics()
           },
           onOpenYandexSmartHome = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openYandexSmartHome()
           },
           onOpenAppearance = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openAppearance()
           },
           onOpenSystemSettings = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = false
             viewModel.openSystemSettings()
           },
           onOpenAbout = {
+            sawSettingsDialogActuallyOpen = false
             wasSettingsDialogOpen = true
+            restoreSettingsMenuAfterDialog = true
             viewModel.openAbout()
           },
           onDismiss = { restoreFocus ->
             isSettingsMenuOpen = false
             if (restoreFocus) {
+              restoreSettingsMenuAfterDialog = false
               runCatching { settingsButtonFocusRequester.requestFocus() }
             }
           },
@@ -1336,28 +1414,33 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
       }
 
-      // Zero-cost software night-mode dim scrim: omitted completely at 100% brightness.
-      val dimAlpha = ((100 - state.nightBrightnessPercent).coerceIn(0, 80)) / 100f
-      if (dimAlpha > 0f) {
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(Color.Black.copy(alpha = dimAlpha))
-              .testTag("night_dim_scrim"),
-        )
-      }
+      // Zero-cost software night-mode dim scrim: handled globally by TYPE_ACCESSIBILITY_OVERLAY
+      // whenever the Accessibility service is connected (avoids double-dimming).
+      val isGlobalOverlayActive by
+        RemoteKeyAccessibilityService.isServiceConnected.collectAsStateWithLifecycle()
+      if (!isGlobalOverlayActive) {
+        val dimAlpha = ((100 - state.nightBrightnessPercent).coerceIn(0, 80)) / 100f
+        if (dimAlpha > 0f) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = dimAlpha))
+                .testTag("night_dim_scrim"),
+          )
+        }
 
-      if (state.isBrightnessSliderOpen && !isScreensaverActive) {
-        NightBrightnessOverlay(
-          brightnessPercent = state.nightBrightnessPercent,
-          onAdjust = viewModel::adjustNightBrightness,
-          onSetBrightness = viewModel::setNightBrightnessPercent,
-          onDismiss = viewModel::closeBrightnessSlider,
-          modifier =
-            Modifier.align(Alignment.BottomCenter)
-              .windowInsetsPadding(WindowInsets.safeDrawing)
-              .padding(bottom = 28.dp),
-        )
+        if (state.isBrightnessSliderOpen && !isScreensaverActive) {
+          NightBrightnessOverlay(
+            brightnessPercent = state.nightBrightnessPercent,
+            onAdjust = viewModel::adjustNightBrightness,
+            onSetBrightness = viewModel::setNightBrightnessPercent,
+            onDismiss = viewModel::closeBrightnessSlider,
+            modifier =
+              Modifier.align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(bottom = 28.dp),
+          )
+        }
       }
 
       if (state.settings.showFpsCounter && !isScreensaverActive) {

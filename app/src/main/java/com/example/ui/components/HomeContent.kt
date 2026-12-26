@@ -278,7 +278,7 @@ private data class SettingsMenuEntry(
   val onClick: () -> Unit,
 )
 
-private enum class SettingsSubmenu {
+enum class SettingsSubmenu {
   ROOT,
   FUNCTIONS,
   APPEARANCE,
@@ -303,14 +303,23 @@ fun SettingsMenuOverlay(
   onOpenAppearance: () -> Unit,
   onOpenSystemSettings: () -> Unit,
   onOpenAbout: () -> Unit,
+  initialSubmenu: SettingsSubmenu = SettingsSubmenu.ROOT,
+  initialSelectedIndex: Int = 0,
+  initialLastRootIndex: Int = 1,
+  onStateChanged: (submenu: SettingsSubmenu, selectedIndex: Int, lastRootIndex: Int) -> Unit = { _, _, _ -> },
   onDismiss: (restoreFocus: Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val latestOnDismiss by rememberUpdatedState(onDismiss)
-  var currentSubmenu by remember { mutableStateOf(SettingsSubmenu.ROOT) }
-  var selectedIndex by remember { mutableIntStateOf(0) }
-  var lastRootIndex by remember { mutableIntStateOf(1) }
+  val latestOnStateChanged by rememberUpdatedState(onStateChanged)
+  var currentSubmenu by remember { mutableStateOf(initialSubmenu) }
+  var selectedIndex by remember { mutableIntStateOf(initialSelectedIndex) }
+  var lastRootIndex by remember { mutableIntStateOf(initialLastRootIndex) }
   var pendingEnterTarget by remember { mutableStateOf<SettingsMenuEntry?>(null) }
+
+  LaunchedEffect(currentSubmenu, selectedIndex, lastRootIndex) {
+    latestOnStateChanged(currentSubmenu, selectedIndex, lastRootIndex)
+  }
 
   val openSubmenu: (SettingsSubmenu, Int) -> Unit = { target, parentIdx ->
     lastRootIndex = parentIdx
@@ -517,6 +526,7 @@ fun SettingsMenuOverlay(
                   if (target.hasSubmenu) {
                     target.onClick()
                   } else {
+                    latestOnStateChanged(currentSubmenu, selectedIndex, lastRootIndex)
                     target.onClick()
                     latestOnDismiss(false)
                   }
@@ -634,6 +644,7 @@ fun SettingsMenuOverlay(
             if (entry.hasSubmenu) {
               entry.onClick()
             } else {
+              latestOnStateChanged(currentSubmenu, idx, lastRootIndex)
               latestOnDismiss(false)
               entry.onClick()
             }
@@ -1832,6 +1843,19 @@ fun HomeDashboardContent(
         runCatching { carouselBridgeFocusRequester.requestFocus() }
         return@LaunchedEffect
       }
+      // Restore immediately (without a 60ms blank gap) when closing the carousel source menu
+      // so FocusManager never jumps focus onto another Home element.
+      if (pendingSourceMenuFocus && dockFocusRef.zone == HomeFocusZone.CAROUSEL && !currentIsCarouselLoading) {
+        withFrameNanos {}
+        if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
+          heroGroupState = HeroGroupState.APP_PREVIEW
+        }
+        pendingSourceMenuFocus = false
+        pendingCarouselFocusAfterLoad = false
+        allowCarouselBridgeFocus = false
+        enterCarouselTick++
+        return@LaunchedEffect
+      }
       delay(60L)
       when (dockFocusRef.zone) {
         HomeFocusZone.CAROUSEL ->
@@ -1848,9 +1872,9 @@ fun HomeDashboardContent(
                   runCatching { carouselBridgeFocusRequester.requestFocus() }
                 } else if (pendingSourceMenuFocus) {
                   pendingSourceMenuFocus = false
-                  enterCarouselTick++
-                  withFrameNanos {}
+                  pendingCarouselFocusAfterLoad = false
                   allowCarouselBridgeFocus = false
+                  enterCarouselTick++
                 } else {
                   restoreCarouselTick++
                   allowCarouselBridgeFocus = false
@@ -1860,9 +1884,9 @@ fun HomeDashboardContent(
                 if (pendingSourceMenuFocus) {
                   heroGroupState = HeroGroupState.APP_PREVIEW
                   pendingSourceMenuFocus = false
-                  enterCarouselTick++
-                  withFrameNanos {}
+                  pendingCarouselFocusAfterLoad = false
                   allowCarouselBridgeFocus = false
+                  enterCarouselTick++
                 } else {
                   restoreCarouselTick++
                 }
@@ -1874,19 +1898,21 @@ fun HomeDashboardContent(
                 (!latestHasPinnedSpecialHero || currentLayoutId != LayoutThemeId.STANDARD)
             if (showingPinnedYandexNow) {
               pendingSourceMenuFocus = false
+              pendingCarouselFocusAfterLoad = false
               restoreYandexTick++
             } else if (isCameraMode || state.activePreviews.isNotEmpty()) {
               if (pendingSourceMenuFocus) {
                 pendingSourceMenuFocus = false
-                enterCarouselTick++
-                withFrameNanos {}
+                pendingCarouselFocusAfterLoad = false
                 allowCarouselBridgeFocus = false
+                enterCarouselTick++
               } else {
                 restoreCarouselTick++
                 allowCarouselBridgeFocus = false
               }
             } else if (!currentIsCarouselLoading) {
               pendingSourceMenuFocus = false
+              pendingCarouselFocusAfterLoad = false
               allowCarouselBridgeFocus = false
               returnToSelectedDockTile()
             }
@@ -1925,9 +1951,9 @@ fun HomeDashboardContent(
     }
   }
 
-  // Keep carousel focus anchored inside the carousel area whenever loading/switching apps
+  // Keep carousel focus anchored inside the carousel area only while loading/switching apps
   LaunchedEffect(enterCarouselTick) {
-    if (enterCarouselTick > 0 && (pendingCarouselFocusAfterLoad || state.isCarouselLoading)) {
+    if (enterCarouselTick > 0 && state.isCarouselLoading) {
       withFrameNanos {}
       runCatching { carouselBridgeFocusRequester.requestFocus() }
     }
@@ -2009,7 +2035,7 @@ fun HomeDashboardContent(
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
       isDockZoneActive = false
       pendingSourceMenuFocus = true
-      pendingCarouselFocusAfterLoad = true
+      pendingCarouselFocusAfterLoad = false
       allowCarouselBridgeFocus = true
       runCatching { carouselBridgeFocusRequester.requestFocus() }
       currentOnOpenSourceMenu()

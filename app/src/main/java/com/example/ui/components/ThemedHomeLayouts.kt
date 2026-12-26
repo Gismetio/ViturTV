@@ -1862,6 +1862,14 @@ fun MacOsHomeContent(
           runCatching { spotlightBridgeFocusRequester.requestFocus() }
           return@LaunchedEffect
         }
+        if (pendingSourceMenuFocus && focusedZone == ThemedZone.PREVIEW && !latestIsCarouselLoading && latestPreviews.isNotEmpty()) {
+          withFrameNanos {}
+          pendingSourceMenuFocus = false
+          pendingSpotlightFocusAfterLoad = false
+          allowSpotlightBridgeFocus = false
+          spotlightEnterTick++
+          return@LaunchedEffect
+        }
         delay(60L)
         if (focusedZone == ThemedZone.PREVIEW) {
           if (latestHasPinnedSpecialHero && latestHeroGroupState != HeroGroupState.APP_PREVIEW && !pendingSourceMenuFocus) {
@@ -1881,9 +1889,9 @@ fun MacOsHomeContent(
           } else if (latestPreviews.isNotEmpty()) {
             if (pendingSourceMenuFocus) {
               pendingSourceMenuFocus = false
-              spotlightEnterTick++
-              withFrameNanos {}
+              pendingSpotlightFocusAfterLoad = false
               allowSpotlightBridgeFocus = false
+              spotlightEnterTick++
             } else {
               runCatching { spotlightFocusRequester.requestFocus() }
               allowSpotlightBridgeFocus = false

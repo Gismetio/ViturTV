@@ -15,13 +15,16 @@ import android.widget.Toast
 import com.example.MainActivity
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.YandexSmartHomeService
+import com.example.model.NightBrightnessDefaults
 import com.example.model.RemoteButtonActionType
 import com.example.model.RemoteButtonBinding
 import com.example.model.RemoteButtonDefaults
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,7 +33,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Lightweight AccessibilityService used strictly for filtering hardware remote key events
- * (including branded OTT buttons such as Иви, Okko, VK Видео, Rutube, Kion, Wink, and PatchWall).
+ * (including branded OTT buttons such as Иви, Okko, VK Видео, Rutube, Kion, Wink, and PatchWall)
+ * and drawing the global night-mode dim scrim + compact brightness slider over any app via
+ * TYPE_ACCESSIBILITY_OVERLAY.
  *
  * Zero UI/FPS overhead: does NOT subscribe to accessibility window events and cannot read screen content.
  */
@@ -40,6 +45,8 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var consumedKeyUpKeyCode: Int? = null
   private var consumedKeyUpScanCode: Int? = null
+  private var brightnessOverlay: GlobalBrightnessOverlayController? = null
+  private var saveBrightnessJob: Job? = null
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -50,13 +57,42 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
       serviceInfo = info
     }
+    val controller =
+      GlobalBrightnessOverlayController(applicationContext) { newPercent ->
+        _globalBrightnessPercent.value = newPercent
+        schedulePersistBrightness(newPercent)
+      }
+    brightnessOverlay = controller
+    activeInstance = this
     _isServiceConnected.value = true
+
     serviceScope.launch {
       runCatching {
         val repo = LauncherPreferencesRepository(applicationContext)
-        cachedBindings = repo.settingsFlow.firstOrNull()?.remoteButtonBindings.orEmpty()
+        val settings = repo.settingsFlow.firstOrNull()
+        if (settings != null) {
+          cachedBindings = settings.remoteButtonBindings
+          val brightness =
+            NightBrightnessDefaults.clampBrightnessPercent(
+              NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - settings.nightDimPercent.coerceIn(0, 80)
+            )
+          _globalBrightnessPercent.value = brightness
+          controller.applyBrightness(brightness, notifyListener = false)
+        }
       }
     }
+  }
+
+  private fun schedulePersistBrightness(brightnessPercent: Int) {
+    val dimPercent = NightBrightnessDefaults.dimPercentForBrightness(brightnessPercent)
+    saveBrightnessJob?.cancel()
+    saveBrightnessJob =
+      serviceScope.launch {
+        delay(240L)
+        runCatching {
+          LauncherPreferencesRepository(applicationContext).updateNightDimPercent(dimPercent)
+        }
+      }
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -64,14 +100,24 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   override fun onInterrupt() = Unit
 
   override fun onUnbind(intent: Intent?): Boolean {
-    _isServiceConnected.value = false
+    teardownOverlay()
     return super.onUnbind(intent)
   }
 
   override fun onDestroy() {
-    _isServiceConnected.value = false
+    teardownOverlay()
     serviceScope.cancel()
     super.onDestroy()
+  }
+
+  private fun teardownOverlay() {
+    saveBrightnessJob?.cancel()
+    brightnessOverlay?.destroy()
+    brightnessOverlay = null
+    if (activeInstance === this) {
+      activeInstance = null
+    }
+    _isServiceConnected.value = false
   }
 
   override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -116,35 +162,80 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       return true
     }
 
-    // 2. Normal operation: fast O(N) check against in-memory bindings cache
+    // 2. Check for a matching bound remote button (allows cycling brightness while HUD is open!)
     val match =
       RemoteButtonDefaults.findMatchingBinding(
         bindings = cachedBindings,
         keyCode = keyCode,
         scanCode = scanCode,
-      ) ?: return false
+      )
+    val overlay = brightnessOverlay
+    val isHudShowing = overlay?.isHudVisible == true
 
-    if (match.actionType == RemoteButtonActionType.NONE) return false
+    if (match != null && match.actionType != RemoteButtonActionType.NONE && !isRemapDialogOpen) {
+      if (match.actionType == RemoteButtonActionType.ADJUST_BRIGHTNESS) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          consumedKeyUpKeyCode = keyCode
+          consumedKeyUpScanCode = scanCode
+          overlay?.openOrCycle()
+        }
+        return true
+      }
 
-    // Do not fire normal actions while Settings -> Кнопки пульта dialog is open
-    if (isRemapDialogOpen) return false
-
-    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-      consumedKeyUpKeyCode = keyCode
-      consumedKeyUpScanCode = scanCode
-      val handler = activeActionHandler
-      if (handler != null && (isLauncherInForeground || !isPureBackgroundAction(match.actionType))) {
-        mainHandler.post {
-          val handled = handler(match)
-          if (!handled) {
+      if (!isHudShowing) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          consumedKeyUpKeyCode = keyCode
+          consumedKeyUpScanCode = scanCode
+          val handler = activeActionHandler
+          if (handler != null && (isLauncherInForeground || !isPureBackgroundAction(match.actionType))) {
+            mainHandler.post {
+              val handled = handler(match)
+              if (!handled) {
+                executeGlobalFallbackAction(match)
+              }
+            }
+          } else {
             executeGlobalFallbackAction(match)
           }
         }
-      } else {
-        executeGlobalFallbackAction(match)
+        return true
       }
     }
-    return true
+
+    // 3. While the global brightness HUD is visible over any video player/app,
+    //    capture Left/Right to dim/brighten and Back/OK/Up/Down to close cleanly without pausing video.
+    if (isHudShowing && overlay != null) {
+      when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_LEFT -> {
+          if (event.action == KeyEvent.ACTION_DOWN) {
+            overlay.adjust(-NightBrightnessDefaults.STEP_PERCENT)
+          }
+          return true
+        }
+        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+          if (event.action == KeyEvent.ACTION_DOWN) {
+            overlay.adjust(+NightBrightnessDefaults.STEP_PERCENT)
+          }
+          return true
+        }
+        KeyEvent.KEYCODE_BACK,
+        KeyEvent.KEYCODE_ESCAPE,
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN -> {
+          if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            consumedKeyUpKeyCode = keyCode
+            consumedKeyUpScanCode = scanCode
+            overlay.hideHud()
+          }
+          return true
+        }
+      }
+    }
+
+    return false
   }
 
   private fun isPureBackgroundAction(type: RemoteButtonActionType): Boolean =
@@ -156,6 +247,7 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   private fun executeGlobalFallbackAction(binding: RemoteButtonBinding) {
     when (binding.actionType) {
       RemoteButtonActionType.NONE -> Unit
+      RemoteButtonActionType.ADJUST_BRIGHTNESS -> brightnessOverlay?.openOrCycle()
       RemoteButtonActionType.TOGGLE_MUTE -> {
         val am = getSystemService(AudioManager::class.java)
         runCatching {
@@ -216,7 +308,6 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
         }
       }
       else -> {
-        // Bring Vitur TV launcher to the front for launcher UI actions (brightness slider, camera, boost, etc.)
         runCatching {
           val intent =
             Intent(applicationContext, MainActivity::class.java).apply {
@@ -241,11 +332,28 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
     private val _isServiceConnected = MutableStateFlow(false)
     val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
 
+    private val _globalBrightnessPercent =
+      MutableStateFlow(NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT)
+    val globalBrightnessPercent: StateFlow<Int> = _globalBrightnessPercent.asStateFlow()
+
+    @Volatile private var activeInstance: RemoteKeyAccessibilityService? = null
     @Volatile var cachedBindings: List<RemoteButtonBinding> = emptyList()
     @Volatile var captureListener: ((keyCode: Int, scanCode: Int) -> Unit)? = null
     @Volatile var activeActionHandler: ((RemoteButtonBinding) -> Boolean)? = null
     @Volatile var isLauncherInForeground: Boolean = false
     @Volatile var isRemapDialogOpen: Boolean = false
+
+    fun applyBrightnessFromApp(percent: Int) {
+      val clamped = NightBrightnessDefaults.clampBrightnessPercent(percent)
+      _globalBrightnessPercent.value = clamped
+      activeInstance?.brightnessOverlay?.applyBrightness(clamped, notifyListener = false)
+    }
+
+    fun requestOpenOrCycleBrightness(): Boolean {
+      val overlay = activeInstance?.brightnessOverlay ?: return false
+      overlay.openOrCycle()
+      return true
+    }
 
     fun isServiceEnabledInSettings(context: Context): Boolean =
       runCatching {
