@@ -458,6 +458,7 @@ fun NetworkDiagnosticsDialog(
                 color = colors.textPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
               )
             }
             Text(
@@ -471,6 +472,10 @@ fun NetworkDiagnosticsDialog(
                 },
               color = colors.textSecondary,
               style = MaterialTheme.typography.labelMedium,
+              textAlign = TextAlign.End,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(start = 12.dp),
             )
           }
           if (coverStats.recentFailures.isEmpty()) {
@@ -551,7 +556,10 @@ fun NetworkDiagnosticsDialog(
             enabled = !diagnostics.isRunning,
             isMacOs = isMacOs,
             accentColor = accentColor,
-            onClick = onRunCheck,
+            onClick = {
+              ViturImageLoader.clearNegativeResolvedCache()
+              onRunCheck()
+            },
             modifier = Modifier.focusRequester(runBtnFocus).testTag("diagnostics_run_button"),
           )
         }

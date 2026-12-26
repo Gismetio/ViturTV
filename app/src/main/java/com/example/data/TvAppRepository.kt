@@ -1065,6 +1065,8 @@ class TvAppRepository(private val context: Context) {
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_INTENT_URI)
           val authorIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_AUTHOR)
           val pkgIdx = cursor.getColumnIndex("package_name")
+          val contentIdIdx = cursor.getColumnIndex("content_id")
+          val internalIdIdx = cursor.getColumnIndex("internal_provider_id")
           val endTimeIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_END_TIME_UTC_MILLIS)
           val availIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_AVAILABILITY)
           val browsableIdx = cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_BROWSABLE)
@@ -1138,6 +1140,11 @@ class TvAppRepository(private val context: Context) {
                 youtubeVideoId = ytId,
                 intentUri = intentUri,
                 targetPackage = pkg,
+                providerContentId =
+                  listOfNotNull(
+                    if (contentIdIdx >= 0 && !cursor.isNull(contentIdIdx)) cursor.getString(contentIdIdx)?.trim() else null,
+                    if (internalIdIdx >= 0 && !cursor.isNull(internalIdIdx)) cursor.getString(internalIdIdx)?.trim() else null,
+                  ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null },
                 accentStartHex = 0xFF0F294A,
                 accentEndHex = 0xFF1E3A8A,
                 artKind = PreviewArtKind.GENERIC,
@@ -1229,6 +1236,8 @@ class TvAppRepository(private val context: Context) {
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
             val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
             val pkgIdx = cursor.getColumnIndex("package_name")
+            val contentIdIdx = cursor.getColumnIndex("content_id")
+            val internalIdIdx = cursor.getColumnIndex("internal_provider_id")
             val endTimeIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_END_TIME_UTC_MILLIS)
             val availIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AVAILABILITY)
             val browsableIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_BROWSABLE)
@@ -1321,6 +1330,11 @@ class TvAppRepository(private val context: Context) {
                   youtubeVideoId = ytId,
                   intentUri = intentUri,
                   targetPackage = pkg,
+                  providerContentId =
+                    listOfNotNull(
+                      if (contentIdIdx >= 0 && !cursor.isNull(contentIdIdx)) cursor.getString(contentIdIdx)?.trim() else null,
+                      if (internalIdIdx >= 0 && !cursor.isNull(internalIdIdx)) cursor.getString(internalIdIdx)?.trim() else null,
+                    ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null },
                   accentStartHex = 0xFF0F294A,
                   accentEndHex = 0xFF1E3A8A,
                   artKind = PreviewArtKind.GENERIC,
@@ -1361,6 +1375,8 @@ class TvAppRepository(private val context: Context) {
     val vidIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_PREVIEW_VIDEO_URI)
     val intentIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
     val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
+    val contentIdIdx = cursor.getColumnIndex("content_id")
+    val internalIdIdx = cursor.getColumnIndex("internal_provider_id")
     val endTimeIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_END_TIME_UTC_MILLIS)
     val availIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AVAILABILITY)
     val browsableIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_BROWSABLE)
@@ -1423,6 +1439,11 @@ class TvAppRepository(private val context: Context) {
           youtubeVideoId = ytId,
           intentUri = intentUri,
           targetPackage = pkg,
+          providerContentId =
+            listOfNotNull(
+              if (contentIdIdx >= 0 && !cursor.isNull(contentIdIdx)) cursor.getString(contentIdIdx)?.trim() else null,
+              if (internalIdIdx >= 0 && !cursor.isNull(internalIdIdx)) cursor.getString(internalIdIdx)?.trim() else null,
+            ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null },
           accentStartHex = 0xFF0F294A,
           accentEndHex = 0xFF1E3A8A,
           artKind = PreviewArtKind.GENERIC,
@@ -1458,7 +1479,7 @@ class TvAppRepository(private val context: Context) {
       )
     val imageUrlRegex =
       Regex(
-        """((?:https?:)?//[^\s"'<>]+|thumbs\.dfs\.ivi\.ru/[^\s"'<>]+|avatars\.mds\.yandex\.net/[^\s"'<>]+)""",
+        """((?:https?:)?//[^\s"'<>\\]+|thumbs\.dfs\.ivi\.ru/[^\s"'<>\\]+|avatars\.mds\.yandex\.net/[^\s"'<>\\]+)""",
         RegexOption.IGNORE_CASE,
       )
     val colCount = runCatching { cursor.columnCount }.getOrDefault(0)
@@ -1467,49 +1488,58 @@ class TvAppRepository(private val context: Context) {
       val colName = runCatching { cursor.getColumnName(i)?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
       if (colName in skipColumns) continue
       val colType = runCatching { cursor.getType(i) }.getOrDefault(android.database.Cursor.FIELD_TYPE_NULL)
-      val rawText =
+      val textCandidates =
         when (colType) {
-          android.database.Cursor.FIELD_TYPE_STRING -> runCatching { cursor.getString(i) }.getOrNull()
+          android.database.Cursor.FIELD_TYPE_STRING ->
+            listOfNotNull(runCatching { cursor.getString(i) }.getOrNull())
           android.database.Cursor.FIELD_TYPE_BLOB -> {
             val bytes = runCatching { cursor.getBlob(i) }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty() && bytes.size <= 32_768) {
-              runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty() && bytes.size <= 65_536) {
+              listOfNotNull(
+                runCatching { String(bytes, Charsets.UTF_8) }.getOrNull(),
+                // Android Parcel writes strings inside internal_provider_data as UTF-16LE
+                runCatching {
+                  String(bytes, Charsets.UTF_16LE).replace(Regex("[\\u0000-\\u001F]"), " ")
+                }.getOrNull(),
+              )
             } else {
-              null
+              emptyList()
             }
           }
-          else -> null
-        } ?: continue
-      if (rawText.length < 8) continue
-      val direct =
-        if (colName.contains("art") || colName.contains("thumb") || colName.contains("poster") || colName.contains("image") || colName.contains("cover") || colName.contains("logo")) {
-          com.example.ui.components.normalizePreviewImageUrl(rawText)
-        } else {
-          null
+          else -> emptyList()
         }
-      if (!direct.isNullOrBlank()) return direct
-      val match = imageUrlRegex.find(rawText)
-      if (match != null) {
-        val candidate = match.groupValues[1].trimEnd(')', ']', '}', ',', ';')
-        val lower = candidate.lowercase(Locale.ROOT)
-        val looksLikeImage =
-          lower.contains(".jpg") ||
-            lower.contains(".jpeg") ||
-            lower.contains(".png") ||
-            lower.contains(".webp") ||
-            lower.contains(".avif") ||
-            lower.contains("thumbs.dfs.ivi.ru") ||
-            lower.contains("avatars.mds.yandex.net") ||
-            lower.contains("ytimg.com") ||
-            lower.contains("image.tmdb.org") ||
-            lower.contains("poster") ||
-            lower.contains("thumb") ||
-            lower.contains("cover")
-        val looksLikeVideo =
-          lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mpd")
-        if (looksLikeImage && !looksLikeVideo) {
-          val normalized = com.example.ui.components.normalizePreviewImageUrl(candidate)
-          if (!normalized.isNullOrBlank()) return normalized
+      for (rawText in textCandidates) {
+        if (rawText.length < 8) continue
+        val direct =
+          if (colName.contains("art") || colName.contains("thumb") || colName.contains("poster") || colName.contains("image") || colName.contains("cover") || colName.contains("logo")) {
+            com.example.ui.components.normalizePreviewImageUrl(rawText)
+          } else {
+            null
+          }
+        if (!direct.isNullOrBlank()) return direct
+        for (match in imageUrlRegex.findAll(rawText)) {
+          val candidate = match.groupValues[1].trimEnd(')', ']', '}', ',', ';', '\u0000')
+          val lower = candidate.lowercase(Locale.ROOT)
+          val looksLikeImage =
+            lower.contains(".jpg") ||
+              lower.contains(".jpeg") ||
+              lower.contains(".png") ||
+              lower.contains(".webp") ||
+              lower.contains(".avif") ||
+              lower.contains("thumbs.dfs.ivi.ru") ||
+              lower.contains("avatars.mds.yandex.net") ||
+              lower.contains("ytimg.com") ||
+              lower.contains("image.tmdb.org") ||
+              lower.contains("rutube") ||
+              lower.contains("poster") ||
+              lower.contains("thumb") ||
+              lower.contains("cover")
+          val looksLikeVideo =
+            lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mpd")
+          if (looksLikeImage && !looksLikeVideo) {
+            val normalized = com.example.ui.components.normalizePreviewImageUrl(candidate)
+            if (!normalized.isNullOrBlank()) return normalized
+          }
         }
       }
     }

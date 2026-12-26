@@ -1114,21 +1114,26 @@ fun PlayStatoonHeroBackdrop(
   val hasPreviews = controller.hasPreviews
   val baseColor = Color(0xFF0B101B)
 
-  val heroBitmap by produceState<ImageBitmap?>(
-    initialValue = artworkUrl?.let { ViturImageLoader.getCachedPreviewBitmap(context, it)?.asImageBitmap() },
-    key1 = artworkUrl,
-  ) {
-    if (artworkUrl.isNullOrBlank()) {
-      value = null
-      return@produceState
+  val cachedHeroBitmap =
+    remember(artworkUrl) {
+      artworkUrl?.let { ViturImageLoader.getCachedPreviewBitmap(context, it)?.asImageBitmap() }
     }
-    ViturImageLoader.getCachedPreviewBitmap(context, artworkUrl)?.let {
-      value = it.asImageBitmap()
-      return@produceState
+  var asyncHeroEntry by remember(artworkUrl) {
+    mutableStateOf<Pair<String, ImageBitmap>?>(null)
+  }
+  LaunchedEffect(artworkUrl, cachedHeroBitmap) {
+    if (artworkUrl.isNullOrBlank() || cachedHeroBitmap != null) {
+      asyncHeroEntry = null
+      return@LaunchedEffect
     }
     val bmp = loadPreviewSoftwareBitmap(context, artworkUrl)
-    value = bmp?.asImageBitmap()
+    if (bmp != null) {
+      asyncHeroEntry = artworkUrl to bmp.asImageBitmap()
+    }
   }
+  val heroBitmap =
+    cachedHeroBitmap
+      ?: if (artworkUrl != null && asyncHeroEntry?.first == artworkUrl) asyncHeroEntry?.second else null
 
   val leftFadeScrim = remember {
     Brush.horizontalGradient(
@@ -1233,15 +1238,20 @@ fun SquareAppIconArtwork(
     remember(pkg) {
       pkg?.let { SquareIconBitmapCache.roundedCache.get(it) }
     }
-  val asyncLoadedBitmap by
-    if (syncCached == null && pkg != null && !app.isCamera) {
-      produceState<ImageBitmap?>(initialValue = null, key1 = pkg) {
-        value = loadRoundedSquareIconImageBitmap(context, pkg)
-      }
-    } else {
-      remember(syncCached) { mutableStateOf(syncCached) }
+  var asyncLoadedEntry by remember(pkg) { mutableStateOf<Pair<String, ImageBitmap>?>(null) }
+  LaunchedEffect(pkg, syncCached, app.isCamera) {
+    if (syncCached != null || pkg == null || app.isCamera) {
+      asyncLoadedEntry = null
+      return@LaunchedEffect
     }
-  val roundedIconBitmap = syncCached ?: asyncLoadedBitmap
+    val loaded = loadRoundedSquareIconImageBitmap(context, pkg)
+    if (loaded != null) {
+      asyncLoadedEntry = pkg to loaded
+    }
+  }
+  val roundedIconBitmap =
+    syncCached
+      ?: if (pkg != null && asyncLoadedEntry?.first == pkg) asyncLoadedEntry?.second else null
 
   if (roundedIconBitmap != null && !app.isCamera) {
     // Zero GPU clip path, zero border overdraw — pre-rounded 128×128 bitmap draws at locked 60 FPS on 4K!
@@ -2813,7 +2823,7 @@ private fun MacOsSpotlightRow(
               isCompact = isCompact,
               forcePlaceholder = isFastPreviewScrolling,
               deferNetworkLoad = isFastPreviewScrolling || deferInitialNetworkLoad || isLoading,
-              loadDelayMs = slot * 75L,
+              loadDelayMs = if (windowStart == 0) slot * 65L else 0L,
               onClick = {
                 selectedIndex = globalIndex
                 latestOnActivated(preview)

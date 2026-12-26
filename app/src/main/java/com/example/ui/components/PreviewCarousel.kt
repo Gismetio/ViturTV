@@ -505,7 +505,7 @@ fun AppVideoPreviewRow(
   // avoiding competition with visible slots 0..2 while keeping scroll transitions 100% RAM-cached.
   LaunchedEffect(windowStart, previews, isFastScrolling, isAppSwitchSettling) {
     if (isFastScrolling || isAppSwitchSettling || previews.size <= visibleCount) return@LaunchedEffect
-    delay(950L)
+    delay(450L)
     val orderedCandidates =
       buildList {
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
@@ -515,10 +515,13 @@ fun AppVideoPreviewRow(
       }.distinctBy { it.id }
     for (candidate in orderedCandidates) {
       if (isFastScrolling || isAppSwitchSettling) break
-      val url = candidate.imageUrl?.takeIf { it.isNotBlank() } ?: continue
+      val rawUrl = candidate.imageUrl?.takeIf { it.isNotBlank() }
+        ?: candidate.fallbackImageUrl?.takeIf { it.isNotBlank() }
+        ?: continue
+      val url = normalizePreviewImageUrl(rawUrl) ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
-      ViturImageLoader.preloadSinglePreviewImage(context, candidate)
-      delay(180L)
+      ViturImageLoader.loadPreviewImageBitmap(context, url)
+      delay(120L)
     }
   }
 
@@ -731,6 +734,7 @@ fun AppVideoPreviewRow(
               PreviewVideoCard(
                 item = item,
                 slotIndex = slot,
+                loadDelayMs = if (windowStart == 0) slot * 90L else 0L,
                 mediaHeight = mediaHeight,
                 isVideoActive = isCardVideoActive,
                 canAutoplay = canAutoplay,
@@ -1039,6 +1043,7 @@ private fun CarouselCounterBadge(
 private fun PreviewVideoCard(
   item: PreviewItem,
   slotIndex: Int,
+  loadDelayMs: Long = slotIndex * 90L,
   mediaHeight: androidx.compose.ui.unit.Dp,
   isVideoActive: Boolean,
   canAutoplay: Boolean,
@@ -1191,7 +1196,7 @@ private fun PreviewVideoCard(
               preview = item,
               deferNetworkLoad = deferNetworkLoad,
               forcePlaceholder = false,
-              loadDelayMs = slotIndex * 180L,
+              loadDelayMs = loadDelayMs,
               modifier = Modifier.fillMaxSize(),
             )
           }

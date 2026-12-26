@@ -270,6 +270,7 @@ internal object CoverLoadDiagnostics {
       missingUrlByKey.clear()
       publishLocked()
     }
+    ViturImageLoader.clearNegativeResolvedCache()
   }
 }
 
@@ -639,29 +640,63 @@ object ViturImageLoader {
   ): ImageBitmap? =
     loadPreviewImageBitmapWithDiagnostics(context, url, diskCacheOnly = diskCacheOnly).bitmap
 
-  private const val RESOLVED_COVERS_PREFS = "vitur_resolved_covers_v1"
-  private const val MAX_HTML_PROBE_BYTES = 240 * 1024
-  private const val MAX_CACHED_RESOLVED_COVERS = 150
-  private val fallbackResolveSemaphore = Semaphore(2)
+  private const val RESOLVED_COVERS_PREFS = "vitur_resolved_covers_v2"
+  private const val MAX_HTML_PROBE_BYTES = 450 * 1024
+  private const val MAX_YT_HTML_PROBE_BYTES = 650 * 1024
+  private const val MAX_CACHED_RESOLVED_COVERS = 180
+  private val fallbackResolveSemaphore = Semaphore(3)
   private val resolvedCoverUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
   @Volatile private var resolvedPrefsLoaded = false
+  @Volatile private var fastFallbackHttpClient: OkHttpClient? = null
+
+  internal fun clearNegativeResolvedCache() {
+    val it = resolvedCoverUrlCache.entries.iterator()
+    while (it.hasNext()) {
+      if (it.next().value.isBlank()) {
+        it.remove()
+      }
+    }
+  }
+
+  private fun getFastFallbackHttpClient(): OkHttpClient {
+    fastFallbackHttpClient?.let { return it }
+    return synchronized(this) {
+      fastFallbackHttpClient
+        ?: SharedHttpClient.base
+          .newBuilder()
+          .followRedirects(true)
+          .followSslRedirects(true)
+          .connectTimeout(3, TimeUnit.SECONDS)
+          .readTimeout(4, TimeUnit.SECONDS)
+          .build()
+          .also { fastFallbackHttpClient = it }
+    }
+  }
 
   private val iviWatchUrlRegex =
     Regex("""https?://(?:www\.)?ivi\.ru/watch/[^\s"'#&]+""", RegexOption.IGNORE_CASE)
   private val iviNumericIdRegexes =
     listOf(
-      Regex("""watch/(\d{4,})""", RegexOption.IGNORE_CASE),
-      Regex("""(?:content_id|item_id|video_id|film_id|show_id|id)=(\d{4,})""", RegexOption.IGNORE_CASE),
-      Regex("""ivi://[^\s"'#?]*?/(\d{4,})(?:[/?#]|$)""", RegexOption.IGNORE_CASE),
+      Regex("""watch/(\d{3,})""", RegexOption.IGNORE_CASE),
+      Regex("""(?:content_id|item_id|video_id|film_id|show_id|compilation_id|id)=(\d{3,})""", RegexOption.IGNORE_CASE),
+      Regex("""[Sil]\.(?:content_id|video_id|compilation_id|id)=(\d{3,})""", RegexOption.IGNORE_CASE),
+      Regex("""(?:ivi|ruiviclient)://[^\s"'#?]*?(?:watch|video|content|compilation)?/?(\d{3,})(?:[/?#]|$)""", RegexOption.IGNORE_CASE),
     )
   private val ogImageRegexes =
     listOf(
       Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
       Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']""", RegexOption.IGNORE_CASE),
+      Regex("""<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
       Regex("""itemprop=["']thumbnailUrl["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
       Regex(""""image"\s*:\s*"(https?:\\?/\\?/[^"]+)""""),
       Regex("""(https?://thumbs\.dfs\.ivi\.ru/[^"'\s<>\\]+)""", RegexOption.IGNORE_CASE),
     )
+  private val ytVideoRendererRegex =
+    Regex(""""videoRenderer"\s*:\s*\{\s*"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"""")
+  private val ytTitleRunsRegex =
+    Regex(""""title"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)+)"""")
+  private val ytOwnerRunsRegex =
+    Regex(""""(?:ownerText|longBylineText|shortBylineText)"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)+)"""")
 
   private fun ensureResolvedPrefsLoaded(context: Context) {
     if (resolvedPrefsLoaded) return
@@ -695,26 +730,48 @@ object ViturImageLoader {
   internal fun isIviPreview(preview: PreviewItem): Boolean {
     val pkg = preview.targetPackage.orEmpty().lowercase()
     val intent = preview.intentUri.orEmpty().lowercase()
-    return pkg.contains("ivi") || intent.contains("ivi.ru") || intent.contains("ivi://") || intent.contains("ru.ivi.")
+    return pkg.contains("ivi") ||
+      intent.contains("ivi.ru") ||
+      intent.contains("ivi://") ||
+      intent.contains("ruiviclient://") ||
+      intent.contains("ru.ivi.")
   }
 
-  internal fun extractIviWatchUrl(preview: PreviewItem): String? {
+  internal fun extractIviIds(preview: PreviewItem): List<String> {
+    if (!isIviPreview(preview)) return emptyList()
+    val ids = LinkedHashSet<String>()
+    val rawContentId = preview.providerContentId?.trim().orEmpty()
+    if (rawContentId.matches(Regex("""\d{3,}"""))) {
+      ids.add(rawContentId)
+    } else if (rawContentId.isNotEmpty()) {
+      Regex("""(\d{4,})""").find(rawContentId)?.groupValues?.getOrNull(1)?.let { ids.add(it) }
+    }
     val rawIntent = preview.intentUri?.trim().orEmpty()
-    if (rawIntent.isEmpty()) return null
-    val decoded = runCatching { Uri.decode(rawIntent) }.getOrDefault(rawIntent)
-    for (candidate in listOf(rawIntent, decoded)) {
-      val direct = iviWatchUrlRegex.find(candidate)?.value
-      if (!direct.isNullOrBlank()) return direct
-      if (isIviPreview(preview)) {
+    if (rawIntent.isNotEmpty()) {
+      val decoded = runCatching { Uri.decode(rawIntent) }.getOrDefault(rawIntent)
+      for (candidate in listOf(rawIntent, decoded)) {
         for (regex in iviNumericIdRegexes) {
-          val id = regex.find(candidate)?.groupValues?.getOrNull(1)
-          if (!id.isNullOrBlank()) {
-            return "https://www.ivi.ru/watch/$id"
+          regex.findAll(candidate).forEach { m ->
+            val id = m.groupValues.getOrNull(1)
+            if (!id.isNullOrBlank()) ids.add(id)
           }
         }
       }
     }
-    return null
+    return ids.toList()
+  }
+
+  internal fun extractIviWatchUrl(preview: PreviewItem): String? {
+    val rawIntent = preview.intentUri?.trim().orEmpty()
+    if (rawIntent.isNotEmpty()) {
+      val decoded = runCatching { Uri.decode(rawIntent) }.getOrDefault(rawIntent)
+      for (candidate in listOf(rawIntent, decoded)) {
+        val direct = iviWatchUrlRegex.find(candidate)?.value
+        if (!direct.isNullOrBlank()) return direct
+      }
+    }
+    val id = extractIviIds(preview).firstOrNull() ?: return null
+    return "https://www.ivi.ru/watch/$id"
   }
 
   private fun extractOgImageFromHtml(html: String): String? {
@@ -755,6 +812,82 @@ object ViturImageLoader {
     }.getOrNull()
   }
 
+  private fun pickBestIviImageUrlFromArray(arr: org.json.JSONArray?): String? {
+    if (arr == null || arr.length() == 0) return null
+    var avifFallback: String? = null
+    for (i in 0 until arr.length()) {
+      val item = arr.opt(i)
+      val rawPath =
+        when (item) {
+          is org.json.JSONObject ->
+            item.optString("path").ifBlank { item.optString("url") }.ifBlank { item.optString("src") }
+          is String -> item
+          else -> ""
+        }
+      val normalized = normalizePreviewImageUrl(rawPath) ?: continue
+      val lower = normalized.lowercase()
+      if (!lower.contains(".avif") && !lower.contains("format=avif")) {
+        return normalized
+      }
+      if (avifFallback == null) avifFallback = normalized
+    }
+    return avifFallback
+  }
+
+  private fun extractIviImageFromJsonObject(obj: org.json.JSONObject?): String? {
+    if (obj == null) return null
+    val arrayKeys = listOf("thumb_originals", "promo_images", "posters", "poster_originals", "thumbs", "images")
+    for (key in arrayKeys) {
+      pickBestIviImageUrlFromArray(obj.optJSONArray(key))?.let { return it }
+    }
+    val directKeys = listOf("thumb", "poster", "image", "thumbnail_url")
+    for (key in directKeys) {
+      normalizePreviewImageUrl(obj.optString(key))?.let { return it }
+    }
+    return null
+  }
+
+  private fun fetchIviMobileApiCover(iviId: String): String? {
+    val endpoints =
+      listOf(
+        "https://api2.ivi.ru/mobileapi/videoinfo/v7/?id=$iviId&app_version=870&fields=id,title,poster_originals,posters,promo_images,thumb_originals",
+        "https://api2.ivi.ru/mobileapi/compilationinfo/v7/?id=$iviId&app_version=870&fields=id,title,poster_originals,posters,promo_images,thumb_originals",
+      )
+    for (url in endpoints) {
+      val req =
+        Request.Builder()
+          .url(url)
+          .header("User-Agent", DEFAULT_USER_AGENT)
+          .header("Accept", "application/json")
+          .build()
+      val found =
+        runCatching {
+          getFastFallbackHttpClient().newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string() ?: return@use null
+            val root = org.json.JSONObject(body)
+            val result = root.optJSONObject("result") ?: root
+            extractIviImageFromJsonObject(result)
+          }
+        }.getOrNull()
+      if (!found.isNullOrBlank()) return found
+    }
+    return null
+  }
+
+  internal data class TitleSearchQueries(
+    val fullQuery: String,
+    val coreQuery: String,
+    val allowCoreSearch: Boolean,
+  )
+
+  private val searchStopWords =
+    setOf(
+      "и", "в", "во", "на", "с", "со", "к", "по", "о", "об", "от", "за", "из", "у", "для", "про", "как", "что",
+      "the", "a", "an", "and", "of", "in", "on", "to", "for", "with", "at", "by",
+      "аудиосказка", "аудиокнига", "сказка", "обзор", "смотреть", "онлайн", "фильм", "сериал", "мультфильм",
+    )
+
   private fun normalizeShortTitle(raw: String): String =
     raw
       .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
@@ -763,44 +896,248 @@ object ViturImageLoader {
       .replace(Regex("""[^a-zа-я0-9]+"""), " ")
       .trim()
 
-  private fun fetchItunesPosterFallback(title: String): String? {
-    val cleanTitle =
-      title
+  internal fun buildTitleSearchQueries(rawTitle: String): TitleSearchQueries {
+    val cleanedFull =
+      rawTitle
         .substringBefore(" • ")
+        .substringBefore(" | ")
         .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
+        .replace(Regex("""\.{2,}|…"""), " ")
+        .replace(Regex("""\s+"""), " ")
         .trim()
-    if (cleanTitle.length < 2) return null
-    val encoded = runCatching { java.net.URLEncoder.encode(cleanTitle, "UTF-8") }.getOrNull() ?: return null
-    val req =
-      Request.Builder()
-        .url("https://itunes.apple.com/search?term=$encoded&country=ru&media=all&limit=5")
-        .header("User-Agent", DEFAULT_USER_AGENT)
-        .build()
-    return runCatching {
-      getBareHttpClient().newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) return@use null
-        val body = resp.body?.string() ?: return@use null
-        val results = org.json.JSONObject(body).optJSONArray("results") ?: return@use null
-        val targetNorm = normalizeShortTitle(cleanTitle)
-        if (targetNorm.length < 2) return@use null
-        for (i in 0 until results.length()) {
-          val obj = results.optJSONObject(i) ?: continue
-          val track = obj.optString("trackName").ifBlank { obj.optString("collectionName") }
-          val candNorm = normalizeShortTitle(track)
-          val matched =
-            candNorm == targetNorm ||
-              (targetNorm.length >= 5 && (candNorm.startsWith("$targetNorm ") || targetNorm.startsWith("$candNorm ")))
-          if (!matched) continue
-          val art = obj.optString("artworkUrl100").ifBlank { obj.optString("artworkUrl60") }
-          if (art.isNotBlank()) {
-            return@use normalizePreviewImageUrl(
-              art.replace("100x100bb", "600x600bb").replace("60x60bb", "600x600bb")
-            )
-          }
-        }
-        null
+        .trimEnd('.', ',', ';', ':', '-', '—')
+    var core = cleanedFull
+    val lastDotIdx = cleanedFull.lastIndexOf(". ")
+    if (lastDotIdx >= 3) {
+      val head = cleanedFull.substring(0, lastDotIdx).trim()
+      val tail = cleanedFull.substring(lastDotIdx + 2).trim()
+      val tailWords = tail.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+      if (head.length >= 3 && tailWords.size in 1..4) {
+        core = head
       }
-    }.getOrNull()
+    }
+    val coreStripped =
+      core
+        .replace(Regex("""(?i)\b(?:аудиосказка|аудиокнига|смотреть онлайн)\b"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .trimEnd('.', ',', ';', ':')
+    val finalCore = coreStripped.ifBlank { core }
+    val coreTokens =
+      normalizeShortTitle(finalCore)
+        .split(' ')
+        .filter { it.length >= 2 && it !in searchStopWords }
+    val allowCore =
+      finalCore != cleanedFull &&
+        finalCore.length >= 4 &&
+        (coreTokens.size >= 2 || finalCore.length >= 10)
+    return TitleSearchQueries(
+      fullQuery = cleanedFull,
+      coreQuery = finalCore,
+      allowCoreSearch = allowCore,
+    )
+  }
+
+  internal fun isTitleMatch(candidateText: String, queryText: String): Boolean {
+    val candNorm = normalizeShortTitle(candidateText)
+    val qNorm = normalizeShortTitle(queryText)
+    if (candNorm.isBlank() || qNorm.length < 2) return false
+    if (candNorm == qNorm) return true
+    if (qNorm.length >= 5 && (candNorm.startsWith("$qNorm ") || qNorm.startsWith("$candNorm ") || candNorm.contains(qNorm))) {
+      return true
+    }
+    val rawQTokens = qNorm.split(' ').filter { it.length >= 2 || it.all(Char::isDigit) }
+    val significantQTokens = rawQTokens.filter { it !in searchStopWords }.ifEmpty { rawQTokens }
+    if (significantQTokens.isEmpty()) return false
+    val candTokens = candNorm.split(' ').filter { it.isNotEmpty() }
+    if (candTokens.isEmpty()) return false
+
+    var matched = 0
+    for (qTok in significantQTokens) {
+      val ok =
+        candTokens.any { cTok ->
+          cTok == qTok ||
+            (qTok.length >= 5 && cTok.length >= 5 && cTok.take(5) == qTok.take(5)) ||
+            (qTok.length >= 3 && cTok.contains(qTok) && qTok.length >= cTok.length - 3)
+        }
+      if (ok) matched++
+    }
+    return when {
+      significantQTokens.size == 1 -> matched == 1 && significantQTokens[0].length >= 5
+      significantQTokens.size == 2 -> matched >= 2
+      else -> matched >= kotlin.math.max(2, (significantQTokens.size * 3 + 4) / 5)
+    }
+  }
+
+  private fun fetchIviSearchCover(queries: TitleSearchQueries): String? {
+    val searchTerms =
+      buildList {
+        if (queries.fullQuery.length >= 2) add(queries.fullQuery)
+        if (queries.allowCoreSearch && queries.coreQuery != queries.fullQuery) add(queries.coreQuery)
+      }
+    for (term in searchTerms) {
+      val encoded = runCatching { java.net.URLEncoder.encode(term, "UTF-8") }.getOrNull() ?: continue
+      val url =
+        "https://api2.ivi.ru/mobileapi/search/v7/?query=$encoded&app_version=870&from=0&to=6&fields=id,title,poster_originals,posters,promo_images,thumb_originals"
+      val req =
+        Request.Builder()
+          .url(url)
+          .header("User-Agent", DEFAULT_USER_AGENT)
+          .header("Accept", "application/json")
+          .build()
+      val hit =
+        runCatching {
+          getFastFallbackHttpClient().newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string() ?: return@use null
+            val results = org.json.JSONObject(body).optJSONArray("result") ?: return@use null
+            for (i in 0 until results.length()) {
+              val item = results.optJSONObject(i) ?: continue
+              val candTitle = item.optString("title")
+              if (isTitleMatch(candTitle, term) || isTitleMatch(candTitle, queries.fullQuery)) {
+                extractIviImageFromJsonObject(item)?.let { return@use it }
+              }
+            }
+            null
+          }
+        }.getOrNull()
+      if (!hit.isNullOrBlank()) return hit
+    }
+    return null
+  }
+
+  private fun fetchRutubeSearchCover(queries: TitleSearchQueries): String? {
+    val searchTerms =
+      buildList {
+        if (queries.fullQuery.length >= 2) add(queries.fullQuery)
+        if (queries.allowCoreSearch && queries.coreQuery != queries.fullQuery) add(queries.coreQuery)
+      }
+    for (term in searchTerms) {
+      val encoded = runCatching { java.net.URLEncoder.encode(term, "UTF-8") }.getOrNull() ?: continue
+      val url = "https://rutube.ru/api/search/video/?query=$encoded&page=1&per_page=6&format=json"
+      val req =
+        Request.Builder()
+          .url(url)
+          .header("User-Agent", DEFAULT_USER_AGENT)
+          .header("Accept", "application/json")
+          .build()
+      val hit =
+        runCatching {
+          getFastFallbackHttpClient().newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string() ?: return@use null
+            val results = org.json.JSONObject(body).optJSONArray("results") ?: return@use null
+            for (i in 0 until results.length()) {
+              val item = results.optJSONObject(i) ?: continue
+              val title = item.optString("title")
+              val authorName = item.optJSONObject("author")?.optString("name").orEmpty()
+              val combined = if (authorName.isNotBlank()) "$title $authorName" else title
+              if (!isTitleMatch(combined, term) && !isTitleMatch(title, term)) continue
+              val thumb =
+                normalizePreviewImageUrl(
+                  item.optString("thumbnail_url").ifBlank { item.optString("picture_url") }
+                )
+              if (!thumb.isNullOrBlank()) return@use thumb
+            }
+            null
+          }
+        }.getOrNull()
+      if (!hit.isNullOrBlank()) return hit
+    }
+    return null
+  }
+
+  private fun unescapeJsonText(raw: String): String =
+    runCatching { org.json.JSONObject("""{"t":"$raw"}""").optString("t", raw) }.getOrDefault(raw)
+
+  private fun fetchYoutubeSearchCover(queries: TitleSearchQueries): String? {
+    val searchTerms =
+      buildList {
+        if (queries.fullQuery.length >= 2) add(queries.fullQuery)
+        if (queries.allowCoreSearch && queries.coreQuery != queries.fullQuery) add(queries.coreQuery)
+      }
+    for (term in searchTerms) {
+      val encoded = runCatching { java.net.URLEncoder.encode(term, "UTF-8") }.getOrNull() ?: continue
+      val req =
+        Request.Builder()
+          .url("https://www.youtube.com/results?search_query=$encoded&hl=ru")
+          .header("User-Agent", DEFAULT_USER_AGENT)
+          .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+          .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.5")
+          .build()
+      val hit =
+        runCatching {
+          getFastFallbackHttpClient().newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val stream = resp.body?.byteStream() ?: return@use null
+            val buf = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(16 * 1024)
+            var total = 0
+            while (total < MAX_YT_HTML_PROBE_BYTES) {
+              val read = stream.read(chunk, 0, minOf(chunk.size, MAX_YT_HTML_PROBE_BYTES - total))
+              if (read <= 0) break
+              buf.write(chunk, 0, read)
+              total += read
+            }
+            val html = buf.toString(Charsets.UTF_8.name())
+            val matches = ytVideoRendererRegex.findAll(html).take(8).toList()
+            for (m in matches) {
+              val videoId = m.groupValues.getOrNull(1) ?: continue
+              val window = html.substring(m.range.first, minOf(html.length, m.range.first + 2400))
+              val rawTitle = ytTitleRunsRegex.find(window)?.groupValues?.getOrNull(1) ?: continue
+              val ytTitle = unescapeJsonText(rawTitle)
+              val ytOwner = ytOwnerRunsRegex.find(window)?.groupValues?.getOrNull(1)?.let(::unescapeJsonText).orEmpty()
+              val combined = if (ytOwner.isNotBlank()) "$ytTitle $ytOwner" else ytTitle
+              if (isTitleMatch(combined, term) || isTitleMatch(ytTitle, term)) {
+                return@use "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+              }
+            }
+            null
+          }
+        }.getOrNull()
+      if (!hit.isNullOrBlank()) return hit
+    }
+    return null
+  }
+
+  private fun fetchItunesPosterFallback(queries: TitleSearchQueries): String? {
+    val searchTerms =
+      buildList {
+        if (queries.fullQuery.length >= 2) add(queries.fullQuery)
+        if (queries.allowCoreSearch && queries.coreQuery != queries.fullQuery) add(queries.coreQuery)
+      }
+    for (term in searchTerms) {
+      val encoded = runCatching { java.net.URLEncoder.encode(term, "UTF-8") }.getOrNull() ?: continue
+      val req =
+        Request.Builder()
+          .url("https://itunes.apple.com/search?term=$encoded&country=ru&media=all&limit=12")
+          .header("User-Agent", DEFAULT_USER_AGENT)
+          .build()
+      val hit =
+        runCatching {
+          getFastFallbackHttpClient().newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string() ?: return@use null
+            val results = org.json.JSONObject(body).optJSONArray("results") ?: return@use null
+            for (i in 0 until results.length()) {
+              val obj = results.optJSONObject(i) ?: continue
+              val track = obj.optString("trackName").ifBlank { obj.optString("collectionName") }
+              val artist = obj.optString("artistName")
+              val combined = if (artist.isNotBlank()) "$track $artist" else track
+              if (!isTitleMatch(track, term) && !isTitleMatch(combined, term)) continue
+              val art = obj.optString("artworkUrl100").ifBlank { obj.optString("artworkUrl60") }
+              if (art.isNotBlank()) {
+                return@use normalizePreviewImageUrl(
+                  art.replace("100x100bb", "600x600bb").replace("60x60bb", "600x600bb")
+                )
+              }
+            }
+            null
+          }
+        }.getOrNull()
+      if (!hit.isNullOrBlank()) return hit
+    }
+    return null
   }
 
   internal suspend fun resolveMissingCoverUrlForPreview(
@@ -809,7 +1146,7 @@ object ViturImageLoader {
   ): String? {
     val isActionTip = preview.intentUri?.startsWith("vitur://", ignoreCase = true) == true
     if (isActionTip || preview.title.isBlank()) return null
-    val cacheKey = "${preview.id}|${preview.intentUri.orEmpty()}"
+    val cacheKey = "${preview.id}|${preview.providerContentId.orEmpty()}|${preview.intentUri.orEmpty()}"
     ensureResolvedPrefsLoaded(context)
     resolvedCoverUrlCache[cacheKey]?.let { cached ->
       return cached.takeIf { it.isNotBlank() }
@@ -822,11 +1159,33 @@ object ViturImageLoader {
         resolvedCoverUrlCache[cacheKey]?.let { cached ->
           return@withPermit cached.takeIf { it.isNotBlank() }
         }
-        val fromIvi =
-          extractIviWatchUrl(preview)?.let { watchUrl ->
-            fetchIviWatchPageCover(watchUrl)
+        val iviIds = extractIviIds(preview)
+        var resolved: String? = null
+        for (iviId in iviIds) {
+          resolved = fetchIviMobileApiCover(iviId)
+          if (!resolved.isNullOrBlank()) break
+        }
+        if (resolved.isNullOrBlank()) {
+          resolved =
+            extractIviWatchUrl(preview)?.let { watchUrl ->
+              fetchIviWatchPageCover(watchUrl)
+            }
+        }
+        if (resolved.isNullOrBlank()) {
+          val queries = buildTitleSearchQueries(preview.title)
+          if (isIviPreview(preview)) {
+            resolved = fetchIviSearchCover(queries)
           }
-        val resolved = fromIvi ?: fetchItunesPosterFallback(preview.title)
+          if (resolved.isNullOrBlank()) {
+            resolved = fetchRutubeSearchCover(queries)
+          }
+          if (resolved.isNullOrBlank()) {
+            resolved = fetchYoutubeSearchCover(queries)
+          }
+          if (resolved.isNullOrBlank()) {
+            resolved = fetchItunesPosterFallback(queries)
+          }
+        }
         if (!resolved.isNullOrBlank()) {
           persistResolvedCoverUrl(context, cacheKey, resolved)
           resolved
@@ -1441,25 +1800,25 @@ fun InstalledAppTileArt(
   val pkg = app.packageName
   val cachedInitial = remember(pkg) { pkg?.let { AppIconBitmapCache.cache.get(it) } }
 
-  val artwork =
-    if (cachedInitial != null) {
-      cachedInitial
-    } else {
-      produceState<CachedAppArtwork?>(initialValue = null, key1 = pkg) {
-        if (pkg == null) {
-          value = null
-          return@produceState
-        }
-        AppIconBitmapCache.cache.get(pkg)?.let {
-          value = it
-          return@produceState
-        }
-        val loaded = withContext(Dispatchers.IO) { loadAndCacheTileArtworkBlocking(context, pkg) }
-        value = loaded
-      }.value
+  var asyncArtworkEntry by remember(pkg) { mutableStateOf<Pair<String, CachedAppArtwork>?>(null) }
+  LaunchedEffect(pkg, cachedInitial) {
+    if (cachedInitial != null || pkg == null) {
+      asyncArtworkEntry = null
+      return@LaunchedEffect
     }
+    AppIconBitmapCache.cache.get(pkg)?.let {
+      asyncArtworkEntry = pkg to it
+      return@LaunchedEffect
+    }
+    val loaded = withContext(Dispatchers.IO) { loadAndCacheTileArtworkBlocking(context, pkg) }
+    if (loaded != null) {
+      asyncArtworkEntry = pkg to loaded
+    }
+  }
 
-  val art = artwork
+  val art =
+    cachedInitial
+      ?: if (pkg != null && asyncArtworkEntry?.first == pkg) asyncArtworkEntry?.second else null
   // Avoid allocating and shading a full-card gradient behind opaque banners or glass library cards
   val containerModifier =
     if (art != null && (art.isBanner || !showLabelInside)) {
@@ -1577,14 +1936,14 @@ fun PreviewCardBackdrop(
   val normalizedFallback = remember(preview.fallbackImageUrl) { normalizePreviewImageUrl(preview.fallbackImageUrl) }
   val isActionTip = preview.intentUri?.startsWith("vitur://", ignoreCase = true) == true
   val hasDirectUrl = !normalizedPrimary.isNullOrBlank() || !normalizedFallback.isNullOrBlank()
-  var resolvedExtraUrl by remember(preview.id, normalizedPrimary, normalizedFallback) { mutableStateOf<String?>(null) }
-  var extraLookupDone by remember(preview.id, normalizedPrimary, normalizedFallback) { mutableStateOf(hasDirectUrl || isActionTip) }
-  var triedHttpsUpgrade by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
-  var useFallback by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
-  var allFailed by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
-  var failureReason by remember(preview.id, normalizedPrimary) { mutableStateOf<String?>(null) }
+  var resolvedExtraUrl by remember(preview.id, preview.appId, normalizedPrimary, normalizedFallback) { mutableStateOf<String?>(null) }
+  var extraLookupDone by remember(preview.id, preview.appId, normalizedPrimary, normalizedFallback) { mutableStateOf(hasDirectUrl || isActionTip) }
+  var triedHttpsUpgrade by remember(preview.id, preview.appId, normalizedPrimary) { mutableStateOf(false) }
+  var useFallback by remember(preview.id, preview.appId, normalizedPrimary) { mutableStateOf(false) }
+  var allFailed by remember(preview.id, preview.appId, normalizedPrimary) { mutableStateOf(false) }
+  var failureReason by remember(preview.id, preview.appId, normalizedPrimary) { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(preview.id, hasDirectUrl, isActionTip, deferNetworkLoad, forcePlaceholder) {
+  LaunchedEffect(preview.id, preview.appId, hasDirectUrl, isActionTip, deferNetworkLoad, forcePlaceholder) {
     if (hasDirectUrl || isActionTip || deferNetworkLoad || forcePlaceholder || extraLookupDone) return@LaunchedEffect
     if (loadDelayMs > 0L) {
       delay(loadDelayMs)
@@ -1617,7 +1976,7 @@ fun PreviewCardBackdrop(
     }
 
   val cachedImageBitmap =
-    remember(activeUrl) {
+    remember(preview.id, preview.appId, activeUrl) {
       ViturImageLoader.getCachedPreviewImageBitmap(context, activeUrl)
     }
 
@@ -1627,15 +1986,15 @@ fun PreviewCardBackdrop(
       !deferNetworkLoad &&
       !forcePlaceholder
 
-  val asyncLoadedBitmap by produceState<ImageBitmap?>(
-    initialValue = null,
-    key1 = activeUrl,
-    key2 = shouldLoadAsync,
-    key3 = loadDelayMs,
-  ) {
+  // Key state on item+url so reused carousel slots synchronously clear the old card's bitmap on Frame 0
+  var loadedBitmapEntry by remember(preview.id, preview.appId, activeUrl) {
+    mutableStateOf<Pair<String, ImageBitmap>?>(null)
+  }
+
+  LaunchedEffect(preview.id, preview.appId, activeUrl, shouldLoadAsync, loadDelayMs) {
     if (!shouldLoadAsync || activeUrl == null) {
-      value = null
-      return@produceState
+      loadedBitmapEntry = null
+      return@LaunchedEffect
     }
     if (loadDelayMs > 0L) {
       delay(loadDelayMs)
@@ -1649,7 +2008,7 @@ fun PreviewCardBackdrop(
     if (res.bitmap != null) {
       failureReason = null
       CoverLoadDiagnostics.recordSuccess(activeUrl, itemKey = "${preview.id}|${preview.title}")
-      value = res.bitmap
+      loadedBitmapEntry = activeUrl to res.bitmap
     } else {
       val cur = activeUrl
       if (!triedHttpsUpgrade && !useFallback && cur.startsWith("http://", ignoreCase = true)) {
@@ -1662,6 +2021,13 @@ fun PreviewCardBackdrop(
       }
     }
   }
+
+  val asyncLoadedBitmap =
+    if (shouldLoadAsync && activeUrl != null && loadedBitmapEntry?.first == activeUrl) {
+      loadedBitmapEntry?.second
+    } else {
+      null
+    }
 
   val resolvedBitmap = cachedImageBitmap ?: asyncLoadedBitmap
   val isResolvingMissingUrl = activeUrl == null && !extraLookupDone && !deferNetworkLoad && !forcePlaceholder

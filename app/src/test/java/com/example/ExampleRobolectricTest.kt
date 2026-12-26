@@ -1753,4 +1753,53 @@ class ExampleRobolectricTest {
     assertNull(com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 0, 241))
     assertNull(com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 0, 0))
   }
+
+  @Test
+  fun `ivi cover resolver extracts content ids and matches blogger or fairy tale titles`() {
+    val iviPreviewByContentId =
+      com.example.model.PreviewItem(
+        id = "ivi_1",
+        appId = "ru.ivi.client",
+        title = "Снежная королева. Аудиосказка",
+        subtitle = "IVI",
+        accentStartHex = 0xFF0F294AL,
+        accentEndHex = 0xFF1E3A8AL,
+        targetPackage = "ru.ivi.client",
+        intentUri = "intent:#Intent;package=ru.ivi.client;S.compilation_id=518421;end",
+        providerContentId = "518421",
+      )
+    val extractedIds = com.example.ui.components.ViturImageLoader.extractIviIds(iviPreviewByContentId)
+    assertTrue(extractedIds.contains("518421"))
+    assertEquals(
+      "https://www.ivi.ru/watch/518421",
+      com.example.ui.components.ViturImageLoader.extractIviWatchUrl(iviPreviewByContentId),
+    )
+
+    val queriesFairyTale =
+      com.example.ui.components.ViturImageLoader.buildTitleSearchQueries("Снежная королева. Аудиосказка")
+    assertTrue(queriesFairyTale.allowCoreSearch)
+    assertEquals("Снежная королева", queriesFairyTale.coreQuery)
+    assertTrue(
+      com.example.ui.components.ViturImageLoader.isTitleMatch(
+        "Снежная королева (1957)",
+        queriesFairyTale.coreQuery,
+      )
+    )
+
+    val queriesBlogger =
+      com.example.ui.components.ViturImageLoader.buildTitleSearchQueries("Рим. Рындевич")
+    assertFalse(queriesBlogger.allowCoreSearch)
+    assertTrue(
+      com.example.ui.components.ViturImageLoader.isTitleMatch(
+        "Как жил Древний Рим | Рындевич",
+        queriesBlogger.fullQuery,
+      )
+    )
+    assertFalse(
+      com.example.ui.components.ViturImageLoader.isTitleMatch(
+        "Москва 24. Новости",
+        queriesBlogger.fullQuery,
+      )
+    )
+  }
 }

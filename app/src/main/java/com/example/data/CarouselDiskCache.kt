@@ -93,6 +93,7 @@ class CarouselDiskCache(private val context: Context) {
                       youtubeVideoId = obj.optString("youtubeVideoId").takeIf { it.isNotBlank() },
                       intentUri = obj.optString("intentUri").takeIf { it.isNotBlank() },
                       targetPackage = obj.optString("targetPackage").takeIf { it.isNotBlank() },
+                      providerContentId = obj.optString("providerContentId").takeIf { it.isNotBlank() },
                       accentStartHex = obj.optLong("accentStartHex", 0xFF0F294A),
                       accentEndHex = obj.optLong("accentEndHex", 0xFF1E3A8A),
                       artKind = artKind,
@@ -171,6 +172,7 @@ class CarouselDiskCache(private val context: Context) {
               if (!item.youtubeVideoId.isNullOrBlank()) put("youtubeVideoId", item.youtubeVideoId)
               if (!item.intentUri.isNullOrBlank()) put("intentUri", item.intentUri)
               if (!item.targetPackage.isNullOrBlank()) put("targetPackage", item.targetPackage)
+              if (!item.providerContentId.isNullOrBlank()) put("providerContentId", item.providerContentId)
               put("accentStartHex", item.accentStartHex)
               put("accentEndHex", item.accentEndHex)
               put("artKind", item.artKind.name)
@@ -250,7 +252,7 @@ class CarouselDiskCache(private val context: Context) {
   }
 
   companion object {
-    private const val SCHEMA_VERSION: Int = 4
+    private const val SCHEMA_VERSION: Int = 5
     const val MAX_UNUSED_AGE_MS: Long = 2L * 24L * 60L * 60L * 1000L
     private const val TOUCH_UPDATE_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L
   }

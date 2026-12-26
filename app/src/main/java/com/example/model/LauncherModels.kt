@@ -83,6 +83,7 @@ data class PreviewItem(
   val youtubeVideoId: String? = null,
   val intentUri: String? = null,
   val targetPackage: String? = null,
+  val providerContentId: String? = null,
   val accentStartHex: Long,
   val accentEndHex: Long,
   val artKind: PreviewArtKind = PreviewArtKind.GENERIC,
