@@ -10,6 +10,7 @@ enum class RemoteButtonActionType(val label: String) {
   OPEN_APP("Запустить приложение"),
   OPEN_HDMI("Переключить HDMI"),
   RUN_YANDEX_SCENARIO("Сценарий Яндекс Умный дом"),
+  TOGGLE_YANDEX_DEVICE("Вкл / выкл свет или устройство"),
   OPEN_YANDEX_HOME("Открыть Умный дом"),
   OPEN_WEATHER("Открыть Погоду"),
   START_SCREENSAVER("Включить заставку"),
@@ -139,6 +140,9 @@ object RemoteButtonDefaults {
           ?: binding.actionType.label
       RemoteButtonActionType.RUN_YANDEX_SCENARIO ->
         binding.targetLabel.takeIf { it.isNotBlank() }?.let { "Сценарий: $it" }
+          ?: binding.actionType.label
+      RemoteButtonActionType.TOGGLE_YANDEX_DEVICE ->
+        binding.targetLabel.takeIf { it.isNotBlank() }?.let { "Умный дом: $it" }
           ?: binding.actionType.label
       else -> binding.actionType.label
     }

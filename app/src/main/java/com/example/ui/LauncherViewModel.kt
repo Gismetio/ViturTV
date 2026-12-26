@@ -2395,6 +2395,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isThemesOpen.value = false
     isWallpaperOpen.value = false
     isRemoteButtonsSettingsOpen.value = true
+    if (yandexSmartHomeService.hasToken() &&
+      yandexSmartHomeState.value.devices.isEmpty() &&
+      !yandexSmartHomeState.value.isLoading
+    ) {
+      refreshYandexSmartHome(silent = true)
+    }
   }
 
   fun closeRemoteButtonsSettings() {
@@ -2571,6 +2577,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           yandexSmartHomeState.value.scenarios.firstOrNull { it.id == binding.targetId }
         if (scenario != null) runYandexScenario(scenario)
         else showBanner("Сценарий «${binding.targetLabel}» не найден")
+      }
+      RemoteButtonActionType.TOGGLE_YANDEX_DEVICE -> {
+        val existing = yandexSmartHomeState.value.devices.firstOrNull { it.id == binding.targetId }
+        if (existing != null && existing.supportsOnOff) {
+          val targetOn = !existing.isOn
+          toggleYandexDevice(existing)
+          showBanner("${existing.name}: ${if (targetOn) "включено" else "выключено"}")
+        } else if (yandexSmartHomeService.hasToken()) {
+          viewModelScope.launch {
+            yandexSmartHomeService
+              .fetchHomeInfo()
+              .onSuccess { snapshot ->
+                yandexSmartHomeState.value =
+                  yandexSmartHomeState.value.copy(
+                    hasToken = true,
+                    rooms = snapshot.rooms,
+                    devices = snapshot.devices,
+                    scenarios = snapshot.scenarios,
+                  )
+                val device = snapshot.devices.firstOrNull { it.id == binding.targetId }
+                if (device != null && device.supportsOnOff) {
+                  val targetOn = !device.isOn
+                  toggleYandexDevice(device)
+                  showBanner("${device.name}: ${if (targetOn) "включено" else "выключено"}")
+                } else {
+                  showBanner("Устройство «${binding.targetLabel}» не найдено")
+                }
+              }
+              .onFailure {
+                showBanner("Не удалось подключиться к Умному дому")
+              }
+          }
+        } else {
+          showBanner("Умный дом Яндекс не настроен")
+        }
       }
       RemoteButtonActionType.OPEN_YANDEX_HOME -> openYandexSmartHome()
       RemoteButtonActionType.OPEN_WEATHER -> selectTab(LauncherTab.WEATHER)

@@ -181,10 +181,12 @@ val LocalOnNavSound = compositionLocalOf<((NavSoundEvent) -> Unit)?> { null }
 internal fun ViturDialog(
   onDismissRequest: () -> Unit,
   properties: DialogProperties = DialogProperties(),
+  onRawKeyCapture: ((keyCode: Int, scanCode: Int) -> Boolean)? = null,
   content: @Composable () -> Unit,
 ) {
   val onHomeKey = LocalOnHomeKey.current
   val onNavSound = LocalOnNavSound.current
+  val latestCapture = androidx.compose.runtime.rememberUpdatedState(onRawKeyCapture)
   Dialog(
     onDismissRequest = onDismissRequest,
     properties = properties,
@@ -193,10 +195,60 @@ internal fun ViturDialog(
     LaunchedEffect(view) {
       (view.parent as? DialogWindowProvider)?.window?.lockRefreshRateTo60Fps(view.context)
     }
+    androidx.compose.runtime.DisposableEffect(view) {
+      val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+      val originalCallback = dialogWindow?.callback
+      var consumedUpKeyCode: Int? = null
+      if (dialogWindow != null && originalCallback != null) {
+        val wrapper =
+          object : android.view.Window.Callback by originalCallback {
+            override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+              val capture = latestCapture.value
+              if (event.action == AndroidKeyEvent.ACTION_UP && consumedUpKeyCode == event.keyCode) {
+                consumedUpKeyCode = null
+                return true
+              }
+              if (capture != null) {
+                val isCancelKey =
+                  event.keyCode == AndroidKeyEvent.KEYCODE_BACK ||
+                    event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE
+                if (!isCancelKey) {
+                  if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val handled = capture(event.keyCode, event.scanCode)
+                    if (handled) {
+                      consumedUpKeyCode = event.keyCode
+                    }
+                  }
+                  return true
+                }
+              }
+              return originalCallback.dispatchKeyEvent(event)
+            }
+          }
+        dialogWindow.callback = wrapper
+      }
+      onDispose {
+        if (dialogWindow != null && originalCallback != null) {
+          dialogWindow.callback = originalCallback
+        }
+      }
+    }
     Box(
       modifier =
         Modifier.onPreviewKeyEvent { keyEvent ->
-          val code = keyEvent.nativeKeyEvent.keyCode
+          val native = keyEvent.nativeKeyEvent
+          val code = native.keyCode
+          val capture = latestCapture.value
+          if (capture != null) {
+            val isCancelKey =
+              code == AndroidKeyEvent.KEYCODE_BACK || code == AndroidKeyEvent.KEYCODE_ESCAPE
+            if (!isCancelKey) {
+              if (keyEvent.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                capture(code, native.scanCode)
+              }
+              return@onPreviewKeyEvent true
+            }
+          }
           if (keyEvent.type == KeyEventType.KeyDown) {
             val soundEvent =
               when (code) {
@@ -207,9 +259,9 @@ internal fun ViturDialog(
                 AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                 AndroidKeyEvent.KEYCODE_ENTER,
                 AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ->
-                  if (keyEvent.nativeKeyEvent.repeatCount == 0) NavSoundEvent.CONFIRM else null
+                  if (native.repeatCount == 0) NavSoundEvent.CONFIRM else null
                 AndroidKeyEvent.KEYCODE_BACK ->
-                  if (keyEvent.nativeKeyEvent.repeatCount == 0) NavSoundEvent.BACK else null
+                  if (native.repeatCount == 0) NavSoundEvent.BACK else null
                 else -> null
               }
             if (soundEvent != null) {
@@ -218,7 +270,7 @@ internal fun ViturDialog(
           }
           val isHome = code == AndroidKeyEvent.KEYCODE_HOME
           if (isHome) {
-            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+            if (keyEvent.type == KeyEventType.KeyDown && native.repeatCount == 0) {
               onHomeKey?.invoke()
             }
             onHomeKey != null

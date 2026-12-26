@@ -1693,4 +1693,37 @@ class ExampleRobolectricTest {
       repo.updateNightDimPercent(-10)
       assertEquals(0, repo.settingsFlow.first().nightDimPercent)
     }
+
+  @Test
+  fun `remote button supports toggling Yandex Smart Home devices`() =
+    runBlocking {
+      val binding =
+        com.example.model.RemoteButtonBinding(
+          id = "custom_light",
+          label = "Свет",
+          keyCode = 196,
+          scanCode = 301,
+          actionType = com.example.model.RemoteButtonActionType.TOGGLE_YANDEX_DEVICE,
+          targetId = "lamp_1",
+          targetLabel = "Люстра",
+          isPreset = false,
+        )
+      assertEquals(
+        "Умный дом: Люстра",
+        com.example.model.RemoteButtonDefaults.formatActionSummary(binding),
+      )
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val repo = com.example.data.LauncherPreferencesRepository(context)
+      repo.saveRemoteButtonBindings(
+        com.example.model.RemoteButtonDefaults.mergeWithPresets(listOf(binding))
+      )
+      val loaded =
+        repo.settingsFlow.first().remoteButtonBindings.first { it.id == "custom_light" }
+      assertEquals(
+        com.example.model.RemoteButtonActionType.TOGGLE_YANDEX_DEVICE,
+        loaded.actionType,
+      )
+      assertEquals("lamp_1", loaded.targetId)
+      assertEquals("Люстра", loaded.targetLabel)
+    }
 }

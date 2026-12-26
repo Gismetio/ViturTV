@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsRemote
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.YandexScenario
+import com.example.data.YandexSmartDevice
 import com.example.model.AppItem
 import com.example.model.HdmiInputItem
 import com.example.model.RemoteButtonActionType
@@ -95,6 +97,7 @@ fun RemoteButtonsSettingsDialog(
   allApps: List<AppItem>,
   hdmiInputs: List<HdmiInputItem>,
   yandexScenarios: List<YandexScenario>,
+  yandexDevices: List<YandexSmartDevice> = emptyList(),
   onBindKey: (bindingId: String, keyCode: Int, scanCode: Int) -> Boolean,
   onClearKey: (bindingId: String) -> Unit,
   onSelectAction: (
@@ -128,23 +131,34 @@ fun RemoteButtonsSettingsDialog(
       else -> null
     }
 
+  val handleCapturedKey: (keyCode: Int, scanCode: Int) -> Boolean = { keyCode, scanCode ->
+    val captureTarget = (currentView as? RemoteDialogView.Capture)?.bindingId
+    if (captureTarget == null) {
+      false
+    } else {
+      lastCapturedReadout = RemoteButtonDefaults.formatKeyLabel(keyCode, scanCode)
+      if (RemoteButtonDefaults.isProtectedKey(keyCode)) {
+        captureHint = "Эта клавиша зарезервирована для навигации ТВ — нажмите другую кнопку."
+        true
+      } else {
+        val ok = onBindKey(captureTarget, keyCode, scanCode)
+        if (ok) {
+          captureHint = null
+          currentView = RemoteDialogView.Detail(captureTarget)
+        } else {
+          captureHint = "Не удалось сохранить код клавиши."
+        }
+        true
+      }
+    }
+  }
+
   DisposableEffect(currentView, onBindKey) {
     val captureTarget = (currentView as? RemoteDialogView.Capture)?.bindingId
     if (captureTarget != null) {
       captureHint = null
       onRegisterCaptureListener { keyCode, scanCode ->
-        lastCapturedReadout = RemoteButtonDefaults.formatKeyLabel(keyCode, scanCode)
-        if (RemoteButtonDefaults.isProtectedKey(keyCode)) {
-          captureHint = "Эта клавиша зарезервирована для навигации ТВ — нажмите другую кнопку."
-        } else {
-          val ok = onBindKey(captureTarget, keyCode, scanCode)
-          if (ok) {
-            captureHint = null
-            currentView = RemoteDialogView.Detail(captureTarget)
-          } else {
-            captureHint = "Не удалось сохранить код клавиши."
-          }
-        }
+        handleCapturedKey(keyCode, scanCode)
       }
     } else {
       onRegisterCaptureListener(null)
@@ -172,6 +186,8 @@ fun RemoteButtonsSettingsDialog(
   ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
+    onRawKeyCapture =
+      if (currentView is RemoteDialogView.Capture) handleCapturedKey else null,
   ) {
     Surface(
       modifier =
@@ -493,6 +509,29 @@ fun RemoteButtonsSettingsDialog(
                     accentTint = if (isSelected) colors.glowAccent else colors.textSecondary,
                     trailingIcon = if (isSelected) Icons.Rounded.CheckCircle else null,
                     onClick = { choose(RemoteButtonActionType.OPEN_HDMI, hdmi.id, hdmi.title) },
+                  )
+                }
+              }
+
+              val switchableDevices =
+                remember(yandexDevices) {
+                  yandexDevices.filter { it.supportsOnOff }.sortedBy { it.name.lowercase() }
+                }
+              if (switchableDevices.isNotEmpty()) {
+                SectionLabel("Свет и устройства Яндекс Умный дом")
+                switchableDevices.forEach { device ->
+                  val isSelected =
+                    item.actionType == RemoteButtonActionType.TOGGLE_YANDEX_DEVICE &&
+                      item.targetId == device.id
+                  RemoteOptionRow(
+                    title = device.name,
+                    subtitle = "${device.roomName} • Включить / выключить",
+                    icon = Icons.Rounded.Lightbulb,
+                    accentTint = if (isSelected) colors.glowAccent else Color(0xFFFBBF24),
+                    trailingIcon = if (isSelected) Icons.Rounded.CheckCircle else null,
+                    onClick = {
+                      choose(RemoteButtonActionType.TOGGLE_YANDEX_DEVICE, device.id, device.name)
+                    },
                   )
                 }
               }

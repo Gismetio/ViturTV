@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -297,7 +296,6 @@ fun SettingsMenuOverlay(
   onOpenScreensaverSettings: () -> Unit = {},
   onOpenCarouselSettings: () -> Unit,
   onOpenRemoteButtonsSettings: () -> Unit = {},
-  onOpenNightBrightness: () -> Unit = {},
   onOpenThemes: () -> Unit,
   onOpenWallpaper: () -> Unit,
   onOpenNetworkDiagnostics: () -> Unit,
@@ -342,7 +340,6 @@ fun SettingsMenuOverlay(
       onOpenScreensaverSettings,
       onOpenCarouselSettings,
       onOpenRemoteButtonsSettings,
-      onOpenNightBrightness,
       onOpenThemes,
       onOpenWallpaper,
       onOpenYandexSmartHome,
@@ -418,12 +415,6 @@ fun SettingsMenuOverlay(
               icon = Icons.Rounded.SettingsRemote,
               label = "Кнопки пульта",
               onClick = onOpenRemoteButtonsSettings,
-            ),
-            SettingsMenuEntry(
-              testTag = "menu_night_brightness",
-              icon = Icons.Rounded.Bedtime,
-              label = "Яркость экрана",
-              onClick = onOpenNightBrightness,
             ),
             SettingsMenuEntry(
               testTag = "menu_yandex_smart_home",

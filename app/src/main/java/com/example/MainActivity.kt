@@ -1039,6 +1039,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           allApps = state.allApps,
           hdmiInputs = state.hdmiInputs,
           yandexScenarios = state.yandexSmartHome.scenarios,
+          yandexDevices = state.yandexSmartHome.devices,
           onBindKey = viewModel::bindRemoteButtonKey,
           onClearKey = viewModel::clearRemoteButtonKey,
           onSelectAction = viewModel::updateRemoteButtonAction,
@@ -1183,10 +1184,6 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onOpenRemoteButtonsSettings = {
             wasSettingsDialogOpen = true
             viewModel.openRemoteButtonsSettings()
-          },
-          onOpenNightBrightness = {
-            isSettingsMenuOpen = false
-            viewModel.openBrightnessSlider()
           },
           onOpenThemes = {
             wasSettingsDialogOpen = true
