@@ -182,11 +182,14 @@ internal fun ViturDialog(
   onDismissRequest: () -> Unit,
   properties: DialogProperties = DialogProperties(),
   onRawKeyCapture: ((keyCode: Int, scanCode: Int) -> Boolean)? = null,
+  onBackKey: (() -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
   val onHomeKey = LocalOnHomeKey.current
   val onNavSound = LocalOnNavSound.current
   val latestCapture = androidx.compose.runtime.rememberUpdatedState(onRawKeyCapture)
+  val latestOnBackKey = androidx.compose.runtime.rememberUpdatedState(onBackKey)
+  val latestOnNavSound = androidx.compose.runtime.rememberUpdatedState(onNavSound)
   Dialog(
     onDismissRequest = onDismissRequest,
     properties = properties,
@@ -208,19 +211,28 @@ internal fun ViturDialog(
                 consumedUpKeyCode = null
                 return true
               }
-              if (capture != null) {
-                val isCancelKey =
-                  event.keyCode == AndroidKeyEvent.KEYCODE_BACK ||
-                    event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE
-                if (!isCancelKey) {
+              val isCancelKey =
+                event.keyCode == AndroidKeyEvent.KEYCODE_BACK ||
+                  event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE
+              if (isCancelKey) {
+                val backHandler = latestOnBackKey.value
+                if (backHandler != null) {
                   if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    val handled = capture(event.keyCode, event.scanCode)
-                    if (handled) {
-                      consumedUpKeyCode = event.keyCode
-                    }
+                    consumedUpKeyCode = event.keyCode
+                    latestOnNavSound.value?.invoke(NavSoundEvent.BACK)
+                    backHandler()
                   }
                   return true
                 }
+              }
+              if (capture != null && !isCancelKey) {
+                if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                  val handled = capture(event.keyCode, event.scanCode)
+                  if (handled) {
+                    consumedUpKeyCode = event.keyCode
+                  }
+                }
+                return true
               }
               return originalCallback.dispatchKeyEvent(event)
             }

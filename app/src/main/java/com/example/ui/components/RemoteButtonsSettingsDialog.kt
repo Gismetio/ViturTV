@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -68,15 +70,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -220,7 +230,7 @@ fun RemoteButtonsSettingsDialog(
     runCatching { initialFocus.requestFocus() }
   }
 
-  BackHandler(enabled = true) {
+  val handleBack: () -> Unit = {
     when (val v = currentView) {
       RemoteDialogView.List -> {
         if (currentPage > 0) currentPage -= 1 else onDismiss()
@@ -231,6 +241,8 @@ fun RemoteButtonsSettingsDialog(
       RemoteDialogView.AddCustom -> backToList()
     }
   }
+
+  BackHandler(enabled = true, onBack = handleBack)
 
   val isListView = currentView is RemoteDialogView.List
   val headerGradient =
@@ -258,6 +270,7 @@ fun RemoteButtonsSettingsDialog(
     properties = DialogProperties(usePlatformDefaultWidth = false),
     onRawKeyCapture =
       if (currentView is RemoteDialogView.Capture) handleCapturedKey else null,
+    onBackKey = handleBack,
   ) {
     Surface(
       modifier =
@@ -705,11 +718,21 @@ fun RemoteButtonsSettingsDialog(
           }
 
           RemoteDialogView.AddCustom -> {
+            val addCustomSaveFocus = remember { FocusRequester() }
+            val keyboardController = LocalSoftwareKeyboardController.current
             OutlinedTextField(
               value = customName,
               onValueChange = { if (it.length <= 24) customName = it },
               label = { Text("Название кнопки") },
               singleLine = true,
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+              keyboardActions =
+                KeyboardActions(
+                  onDone = {
+                    keyboardController?.hide()
+                    runCatching { addCustomSaveFocus.requestFocus() }
+                  }
+                ),
               colors =
                 OutlinedTextFieldDefaults.colors(
                   focusedBorderColor = colors.glowAccent,
@@ -722,6 +745,18 @@ fun RemoteButtonsSettingsDialog(
               modifier =
                 Modifier.fillMaxWidth()
                   .focusRequester(initialFocus)
+                  .focusProperties { down = addCustomSaveFocus }
+                  .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type == KeyEventType.KeyDown &&
+                      keyEvent.key == Key.DirectionDown
+                    ) {
+                      keyboardController?.hide()
+                      runCatching { addCustomSaveFocus.requestFocus() }
+                      true
+                    } else {
+                      false
+                    }
+                  }
                   .testTag("remote_button_custom_name_input"),
             )
             RemoteOptionRow(
@@ -730,12 +765,16 @@ fun RemoteButtonsSettingsDialog(
               icon = Icons.Rounded.CheckCircle,
               accentTint = colors.glowAccent,
               onClick = {
+                keyboardController?.hide()
                 val createdId = onAddCustom(customName.trim())
                 if (createdId != null) {
                   currentView = RemoteDialogView.Capture(createdId)
                 }
               },
-              modifier = Modifier.testTag("remote_button_custom_save"),
+              modifier =
+                Modifier.focusRequester(addCustomSaveFocus)
+                  .focusProperties { up = initialFocus }
+                  .testTag("remote_button_custom_save"),
             )
           }
         }

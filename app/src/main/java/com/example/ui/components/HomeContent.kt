@@ -2273,11 +2273,15 @@ fun HomeDashboardContent(
                 if (keyEvent.type == KeyEventType.KeyDown) {
                   when (keyEvent.key) {
                     Key.DirectionUp -> {
-                      onCarouselUpAction()
+                      if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                        onCarouselUpAction()
+                      }
                       true
                     }
                     Key.DirectionDown -> {
-                      onCarouselDownAction()
+                      if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                        onCarouselDownAction()
+                      }
                       true
                     }
                     Key.Back -> {
@@ -2951,11 +2955,15 @@ internal fun RightHeroPagerCard(
                 true
               }
               Key.DirectionUp -> {
-                latestOnNavigateUp()
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  latestOnNavigateUp()
+                }
                 true
               }
               Key.DirectionDown -> {
-                latestOnNavigateDown()
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  latestOnNavigateDown()
+                }
                 true
               }
               else -> false
@@ -3372,6 +3380,7 @@ private fun FavoritesDockBar(
   val coroutineScope = rememberCoroutineScope()
   var isAddTileFocused by remember(showAddTileButton) { mutableStateOf(false) }
   var dockHasFocus by remember { mutableStateOf(false) }
+  val dockFocusGainedMs = remember { longArrayOf(0L) }
   val focusedSlotIndexRef = remember { intArrayOf(0) }
   var isFastScrolling by remember { mutableStateOf(false) }
   var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
@@ -3447,7 +3456,11 @@ private fun FavoritesDockBar(
             )
             .focusGroup()
             .onFocusChanged {
+              val wasFocused = dockHasFocus
               dockHasFocus = it.hasFocus
+              if (it.hasFocus && !wasFocused) {
+                dockFocusGainedMs[0] = SystemClock.uptimeMillis()
+              }
               onDockFocusChanged(it.hasFocus)
               if (!it.hasFocus) {
                 fastScrollResetJob?.cancel()
@@ -3466,11 +3479,17 @@ private fun FavoritesDockBar(
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (k) {
                   Key.DirectionUp -> {
-                    onFocusUpFromDock()
+                    val elapsed = SystemClock.uptimeMillis() - dockFocusGainedMs[0]
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0 && elapsed >= 260L) {
+                      onFocusUpFromDock()
+                    }
                     true
                   }
                   Key.DirectionDown -> {
-                    onFocusDownFromDock(focusedSlotIndexRef[0])
+                    val elapsed = SystemClock.uptimeMillis() - dockFocusGainedMs[0]
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0 && elapsed >= 260L) {
+                      onFocusDownFromDock(focusedSlotIndexRef[0])
+                    }
                     true
                   }
                   else -> false

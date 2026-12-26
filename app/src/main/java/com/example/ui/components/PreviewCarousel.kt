@@ -674,14 +674,18 @@ fun AppVideoPreviewRow(
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (key) {
                   Key.DirectionUp -> {
-                    if (isFastScrolling) isFastScrolling = false
-                    onNavigateUpToTopBar()
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                      if (isFastScrolling) isFastScrolling = false
+                      onNavigateUpToTopBar()
+                    }
                     true
                   }
                   Key.DirectionDown -> {
-                    if (isFastScrolling) isFastScrolling = false
-                    onPreviewFocused(null)
-                    onReturnToDock()
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                      if (isFastScrolling) isFastScrolling = false
+                      onPreviewFocused(null)
+                      onReturnToDock()
+                    }
                     true
                   }
                   else -> false
@@ -903,11 +907,15 @@ internal fun SingleAppFallbackHeroCard(
               }
               k == Key.DirectionRight && keyEvent.type == KeyEventType.KeyDown -> true
               k == Key.DirectionUp && keyEvent.type == KeyEventType.KeyDown -> {
-                latestOnUp()
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  latestOnUp()
+                }
                 true
               }
               k == Key.DirectionDown && keyEvent.type == KeyEventType.KeyDown -> {
-                latestOnDown()
+                if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                  latestOnDown()
+                }
                 true
               }
               (k == Key.Back || k == Key.Escape || keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK) -> {
@@ -1550,11 +1558,15 @@ fun CameraPreviewHero(
               } else {
                 when (k) {
                   Key.DirectionUp -> {
-                    latestOnNavigateUp()
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                      latestOnNavigateUp()
+                    }
                     true
                   }
                   Key.DirectionDown -> {
-                    latestOnReturnToDock()
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                      latestOnReturnToDock()
+                    }
                     true
                   }
                   Key.DirectionLeft -> false
