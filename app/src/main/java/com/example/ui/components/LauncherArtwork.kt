@@ -101,11 +101,21 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
-  val trimmed = rawUrl?.trim().orEmpty()
+  val trimmed =
+    rawUrl
+      ?.trim()
+      ?.trim('"', '\'')
+      ?.replace("&amp;", "&")
+      .orEmpty()
   if (trimmed.isEmpty()) return null
+  val lowerRaw = trimmed.lowercase()
   val withScheme =
     when {
       trimmed.startsWith("//") -> "https:$trimmed"
+      lowerRaw.startsWith("thumbs.dfs.ivi.ru/") ||
+        lowerRaw.startsWith("avatars.mds.yandex.net/") ||
+        lowerRaw.startsWith("i.ytimg.com/") ||
+        lowerRaw.startsWith("image.tmdb.org/") -> "https://$trimmed"
       else -> trimmed
     }
   val lower = withScheme.lowercase()
@@ -143,6 +153,7 @@ internal data class CoverLoadFailureRecord(
 internal data class CoverDiagnosticsSnapshot(
   val loadedCount: Int = 0,
   val failedCount: Int = 0,
+  val missingUrlCount: Int = 0,
   val recentFailures: List<CoverLoadFailureRecord> = emptyList(),
 )
 
@@ -153,13 +164,15 @@ internal data class PreviewBitmapLoadResult(
 
 /**
  * Lightweight in-memory tracker for carousel cover loading results so NetworkDiagnosticsDialog
- * and failed placeholder cards can report exact failure reasons (HTTP 403/404, SSL, timeout, format, content://).
+ * and failed placeholder cards can report exact failure reasons (HTTP 403/404, SSL, timeout, format,
+ * content://, or missing poster URL in TV provider).
  */
 internal object CoverLoadDiagnostics {
   private const val MAX_FAILURE_RECORDS = 16
   private val lock = Any()
   private val successUrls = LinkedHashSet<String>()
   private val failuresByUrl = LinkedHashMap<String, CoverLoadFailureRecord>()
+  private val missingUrlByKey = LinkedHashMap<String, CoverLoadFailureRecord>()
 
   private val _snapshot = MutableStateFlow(CoverDiagnosticsSnapshot())
   val snapshot: StateFlow<CoverDiagnosticsSnapshot> = _snapshot.asStateFlow()
@@ -173,18 +186,26 @@ internal object CoverLoadDiagnostics {
   }
 
   private fun publishLocked() {
+    val combined =
+      (missingUrlByKey.values.toList() + failuresByUrl.values.toList())
+        .reversed()
+        .take(MAX_FAILURE_RECORDS)
     _snapshot.value =
       CoverDiagnosticsSnapshot(
         loadedCount = successUrls.size,
         failedCount = failuresByUrl.size,
-        recentFailures = failuresByUrl.values.toList().reversed().take(MAX_FAILURE_RECORDS),
+        missingUrlCount = missingUrlByKey.size,
+        recentFailures = combined,
       )
   }
 
-  fun recordSuccess(url: String) {
+  fun recordSuccess(url: String, itemKey: String? = null) {
     if (url.isBlank()) return
     synchronized(lock) {
       failuresByUrl.remove(url)
+      if (!itemKey.isNullOrBlank()) {
+        missingUrlByKey.remove(itemKey)
+      }
       if (successUrls.size > 160 && !successUrls.contains(url)) {
         val it = successUrls.iterator()
         if (it.hasNext()) {
@@ -220,10 +241,33 @@ internal object CoverLoadDiagnostics {
     }
   }
 
+  fun recordMissingUrl(itemKey: String, sourceLabel: String, title: String, reason: String) {
+    if (itemKey.isBlank() || reason.isBlank()) return
+    synchronized(lock) {
+      missingUrlByKey.remove(itemKey)
+      missingUrlByKey[itemKey] =
+        CoverLoadFailureRecord(
+          url = itemKey,
+          host = sourceLabel.ifBlank { "База ТВ" },
+          title = title.ifBlank { "Без названия" },
+          reason = reason,
+        )
+      while (missingUrlByKey.size > MAX_FAILURE_RECORDS) {
+        val it = missingUrlByKey.iterator()
+        if (it.hasNext()) {
+          it.next()
+          it.remove()
+        }
+      }
+      publishLocked()
+    }
+  }
+
   fun clear() {
     synchronized(lock) {
       successUrls.clear()
       failuresByUrl.clear()
+      missingUrlByKey.clear()
       publishLocked()
     }
   }
@@ -594,6 +638,217 @@ object ViturImageLoader {
     diskCacheOnly: Boolean = false,
   ): ImageBitmap? =
     loadPreviewImageBitmapWithDiagnostics(context, url, diskCacheOnly = diskCacheOnly).bitmap
+
+  private const val RESOLVED_COVERS_PREFS = "vitur_resolved_covers_v1"
+  private const val MAX_HTML_PROBE_BYTES = 240 * 1024
+  private const val MAX_CACHED_RESOLVED_COVERS = 150
+  private val fallbackResolveSemaphore = Semaphore(2)
+  private val resolvedCoverUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+  @Volatile private var resolvedPrefsLoaded = false
+
+  private val iviWatchUrlRegex =
+    Regex("""https?://(?:www\.)?ivi\.ru/watch/[^\s"'#&]+""", RegexOption.IGNORE_CASE)
+  private val iviNumericIdRegexes =
+    listOf(
+      Regex("""watch/(\d{4,})""", RegexOption.IGNORE_CASE),
+      Regex("""(?:content_id|item_id|video_id|film_id|show_id|id)=(\d{4,})""", RegexOption.IGNORE_CASE),
+      Regex("""ivi://[^\s"'#?]*?/(\d{4,})(?:[/?#]|$)""", RegexOption.IGNORE_CASE),
+    )
+  private val ogImageRegexes =
+    listOf(
+      Regex("""<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+      Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image)["']""", RegexOption.IGNORE_CASE),
+      Regex("""itemprop=["']thumbnailUrl["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+      Regex(""""image"\s*:\s*"(https?:\\?/\\?/[^"]+)""""),
+      Regex("""(https?://thumbs\.dfs\.ivi\.ru/[^"'\s<>\\]+)""", RegexOption.IGNORE_CASE),
+    )
+
+  private fun ensureResolvedPrefsLoaded(context: Context) {
+    if (resolvedPrefsLoaded) return
+    synchronized(this) {
+      if (resolvedPrefsLoaded) return
+      resolvedPrefsLoaded = true
+      runCatching {
+        val prefs = context.applicationContext.getSharedPreferences(RESOLVED_COVERS_PREFS, Context.MODE_PRIVATE)
+        prefs.all.forEach { (k, v) ->
+          if (v is String && v.isNotBlank()) {
+            resolvedCoverUrlCache[k] = v
+          }
+        }
+      }
+    }
+  }
+
+  private fun persistResolvedCoverUrl(context: Context, key: String, url: String) {
+    resolvedCoverUrlCache[key] = url
+    runCatching {
+      val prefs = context.applicationContext.getSharedPreferences(RESOLVED_COVERS_PREFS, Context.MODE_PRIVATE)
+      val editor = prefs.edit()
+      if (prefs.all.size >= MAX_CACHED_RESOLVED_COVERS) {
+        val keysToDrop = prefs.all.keys.take(30)
+        keysToDrop.forEach { editor.remove(it) }
+      }
+      editor.putString(key, url).apply()
+    }
+  }
+
+  internal fun isIviPreview(preview: PreviewItem): Boolean {
+    val pkg = preview.targetPackage.orEmpty().lowercase()
+    val intent = preview.intentUri.orEmpty().lowercase()
+    return pkg.contains("ivi") || intent.contains("ivi.ru") || intent.contains("ivi://") || intent.contains("ru.ivi.")
+  }
+
+  internal fun extractIviWatchUrl(preview: PreviewItem): String? {
+    val rawIntent = preview.intentUri?.trim().orEmpty()
+    if (rawIntent.isEmpty()) return null
+    val decoded = runCatching { Uri.decode(rawIntent) }.getOrDefault(rawIntent)
+    for (candidate in listOf(rawIntent, decoded)) {
+      val direct = iviWatchUrlRegex.find(candidate)?.value
+      if (!direct.isNullOrBlank()) return direct
+      if (isIviPreview(preview)) {
+        for (regex in iviNumericIdRegexes) {
+          val id = regex.find(candidate)?.groupValues?.getOrNull(1)
+          if (!id.isNullOrBlank()) {
+            return "https://www.ivi.ru/watch/$id"
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  private fun extractOgImageFromHtml(html: String): String? {
+    for (regex in ogImageRegexes) {
+      val raw = regex.find(html)?.groupValues?.getOrNull(1)?.replace("\\/", "/") ?: continue
+      val normalized = normalizePreviewImageUrl(raw)
+      if (!normalized.isNullOrBlank() && !normalized.lowercase().contains("favicon")) {
+        return normalized
+      }
+    }
+    return null
+  }
+
+  private fun fetchIviWatchPageCover(watchUrl: String): String? {
+    val req =
+      Request.Builder()
+        .url(watchUrl)
+        .header("User-Agent", DEFAULT_USER_AGENT)
+        .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+        .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.5")
+        .build()
+    return runCatching {
+      getBareHttpClient().newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        val stream = resp.body?.byteStream() ?: return@use null
+        val buf = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(8 * 1024)
+        var total = 0
+        while (total < MAX_HTML_PROBE_BYTES) {
+          val read = stream.read(chunk, 0, minOf(chunk.size, MAX_HTML_PROBE_BYTES - total))
+          if (read <= 0) break
+          buf.write(chunk, 0, read)
+          total += read
+        }
+        val html = buf.toString(Charsets.UTF_8.name())
+        extractOgImageFromHtml(html)
+      }
+    }.getOrNull()
+  }
+
+  private fun normalizeShortTitle(raw: String): String =
+    raw
+      .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
+      .lowercase()
+      .replace('ё', 'е')
+      .replace(Regex("""[^a-zа-я0-9]+"""), " ")
+      .trim()
+
+  private fun fetchItunesPosterFallback(title: String): String? {
+    val cleanTitle =
+      title
+        .substringBefore(" • ")
+        .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
+        .trim()
+    if (cleanTitle.length < 2) return null
+    val encoded = runCatching { java.net.URLEncoder.encode(cleanTitle, "UTF-8") }.getOrNull() ?: return null
+    val req =
+      Request.Builder()
+        .url("https://itunes.apple.com/search?term=$encoded&country=ru&media=all&limit=5")
+        .header("User-Agent", DEFAULT_USER_AGENT)
+        .build()
+    return runCatching {
+      getBareHttpClient().newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        val body = resp.body?.string() ?: return@use null
+        val results = org.json.JSONObject(body).optJSONArray("results") ?: return@use null
+        val targetNorm = normalizeShortTitle(cleanTitle)
+        if (targetNorm.length < 2) return@use null
+        for (i in 0 until results.length()) {
+          val obj = results.optJSONObject(i) ?: continue
+          val track = obj.optString("trackName").ifBlank { obj.optString("collectionName") }
+          val candNorm = normalizeShortTitle(track)
+          val matched =
+            candNorm == targetNorm ||
+              (targetNorm.length >= 5 && (candNorm.startsWith("$targetNorm ") || targetNorm.startsWith("$candNorm ")))
+          if (!matched) continue
+          val art = obj.optString("artworkUrl100").ifBlank { obj.optString("artworkUrl60") }
+          if (art.isNotBlank()) {
+            return@use normalizePreviewImageUrl(
+              art.replace("100x100bb", "600x600bb").replace("60x60bb", "600x600bb")
+            )
+          }
+        }
+        null
+      }
+    }.getOrNull()
+  }
+
+  internal suspend fun resolveMissingCoverUrlForPreview(
+    context: Context,
+    preview: PreviewItem,
+  ): String? {
+    val isActionTip = preview.intentUri?.startsWith("vitur://", ignoreCase = true) == true
+    if (isActionTip || preview.title.isBlank()) return null
+    val cacheKey = "${preview.id}|${preview.intentUri.orEmpty()}"
+    ensureResolvedPrefsLoaded(context)
+    resolvedCoverUrlCache[cacheKey]?.let { cached ->
+      return cached.takeIf { it.isNotBlank() }
+    }
+    return withContext(Dispatchers.IO) {
+      resolvedCoverUrlCache[cacheKey]?.let { cached ->
+        return@withContext cached.takeIf { it.isNotBlank() }
+      }
+      fallbackResolveSemaphore.withPermit {
+        resolvedCoverUrlCache[cacheKey]?.let { cached ->
+          return@withPermit cached.takeIf { it.isNotBlank() }
+        }
+        val fromIvi =
+          extractIviWatchUrl(preview)?.let { watchUrl ->
+            fetchIviWatchPageCover(watchUrl)
+          }
+        val resolved = fromIvi ?: fetchItunesPosterFallback(preview.title)
+        if (!resolved.isNullOrBlank()) {
+          persistResolvedCoverUrl(context, cacheKey, resolved)
+          resolved
+        } else {
+          // Negative-cache for this app session so scrolling doesn't re-hit the network repeatedly
+          resolvedCoverUrlCache[cacheKey] = ""
+          null
+        }
+      }
+    }
+  }
+
+  internal fun describeMissingSource(preview: PreviewItem): String {
+    val pkg = preview.targetPackage.orEmpty().lowercase()
+    val scheme = runCatching { preview.intentUri?.let { Uri.parse(it).scheme } }.getOrNull().orEmpty()
+    return when {
+      pkg.contains("ivi") || scheme.equals("ivi", ignoreCase = true) -> "IVI (база ТВ)"
+      pkg.isNotBlank() -> pkg
+      scheme.isNotBlank() -> "$scheme://"
+      else -> "База ТВ"
+    }
+  }
 
   internal suspend fun preloadSinglePreviewImage(
     context: Context,
@@ -1320,14 +1575,41 @@ fun PreviewCardBackdrop(
   val colors = ViturTheme.colors
   val normalizedPrimary = remember(preview.imageUrl) { normalizePreviewImageUrl(preview.imageUrl) }
   val normalizedFallback = remember(preview.fallbackImageUrl) { normalizePreviewImageUrl(preview.fallbackImageUrl) }
+  val isActionTip = preview.intentUri?.startsWith("vitur://", ignoreCase = true) == true
+  val hasDirectUrl = !normalizedPrimary.isNullOrBlank() || !normalizedFallback.isNullOrBlank()
+  var resolvedExtraUrl by remember(preview.id, normalizedPrimary, normalizedFallback) { mutableStateOf<String?>(null) }
+  var extraLookupDone by remember(preview.id, normalizedPrimary, normalizedFallback) { mutableStateOf(hasDirectUrl || isActionTip) }
   var triedHttpsUpgrade by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
   var useFallback by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
   var allFailed by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
   var failureReason by remember(preview.id, normalizedPrimary) { mutableStateOf<String?>(null) }
 
+  LaunchedEffect(preview.id, hasDirectUrl, isActionTip, deferNetworkLoad, forcePlaceholder) {
+    if (hasDirectUrl || isActionTip || deferNetworkLoad || forcePlaceholder || extraLookupDone) return@LaunchedEffect
+    if (loadDelayMs > 0L) {
+      delay(loadDelayMs)
+    }
+    val foundUrl = ViturImageLoader.resolveMissingCoverUrlForPreview(context, preview)
+    resolvedExtraUrl = foundUrl
+    if (foundUrl.isNullOrBlank()) {
+      val missingLabel =
+        if (ViturImageLoader.isIviPreview(preview)) "Нет ссылки (IVI)"
+        else "Нет ссылки"
+      failureReason = missingLabel
+      CoverLoadDiagnostics.recordMissingUrl(
+        itemKey = "${preview.id}|${preview.title}",
+        sourceLabel = ViturImageLoader.describeMissingSource(preview),
+        title = preview.title,
+        reason = missingLabel,
+      )
+    }
+    extraLookupDone = true
+  }
+
   val activeUrl =
     when {
       allFailed -> null
+      !resolvedExtraUrl.isNullOrBlank() -> resolvedExtraUrl
       useFallback -> normalizedFallback
       triedHttpsUpgrade && normalizedPrimary?.startsWith("http://", ignoreCase = true) == true ->
         "https://" + normalizedPrimary.substring(7)
@@ -1366,6 +1648,7 @@ fun PreviewCardBackdrop(
       )
     if (res.bitmap != null) {
       failureReason = null
+      CoverLoadDiagnostics.recordSuccess(activeUrl, itemKey = "${preview.id}|${preview.title}")
       value = res.bitmap
     } else {
       val cur = activeUrl
@@ -1381,6 +1664,7 @@ fun PreviewCardBackdrop(
   }
 
   val resolvedBitmap = cachedImageBitmap ?: asyncLoadedBitmap
+  val isResolvingMissingUrl = activeUrl == null && !extraLookupDone && !deferNetworkLoad && !forcePlaceholder
 
   val fallbackBrush =
     remember(preview.accentStartHex, preview.accentEndHex, colors.cardGradientStart, colors.cardGradientEnd) {
@@ -1404,7 +1688,7 @@ fun PreviewCardBackdrop(
         filterQuality = FilterQuality.Low,
         modifier = Modifier.fillMaxSize(),
       )
-    } else if (activeUrl != null) {
+    } else if (activeUrl != null || isResolvingMissingUrl) {
       // Clean silent card gradient while settling or loading off-thread
       Box(modifier = Modifier.fillMaxSize().background(fallbackBrush))
     } else {
@@ -1444,10 +1728,10 @@ fun PreviewCardBackdrop(
         tint = Color.White.copy(alpha = 0.22f),
         modifier = Modifier.align(Alignment.Center).size(38.dp),
       )
-      if (allFailed && !failureReason.isNullOrBlank()) {
+      if (!failureReason.isNullOrBlank()) {
         Text(
           text = failureReason.orEmpty(),
-          color = Color(0xFFFCA5A5),
+          color = if (allFailed) Color(0xFFFCA5A5) else Color(0xFFFDE68A),
           style = MaterialTheme.typography.labelSmall,
           fontSize = 10.sp,
           fontWeight = FontWeight.SemiBold,

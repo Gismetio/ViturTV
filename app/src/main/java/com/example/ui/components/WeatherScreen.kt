@@ -100,8 +100,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -579,16 +582,16 @@ fun WeatherScreen(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          WeatherOutlinedText(
             text = "Погода • ${weather.city}",
             style = MaterialTheme.typography.headlineMedium,
             color = colors.textPrimary,
             fontWeight = FontWeight.Bold,
+            strokeWidth = 2.6.dp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
           )
-          Text(
+          WeatherOutlinedText(
             text =
               when {
                 newYearMode -> "Новогодний режим • Праздничный снегопад"
@@ -597,9 +600,10 @@ fun WeatherScreen(
                 else -> "Расширенный прогноз на 7 дней"
               },
             style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary,
+            color = Color.White.copy(alpha = 0.94f),
+            fontWeight = FontWeight.Medium,
+            strokeWidth = 2.1.dp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
           )
         }
 
@@ -939,17 +943,19 @@ fun WeatherScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                Text(
+                WeatherOutlinedText(
                   text = "Погода сегодня по часам",
                   style = MaterialTheme.typography.titleMedium,
                   color = colors.textPrimary,
                   fontWeight = FontWeight.Bold,
+                  strokeWidth = 2.2.dp,
+                  maxLines = 1,
                 )
                 Row(
                   modifier =
                     Modifier.clip(RoundedCornerShape(50))
-                      .background(Color.White.copy(alpha = 0.08f))
-                      .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(50))
+                      .background(Color(0xB309101C))
+                      .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(50))
                       .clickable { switchToPage(1, focusContent = true) }
                       .padding(horizontal = 10.dp, vertical = 4.dp),
                   verticalAlignment = Alignment.CenterVertically,
@@ -1021,15 +1027,15 @@ fun WeatherScreen(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text(
+              WeatherOutlinedText(
                 text =
                   if (selectedRangeDays == 3) "Прогноз на 3 дня"
                   else "Подробный прогноз на 7 дней",
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.textPrimary,
                 fontWeight = FontWeight.Bold,
+                strokeWidth = 2.4.dp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
               )
 
               Row(
@@ -1139,14 +1145,14 @@ private fun WeatherVerticalPageIndicator(
     modifier = modifier,
     contentAlignment = Alignment.CenterEnd,
   ) {
-    // Slim visual capsule pinned flush right
+    // Slim visual capsule pinned flush right with clear dark backdrop and crisp outline
     Column(
       modifier =
         Modifier.clip(containerShape)
-          .background(Color.White.copy(alpha = 0.08f))
-          .border(1.dp, Color.White.copy(alpha = 0.14f), containerShape)
-          .padding(horizontal = 4.dp, vertical = 7.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+          .background(Color(0xC7080D18))
+          .border(1.2.dp, Color.White.copy(alpha = 0.42f), containerShape)
+          .padding(horizontal = 6.dp, vertical = 9.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       repeat(pageCount) { index ->
@@ -1154,13 +1160,20 @@ private fun WeatherVerticalPageIndicator(
         val dotColor by
           animateColorAsState(
             targetValue =
-              if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
+              if (isActive) Color(0xFF22C55E) else Color.White.copy(alpha = 0.34f),
             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
             label = "weather_page_dot_color_$index",
           )
+        val dotBorderColor by
+          animateColorAsState(
+            targetValue =
+              if (isActive) Color(0xFFBBF7D0) else Color.White.copy(alpha = 0.86f),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "weather_page_dot_border_$index",
+          )
         val dotSize by
           animateDpAsState(
-            targetValue = if (isActive) 8.dp else 5.dp,
+            targetValue = if (isActive) 10.dp else 8.dp,
             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
             label = "weather_page_dot_size_$index",
           )
@@ -1169,12 +1182,10 @@ private fun WeatherVerticalPageIndicator(
             Modifier.size(dotSize)
               .clip(CircleShape)
               .background(dotColor)
-              .then(
-                if (isActive) {
-                  Modifier.border(1.dp, Color(0xFF86EFAC).copy(alpha = 0.85f), CircleShape)
-                } else {
-                  Modifier
-                }
+              .border(
+                width = if (isActive) 1.4.dp else 1.2.dp,
+                color = dotBorderColor,
+                shape = CircleShape,
               )
         )
       }
@@ -1197,6 +1208,44 @@ private fun WeatherVerticalPageIndicator(
         )
       }
     }
+  }
+}
+
+@Composable
+private fun WeatherOutlinedText(
+  text: String,
+  style: TextStyle,
+  color: Color,
+  modifier: Modifier = Modifier,
+  fontWeight: FontWeight? = null,
+  strokeWidth: Dp = 2.2.dp,
+  outlineColor: Color = Color(0xDE040812),
+  maxLines: Int = 1,
+) {
+  val strokeWidthPx = with(LocalDensity.current) { strokeWidth.toPx() }
+  val outlineShadow = remember { Shadow(color = Color(0xA6000000), offset = Offset(0f, 1.5f), blurRadius = 5f) }
+  val resolvedFontWeight = fontWeight ?: style.fontWeight
+  Box(modifier = modifier) {
+    Text(
+      text = text,
+      style =
+        style.copy(
+          drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round, cap = StrokeCap.Round),
+          shadow = outlineShadow,
+        ),
+      color = outlineColor,
+      fontWeight = resolvedFontWeight,
+      maxLines = maxLines,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = text,
+      style = style,
+      color = color,
+      fontWeight = resolvedFontWeight,
+      maxLines = maxLines,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 

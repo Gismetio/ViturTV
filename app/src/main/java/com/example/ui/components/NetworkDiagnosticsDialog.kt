@@ -434,7 +434,7 @@ fun NetworkDiagnosticsDialog(
 
         // Carousel covers diagnostics section
         val coverStats by CoverLoadDiagnostics.snapshot.collectAsStateWithLifecycle()
-        if (coverStats.loadedCount > 0 || coverStats.failedCount > 0) {
+        if (coverStats.loadedCount > 0 || coverStats.failedCount > 0 || coverStats.missingUrlCount > 0) {
           HorizontalDivider(color = borderColor.copy(alpha = 0.6f))
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -448,7 +448,9 @@ fun NetworkDiagnosticsDialog(
               Icon(
                 imageVector = Icons.Rounded.BrokenImage,
                 contentDescription = "Обложки карусели",
-                tint = if (coverStats.failedCount > 0) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                tint =
+                  if (coverStats.failedCount > 0 || coverStats.missingUrlCount > 0) Color(0xFFFBBF24)
+                  else Color(0xFF4ADE80),
                 modifier = Modifier.size(18.dp),
               )
               Text(
@@ -459,7 +461,14 @@ fun NetworkDiagnosticsDialog(
               )
             }
             Text(
-              text = "Загружено: ${coverStats.loadedCount} • Ошибок: ${coverStats.failedCount}",
+              text =
+                buildString {
+                  append("Загружено: ${coverStats.loadedCount}")
+                  append(" • Ошибок: ${coverStats.failedCount}")
+                  if (coverStats.missingUrlCount > 0) {
+                    append(" • Без ссылки: ${coverStats.missingUrlCount}")
+                  }
+                },
               color = colors.textSecondary,
               style = MaterialTheme.typography.labelMedium,
             )

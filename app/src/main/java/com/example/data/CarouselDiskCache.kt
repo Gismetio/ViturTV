@@ -250,7 +250,7 @@ class CarouselDiskCache(private val context: Context) {
   }
 
   companion object {
-    private const val SCHEMA_VERSION: Int = 3
+    private const val SCHEMA_VERSION: Int = 4
     const val MAX_UNUSED_AGE_MS: Long = 2L * 24L * 60L * 60L * 1000L
     private const val TOUCH_UPDATE_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L
   }

@@ -1058,6 +1058,7 @@ class TvAppRepository(private val context: Context) {
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI)
           val thumbIdx =
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_THUMBNAIL_URI)
+          val logoIdx = cursor.getColumnIndex("logo_uri")
           val vidIdx =
             cursor.getColumnIndex(TvContract.WatchNextPrograms.COLUMN_PREVIEW_VIDEO_URI)
           val intentIdx =
@@ -1106,10 +1107,17 @@ class TvAppRepository(private val context: Context) {
             val ytId = videoYtId ?: extractYouTubeVideoId(intentUri) ?: extractYouTubeVideoId(posterUri)
             if (intentUri.isNullOrBlank() && video.isNullOrBlank() && ytId.isNullOrBlank()) continue
 
+            val extraArtUri =
+              if (posterUri.isNullOrBlank() && thumbUri.isNullOrBlank()) {
+                extractExtraArtworkUrlFromCursor(cursor, logoIdx)
+              } else {
+                null
+              }
             val primaryArt =
               posterUri?.takeIf { it.isNotBlank() }
                 ?: ytId?.let { "https://i.ytimg.com/vi/$it/hq720.jpg" }
                 ?: thumbUri
+                ?: extraArtUri
             val fallbackArt =
               thumbUri?.takeIf { it.isNotBlank() && it != primaryArt }
                 ?: ytId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
@@ -1214,6 +1222,7 @@ class TvAppRepository(private val context: Context) {
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI)
             val thumbIdx =
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI)
+            val logoIdx = cursor.getColumnIndex("logo_uri")
             val vidIdx =
               cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_PREVIEW_VIDEO_URI)
             val intentIdx =
@@ -1280,10 +1289,17 @@ class TvAppRepository(private val context: Context) {
               val ytId = videoYtId ?: extractYouTubeVideoId(intentUri) ?: extractYouTubeVideoId(posterUri)
               if (intentUri.isNullOrBlank() && video.isNullOrBlank() && ytId.isNullOrBlank()) continue
 
+              val extraArtUri =
+                if (posterUri.isNullOrBlank() && thumbUri.isNullOrBlank()) {
+                  extractExtraArtworkUrlFromCursor(cursor, logoIdx)
+                } else {
+                  null
+                }
               val primaryArt =
                 posterUri?.takeIf { it.isNotBlank() }
                   ?: ytId?.let { "https://i.ytimg.com/vi/$it/hq720.jpg" }
                   ?: thumbUri
+                  ?: extraArtUri
               val fallbackArt =
                 thumbUri?.takeIf { it.isNotBlank() && it != primaryArt }
                   ?: ytId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
@@ -1341,6 +1357,7 @@ class TvAppRepository(private val context: Context) {
     val descIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_SHORT_DESCRIPTION)
     val posterIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI)
     val thumbIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_THUMBNAIL_URI)
+    val logoIdx = cursor.getColumnIndex("logo_uri")
     val vidIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_PREVIEW_VIDEO_URI)
     val intentIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_INTENT_URI)
     val authorIdx = cursor.getColumnIndex(TvContract.PreviewPrograms.COLUMN_AUTHOR)
@@ -1375,10 +1392,17 @@ class TvAppRepository(private val context: Context) {
       val ytId = videoYtId ?: extractYouTubeVideoId(intentUri) ?: extractYouTubeVideoId(posterUri)
       if (intentUri.isNullOrBlank() && video.isNullOrBlank() && ytId.isNullOrBlank()) continue
 
+      val extraArtUri =
+        if (posterUri.isNullOrBlank() && thumbUri.isNullOrBlank()) {
+          extractExtraArtworkUrlFromCursor(cursor, logoIdx)
+        } else {
+          null
+        }
       val primaryArt =
         posterUri?.takeIf { it.isNotBlank() }
           ?: ytId?.let { "https://i.ytimg.com/vi/$it/hq720.jpg" }
           ?: thumbUri
+          ?: extraArtUri
       val fallbackArt =
         thumbUri?.takeIf { it.isNotBlank() && it != primaryArt }
           ?: ytId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
@@ -1405,6 +1429,91 @@ class TvAppRepository(private val context: Context) {
         )
       )
     }
+  }
+
+  private fun extractExtraArtworkUrlFromCursor(
+    cursor: android.database.Cursor,
+    logoIdx: Int,
+  ): String? {
+    if (logoIdx >= 0 && !cursor.isNull(logoIdx)) {
+      val normalized =
+        com.example.ui.components.normalizePreviewImageUrl(
+          runCatching { cursor.getString(logoIdx) }.getOrNull()
+        )
+      if (!normalized.isNullOrBlank()) return normalized
+    }
+
+    val skipColumns =
+      setOf(
+        "intent_uri",
+        "preview_video_uri",
+        "preview_audio_uri",
+        "title",
+        "short_description",
+        "long_description",
+        "author",
+        "package_name",
+        "content_id",
+        "genre",
+      )
+    val imageUrlRegex =
+      Regex(
+        """((?:https?:)?//[^\s"'<>]+|thumbs\.dfs\.ivi\.ru/[^\s"'<>]+|avatars\.mds\.yandex\.net/[^\s"'<>]+)""",
+        RegexOption.IGNORE_CASE,
+      )
+    val colCount = runCatching { cursor.columnCount }.getOrDefault(0)
+    for (i in 0 until colCount) {
+      if (runCatching { cursor.isNull(i) }.getOrDefault(true)) continue
+      val colName = runCatching { cursor.getColumnName(i)?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+      if (colName in skipColumns) continue
+      val colType = runCatching { cursor.getType(i) }.getOrDefault(android.database.Cursor.FIELD_TYPE_NULL)
+      val rawText =
+        when (colType) {
+          android.database.Cursor.FIELD_TYPE_STRING -> runCatching { cursor.getString(i) }.getOrNull()
+          android.database.Cursor.FIELD_TYPE_BLOB -> {
+            val bytes = runCatching { cursor.getBlob(i) }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty() && bytes.size <= 32_768) {
+              runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
+            } else {
+              null
+            }
+          }
+          else -> null
+        } ?: continue
+      if (rawText.length < 8) continue
+      val direct =
+        if (colName.contains("art") || colName.contains("thumb") || colName.contains("poster") || colName.contains("image") || colName.contains("cover") || colName.contains("logo")) {
+          com.example.ui.components.normalizePreviewImageUrl(rawText)
+        } else {
+          null
+        }
+      if (!direct.isNullOrBlank()) return direct
+      val match = imageUrlRegex.find(rawText)
+      if (match != null) {
+        val candidate = match.groupValues[1].trimEnd(')', ']', '}', ',', ';')
+        val lower = candidate.lowercase(Locale.ROOT)
+        val looksLikeImage =
+          lower.contains(".jpg") ||
+            lower.contains(".jpeg") ||
+            lower.contains(".png") ||
+            lower.contains(".webp") ||
+            lower.contains(".avif") ||
+            lower.contains("thumbs.dfs.ivi.ru") ||
+            lower.contains("avatars.mds.yandex.net") ||
+            lower.contains("ytimg.com") ||
+            lower.contains("image.tmdb.org") ||
+            lower.contains("poster") ||
+            lower.contains("thumb") ||
+            lower.contains("cover")
+        val looksLikeVideo =
+          lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".mpd")
+        if (looksLikeImage && !looksLikeVideo) {
+          val normalized = com.example.ui.components.normalizePreviewImageUrl(candidate)
+          if (!normalized.isNullOrBlank()) return normalized
+        }
+      }
+    }
+    return null
   }
 
   private fun matchesAppIdentifiers(
