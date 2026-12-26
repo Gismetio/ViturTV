@@ -1864,11 +1864,11 @@ fun InstalledAppTileArt(
           filterQuality = FilterQuality.Low,
           modifier =
             Modifier.fillMaxSize()
-              .padding(4.dp)
-              .clip(RoundedCornerShape(10.dp)),
+              .padding(4.dp),
         )
       }
       art != null -> {
+        val smallClip = remember { RoundedCornerShape(8.dp) }
         Row(
           modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
@@ -1881,7 +1881,7 @@ fun InstalledAppTileArt(
             filterQuality = FilterQuality.Low,
             modifier =
               Modifier.size(34.dp)
-                .clip(RoundedCornerShape(8.dp)),
+                .clip(smallClip),
           )
           Spacer(modifier = Modifier.width(7.dp))
           Text(

@@ -239,6 +239,21 @@ class TvAppRepository(private val context: Context) {
       ),
       KnownAppMetadata(
         titleOverride = null,
+        presetKey = "hdrezka",
+        candidatePackages =
+          listOf(
+            "com.hdrezka.app",
+            "com.hdrezka",
+            "org.hdrezka.app",
+            "com.rezka.tv",
+            "ru.hdrezka.tv",
+            "tv.hdrezka.app",
+            "com.falcone.hdrezka",
+          ),
+        category = "Фильмы и сериалы",
+      ),
+      KnownAppMetadata(
+        titleOverride = null,
         presetKey = "tv_bro",
         candidatePackages = listOf("com.phlox.tvwebbrowser"),
         category = "Браузер для ТВ",
@@ -381,6 +396,11 @@ class TvAppRepository(private val context: Context) {
         t.contains("кинопоиск") ||
         t.contains("kinopoisk") -> "kinopoisk"
       p.contains("lampa") || t.contains("lampa") -> "lampa"
+      p.contains("hdrezka") ||
+        p.contains("rezka") ||
+        t.contains("hdrezka") ||
+        t.contains("rezka") ||
+        t.contains("резка") -> "hdrezka"
       p.contains("lazycat") ||
         p.contains("lazymedia") ||
         p.endsWith(".lmd") ||
@@ -1902,13 +1922,7 @@ class TvAppRepository(private val context: Context) {
           }
 
         if (tvPool.isNotEmpty()) {
-          val isMovieCarouselApp =
-            app.presetKey == "lampa" ||
-              app.presetKey == "kinopoisk" ||
-              app.title.contains("кинопоиск", ignoreCase = true) ||
-              app.title.contains("kinopoisk", ignoreCase = true) ||
-              app.title.contains("lampa", ignoreCase = true) ||
-              app.title.contains("лампа", ignoreCase = true)
+          val isMovieCarouselApp = isMovieCarouselApp(app)
           val cachedAppliedPool = applyCachedTrailers(tvPool.distinctBy { it.id })
           val enrichedTvPool =
             if (isMovieCarouselApp && showTrailers) {
@@ -1937,7 +1951,8 @@ class TvAppRepository(private val context: Context) {
         val liveFeed =
           when (app.presetKey) {
             "smarttube" -> fetchYouTubeRssPreviews(app, effectiveSourceId)
-            "lampa" -> fetchTopMoviesFeedPreviews(app, effectiveSourceId, showTrailers)
+            "lampa", "hdrezka", "kinopoisk" ->
+              fetchTopMoviesFeedPreviews(app, effectiveSourceId, showTrailers)
             "lazymedia" -> {
               val infoCard =
                 PreviewItem(
@@ -1960,8 +1975,12 @@ class TvAppRepository(private val context: Context) {
                 )
               listOf(infoCard) + fetchTopMoviesFeedPreviews(app, effectiveSourceId, showTrailers)
             }
-            "kinopoisk" -> fetchTopMoviesFeedPreviews(app, effectiveSourceId, showTrailers)
-            else -> emptyList()
+            else ->
+              if (isMovieCarouselApp(app)) {
+                fetchTopMoviesFeedPreviews(app, effectiveSourceId, showTrailers)
+              } else {
+                emptyList()
+              }
           }
 
         val hasLiveFeed = liveFeed.isNotEmpty()
@@ -2731,6 +2750,145 @@ class TvAppRepository(private val context: Context) {
       items
     }
 
+  internal fun isMovieCarouselApp(app: AppItem): Boolean =
+    app.presetKey == "lampa" ||
+      app.presetKey == "kinopoisk" ||
+      app.presetKey == "hdrezka" ||
+      app.title.contains("кинопоиск", ignoreCase = true) ||
+      app.title.contains("kinopoisk", ignoreCase = true) ||
+      app.title.contains("lampa", ignoreCase = true) ||
+      app.title.contains("лампа", ignoreCase = true) ||
+      app.title.contains("hdrezka", ignoreCase = true) ||
+      app.title.contains("rezka", ignoreCase = true) ||
+      app.title.contains("резка", ignoreCase = true) ||
+      app.packageName?.contains("hdrezka", ignoreCase = true) == true ||
+      app.packageName?.contains("rezka", ignoreCase = true) == true
+
+  private data class CuratedMovieHit(
+    val ruTitle: String,
+    val enTitle: String,
+    val genre: String,
+    val year: String,
+    val accentStartHex: Long = 0xFF172554,
+    val accentEndHex: Long = 0xFF0284C7,
+  )
+
+  private data class ItunesResolvedMovie(
+    val previewUrl: String?,
+    val artworkUrl: String?,
+    val hadHttpError: Boolean,
+  )
+
+  private suspend fun queryItunesMovieEntry(
+    term: String,
+    country: String,
+    yearHint: String?,
+  ): ItunesResolvedMovie {
+    val encoded = URLEncoder.encode(term, "UTF-8")
+    val langParam = if (country == "ru") "&lang=ru_ru" else ""
+    val url =
+      "https://itunes.apple.com/search?term=$encoded&country=$country&media=movie&entity=movie&limit=8$langParam"
+    return itunesSearchSemaphore.withPermit {
+      runCatching {
+        val req =
+          Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android TV) ViturTV/1.2")
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+          if (resp.code == 403 || resp.code == 429 || !resp.isSuccessful) {
+            return@use ItunesResolvedMovie(null, null, hadHttpError = true)
+          }
+          val body = resp.body?.string().orEmpty()
+          val results = JSONObject(body).optJSONArray("results")
+            ?: return@use ItunesResolvedMovie(null, null, hadHttpError = false)
+          var bestPreview: String? = null
+          var bestArtwork: String? = null
+          for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            val trackName = obj.optString("trackName").trim()
+            val censoredName = obj.optString("trackCensoredName").trim()
+            val matches =
+              (trackName.isNotEmpty() && isMovieTitleMatch(term, trackName)) ||
+                (censoredName.isNotEmpty() && isMovieTitleMatch(term, censoredName))
+            if (!matches) continue
+            val preview = obj.optString("previewUrl").trim().takeIf { it.isNotBlank() }
+            val rawArt = obj.optString("artworkUrl100").trim().takeIf { it.isNotBlank() }
+            val hdArt = rawArt?.replace(Regex("""\d+x\d+bb"""), "600x600bb")
+            val releaseDate = obj.optString("releaseDate").trim()
+            if (preview != null && !yearHint.isNullOrBlank() && releaseDate.startsWith(yearHint)) {
+              return@use ItunesResolvedMovie(preview, hdArt, hadHttpError = false)
+            }
+            if (bestPreview == null && preview != null) {
+              bestPreview = preview
+              bestArtwork = hdArt
+            } else if (bestArtwork == null && hdArt != null) {
+              bestArtwork = hdArt
+            }
+          }
+          ItunesResolvedMovie(bestPreview, bestArtwork, hadHttpError = false)
+        }
+      }.getOrElse {
+        ItunesResolvedMovie(null, null, hadHttpError = true)
+      }
+    }
+  }
+
+  private suspend fun fetchCuratedMoviePreviews(
+    app: AppItem,
+    sourceId: String,
+    showTrailers: Boolean,
+  ): List<PreviewItem> =
+    coroutineScope {
+      val ordered =
+        when (sourceId) {
+          PreviewSourceOption.ID_NEW -> CURATED_MOVIE_CATALOG_2025_2026.sortedByDescending { it.year }
+          PreviewSourceOption.ID_POPULAR -> CURATED_MOVIE_CATALOG_2025_2026
+          else -> CURATED_MOVIE_CATALOG_2025_2026.shuffled()
+        }.take(16)
+
+      ordered.mapIndexed { idx, hit ->
+        async(Dispatchers.IO) {
+          runCatching {
+            val ruEntry =
+              if (hit.ruTitle.any { it in '\u0400'..'\u04FF' }) {
+                queryItunesMovieEntry(hit.ruTitle, "ru", hit.year)
+              } else {
+                ItunesResolvedMovie(null, null, hadHttpError = false)
+              }
+            val usEntry =
+              if (ruEntry.previewUrl.isNullOrBlank() || ruEntry.artworkUrl.isNullOrBlank()) {
+                queryItunesMovieEntry(hit.enTitle, "us", hit.year)
+              } else {
+                ItunesResolvedMovie(null, null, hadHttpError = false)
+              }
+            val previewUrl = ruEntry.previewUrl ?: usEntry.previewUrl
+            val artworkUrl = ruEntry.artworkUrl ?: usEntry.artworkUrl
+            if (showTrailers && previewUrl.isNullOrBlank()) return@runCatching null
+            if (artworkUrl.isNullOrBlank()) return@runCatching null
+            PreviewItem(
+              id = "curated_${app.id}_${hit.year}_${idx}_${normalizeTitleForMatch(hit.enTitle).replace(' ', '_')}",
+              appId = app.id,
+              title = hit.ruTitle,
+              subtitle = "${hit.genre} • ${hit.year}",
+              badge = if (!previewUrl.isNullOrBlank()) "TRAILER" else "ХИТ ${hit.year}",
+              imageUrl = artworkUrl,
+              fallbackImageUrl = artworkUrl.replace("600x600bb", "300x300bb"),
+              videoUrl = if (showTrailers) previewUrl else null,
+              targetPackage = app.packageName,
+              accentStartHex = hit.accentStartHex,
+              accentEndHex = hit.accentEndHex,
+              artKind = when (idx % 3) {
+                0 -> PreviewArtKind.CINEMA_A
+                1 -> PreviewArtKind.CINEMA_B
+                else -> PreviewArtKind.CINEMA_C
+              },
+            )
+          }.getOrNull()
+        }
+      }.awaitAll().filterNotNull()
+    }
+
   private suspend fun fetchTopMoviesFeedPreviews(
     app: AppItem,
     sourceId: String,
@@ -2738,6 +2896,10 @@ class TvAppRepository(private val context: Context) {
   ): List<PreviewItem> =
     try {
       coroutineScope {
+        val curatedDeferred =
+          async(Dispatchers.IO) {
+            fetchCuratedMoviePreviews(app = app, sourceId = sourceId, showTrailers = showTrailers)
+          }
         val ruDeferred =
           async(Dispatchers.IO) {
             parseItunesMoviesFeed(
@@ -2757,17 +2919,19 @@ class TvAppRepository(private val context: Context) {
             )
           }
 
+        val curatedMovies = curatedDeferred.await()
         val ruMovies = ruDeferred.await()
         val usMovies = usDeferred.await()
 
         if (!showTrailers) {
-          val combined = (ruMovies + usMovies).distinctBy { normalizeTitleForMatch(it.title) }
+          val combined =
+            (curatedMovies + ruMovies + usMovies).distinctBy { normalizeTitleForMatch(it.title) }
           return@coroutineScope combined.distinctBy { it.id }.shuffled()
         }
 
         val enrichedRu =
           if (ruMovies.isNotEmpty()) {
-            enrichMovieTrailers(ruMovies.take(15))
+            enrichMovieTrailers(ruMovies.take(12))
           } else {
             emptyList()
           }
@@ -2778,26 +2942,32 @@ class TvAppRepository(private val context: Context) {
           if (directUs.isNotEmpty() || usMovies.isEmpty()) {
             directUs
           } else {
-            enrichMovieTrailers(usMovies.take(16)).filter { !it.videoUrl.isNullOrBlank() }
+            enrichMovieTrailers(usMovies.take(14)).filter { !it.videoUrl.isNullOrBlank() }
           }
 
-        val seenTitles = verifiedRu.map { normalizeTitleForMatch(it.title) }.toHashSet()
+        val seenTitles = HashSet<String>()
         val combined =
           buildList {
-            addAll(verifiedRu)
+            for (item in curatedMovies) {
+              val key = normalizeTitleForMatch(item.title)
+              if (seenTitles.add(key)) add(item)
+            }
+            for (ruItem in verifiedRu) {
+              if (size >= 28) break
+              val key = normalizeTitleForMatch(ruItem.title)
+              if (seenTitles.add(key)) add(ruItem)
+            }
             for (usItem in verifiedUs) {
-              if (size >= 25) break
+              if (size >= 30) break
               val key = normalizeTitleForMatch(usItem.title)
-              if (seenTitles.add(key)) {
-                add(usItem)
-              }
+              if (seenTitles.add(key)) add(usItem)
             }
           }
 
         if (combined.isNotEmpty()) {
           combined.distinctBy { it.id }.shuffled()
         } else {
-          ruMovies.ifEmpty { usMovies }.distinctBy { it.id }.shuffled()
+          curatedMovies.ifEmpty { ruMovies.ifEmpty { usMovies } }.distinctBy { it.id }.shuffled()
         }
       }
     } catch (ce: CancellationException) {
@@ -3372,5 +3542,34 @@ class TvAppRepository(private val context: Context) {
       Regex("""\s*\([^)]*(?:film|movie|series|miniseries|franchise|show|animated|TV)[^)]*\)\s*$""", RegexOption.IGNORE_CASE)
     val TRAILING_PARENS_REGEX = Regex("""\([^)]*\)\s*$""")
     val YEAR_HINT_REGEX = Regex("""\b(19\d\d|20\d\d)\b""")
+    // Curated 2025-2026 hits for Kinopoisk, Lampa & HDRezka TV.
+    // Video previews & high-res posters are resolved live from Apple iTunes Search API (no fake URLs).
+    val CURATED_MOVIE_CATALOG_2025_2026 =
+      listOf(
+        CuratedMovieHit("Проект «Конец света»", "Project Hail Mary", "Фантастика", "2026", 0xFF0C1F38, 0xFF0284C7),
+        CuratedMovieHit("Одиссея", "The Odyssey", "Приключения • Эпос", "2026", 0xFF1E293B, 0xFFB45309),
+        CuratedMovieHit("Марти Великолепный", "Marty Supreme", "Драма • Комедия", "2025", 0xFF2E1065, 0xFFDB2777),
+        CuratedMovieHit("Горничная", "The Housemaid", "Триллер", "2025", 0xFF18181B, 0xFF9F1239),
+        CuratedMovieHit("Пять ночей с Фредди 2", "Five Nights at Freddy's 2", "Ужасы • Триллер", "2025", 0xFF1E1B4B, 0xFF7C3AED),
+        CuratedMovieHit("Иллюзия обмана 3", "Now You See Me: Now You Don't", "Криминал • Триллер", "2025", 0xFF0F172A, 0xFF2563EB),
+        CuratedMovieHit("28 лет спустя", "28 Years Later", "Ужасы • Триллер", "2025", 0xFF1C1917, 0xFFDC2626),
+        CuratedMovieHit("Супермен", "Superman", "Фантастика • Экшен", "2025", 0xFF172554, 0xFFEF4444),
+        CuratedMovieHit("Фантастическая четвёрка: Первые шаги", "The Fantastic Four: First Steps", "Фантастика", "2025", 0xFF0C4A6E, 0xFF38BDF8),
+        CuratedMovieHit("Мир Юрского периода: Возрождение", "Jurassic World Rebirth", "Приключения • Экшен", "2025", 0xFF064E3B, 0xFF10B981),
+        CuratedMovieHit("Формула-1", "F1", "Драма • Спорт", "2025", 0xFF111827, 0xFFF59E0B),
+        CuratedMovieHit("Миссия невыполнима: Финальная расплата", "Mission: Impossible - The Final Reckoning", "Боевик", "2025", 0xFF0F172A, 0xFF0EA5E9),
+        CuratedMovieHit("Балерина", "Ballerina", "Боевик • Триллер", "2025", 0xFF1F2937, 0xFFE11D48),
+        CuratedMovieHit("Громовержцы*", "Thunderbolts*", "Экшен • Фантастика", "2025", 0xFF1E293B, 0xFFF97316),
+        CuratedMovieHit("Как приручить дракона", "How to Train Your Dragon", "Фэнтези • Семейный", "2025", 0xFF065F46, 0xFF0284C7),
+        CuratedMovieHit("Зверополис 2", "Zootopia 2", "Анимация • Комедия", "2025", 0xFF1D4ED8, 0xFFFACC15),
+        CuratedMovieHit("Аватар: Пламя и пепел", "Avatar: Fire and Ash", "Фантастика • Эпос", "2025", 0xFF082F49, 0xFFEA580C),
+        CuratedMovieHit("История игрушек 5", "Toy Story 5", "Анимация • Семейный", "2026", 0xFF1E3A8A, 0xFF22C55E),
+        CuratedMovieHit("Мстители: Доктор Дум", "Avengers: Doomsday", "Фантастика • Экшен", "2026", 0xFF052E16, 0xFF16A34A),
+        CuratedMovieHit("Майкл", "Michael", "Драма • Музыка", "2026", 0xFF18181B, 0xFFEAB308),
+        CuratedMovieHit("Кракен", "Кракен", "Фантастика • Экшен", "2025", 0xFF0F172A, 0xFF0D9488),
+        CuratedMovieHit("Батя 2. Дед", "Батя 2. Дед", "Комедия • Семейный", "2025", 0xFF431407, 0xFFF59E0B),
+        CuratedMovieHit("Август", "Август", "Триллер • Драма", "2025", 0xFF1C1917, 0xFF64748B),
+        CuratedMovieHit("Грешники", "Sinners", "Триллер • Ужасы", "2025", 0xFF450A0A, 0xFFD97706),
+      )
   }
 }

@@ -885,7 +885,7 @@ private fun AppLibraryCard(
           modifier =
             Modifier.weight(1f)
               .fillMaxWidth()
-              .clip(RoundedCornerShape(10.dp)),
+              .clip(AppArtShape),
         )
 
         Spacer(modifier = Modifier.height(5.dp))
@@ -905,12 +905,14 @@ private fun AppLibraryCard(
       val themeCardCorner = layoutTheme.cardCornerRadius
       val themeCardSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else themeCardCorner
 
-      NewYearSnowCap(
-        cornerRadius = themeCardCorner,
-        seed = app.id.hashCode(),
-        simplified = true,
-        modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
-      )
+      if (active) {
+        NewYearSnowCap(
+          cornerRadius = themeCardCorner,
+          seed = app.id.hashCode(),
+          simplified = true,
+          modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
+        )
+      }
 
       if (active) {
         FocusHighlightOverlay(

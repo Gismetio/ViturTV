@@ -5012,6 +5012,16 @@ fun FullscreenPreviewOverlay(
             .focusable()
       )
 
+      var isDecoderReady by remember(preview.id, preview.videoUrl, preview.youtubeVideoId) {
+        mutableStateOf(false)
+      }
+      LaunchedEffect(preview.id, preview.videoUrl, preview.youtubeVideoId) {
+        // Give any suppressed background camera/carousel MediaCodec time to release cleanly
+        // before spawning the fullscreen trailer decoder on Android TV SoCs.
+        delay(220L)
+        isDecoderReady = true
+      }
+
       Box(
         modifier =
           Modifier.fillMaxSize()
@@ -5023,14 +5033,16 @@ fun FullscreenPreviewOverlay(
               }
             }
       ) {
-        if (!preview.videoUrl.isNullOrBlank()) {
+        if (!isDecoderReady) {
+          PreviewCardBackdrop(preview = preview, modifier = Modifier.fillMaxSize())
+        } else if (!preview.videoUrl.isNullOrBlank()) {
           Media3VideoBox(
             videoUrl = preview.videoUrl,
             forceHlsMimeType = preview.videoUrl.contains(".m3u8", ignoreCase = true),
             muted = isMuted,
             autoPlay = true,
             loop = true,
-            useTextureView = true,
+            useTextureView = false,
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
             modifier = Modifier.fillMaxSize(),
           )

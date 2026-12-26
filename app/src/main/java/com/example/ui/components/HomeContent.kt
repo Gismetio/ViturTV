@@ -2438,7 +2438,8 @@ fun HomeDashboardContent(
                       suppressStream =
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
-                          state.isCameraFullscreen,
+                          state.isCameraFullscreen ||
+                          state.fullscreenPreview != null,
                       pauseStream = !showSpecialHeroNow,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
@@ -2503,7 +2504,8 @@ fun HomeDashboardContent(
                       suppressStream =
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
-                          state.isCameraFullscreen,
+                          state.isCameraFullscreen ||
+                          state.fullscreenPreview != null,
                       pauseStream = !showSpecialHeroNow,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
@@ -2579,7 +2581,8 @@ fun HomeDashboardContent(
                       suppressStream =
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
-                          state.isCameraFullscreen,
+                          state.isCameraFullscreen ||
+                          state.fullscreenPreview != null,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = enterCarouselTick,
                       restoreCarouselTick = restoreCarouselTick,

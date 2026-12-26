@@ -2281,7 +2281,8 @@ fun MacOsHomeContent(
                       suppressStream =
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
-                          state.isCameraFullscreen,
+                          state.isCameraFullscreen ||
+                          state.fullscreenPreview != null,
                       pauseStream = !showSpecialHeroNow,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
@@ -2342,7 +2343,8 @@ fun MacOsHomeContent(
                       suppressStream =
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
-                          state.isCameraFullscreen,
+                          state.isCameraFullscreen ||
+                          state.fullscreenPreview != null,
                       pauseStream = !showSpecialHeroNow,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
@@ -2414,7 +2416,8 @@ fun MacOsHomeContent(
                       suppressStream =
                         state.isCameraSelectionOpen ||
                           state.isCameraReorderOpen ||
-                          state.isCameraFullscreen,
+                          state.isCameraFullscreen ||
+                          state.fullscreenPreview != null,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = cameraEnterTick.intValue,
                       restoreCarouselTick = cameraRestoreTick.intValue,
@@ -3853,7 +3856,11 @@ fun PlayStatoonHomeContent(
             activeCameraIndex = state.activeCameraIndex,
             selectedCameraCount = state.selectedCameras.size,
             hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-            suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+            suppressStream =
+              state.isCameraSelectionOpen ||
+                state.isCameraReorderOpen ||
+                state.isCameraFullscreen ||
+                state.fullscreenPreview != null,
             isStreamDeferred = !state.isCameraStreamReady,
             enterCarouselTick = cameraEnterTick.intValue,
             restoreCarouselTick = cameraRestoreTick.intValue,
@@ -3927,7 +3934,11 @@ fun PlayStatoonHomeContent(
           activeCameraIndex = state.activeCameraIndex,
           selectedCameraCount = state.selectedCameras.size,
           hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-          suppressStream = state.isCameraSelectionOpen || state.isCameraReorderOpen || state.isCameraFullscreen,
+          suppressStream =
+            state.isCameraSelectionOpen ||
+              state.isCameraReorderOpen ||
+              state.isCameraFullscreen ||
+              state.fullscreenPreview != null,
           isStreamDeferred = !state.isCameraStreamReady,
           enterCarouselTick = cameraEnterTick.intValue,
           restoreCarouselTick = cameraRestoreTick.intValue,

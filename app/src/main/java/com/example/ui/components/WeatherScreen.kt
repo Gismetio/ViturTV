@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -781,7 +782,6 @@ fun WeatherScreen(
               modifier =
                 Modifier.fillMaxWidth()
                   .weight(1f)
-                  .clip(heroShape)
                   .background(heroGradient, heroShape)
                   .border(
                     width = 1.dp,
@@ -1230,31 +1230,20 @@ private fun WeatherOutlinedText(
   outlineColor: Color = Color(0xDE040812),
   maxLines: Int = 1,
 ) {
-  val strokeWidthPx = with(LocalDensity.current) { strokeWidth.toPx() }
-  val outlineShadow = remember { Shadow(color = Color(0xA6000000), offset = Offset(0f, 1.5f), blurRadius = 5f) }
+  val textShadow =
+    remember(outlineColor) {
+      Shadow(color = outlineColor, offset = Offset(0f, 1.5f), blurRadius = 3f)
+    }
   val resolvedFontWeight = fontWeight ?: style.fontWeight
-  Box(modifier = modifier) {
-    Text(
-      text = text,
-      style =
-        style.copy(
-          drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round, cap = StrokeCap.Round),
-          shadow = outlineShadow,
-        ),
-      color = outlineColor,
-      fontWeight = resolvedFontWeight,
-      maxLines = maxLines,
-      overflow = TextOverflow.Ellipsis,
-    )
-    Text(
-      text = text,
-      style = style,
-      color = color,
-      fontWeight = resolvedFontWeight,
-      maxLines = maxLines,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
+  Text(
+    text = text,
+    style = style.copy(shadow = textShadow),
+    color = color,
+    fontWeight = resolvedFontWeight,
+    maxLines = maxLines,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+  )
 }
 
 @Composable
@@ -2810,10 +2799,11 @@ fun WeatherAnimatedOverlay(
   var timeSec by remember { mutableFloatStateOf(0f) }
 
   val context = LocalContext.current
-  val isHighRes4K =
+  val isTvPerfProfile =
     remember(context) {
       val dm = context.resources.displayMetrics
-      dm.widthPixels >= 2560 || dm.heightPixels >= 1440
+      // 4K Android TVs commonly report 1920x1080 logical displayMetrics; treat >=1280px as TV profile
+      dm.widthPixels >= 1280 || dm.heightPixels >= 720
     }
 
   val rainSheenBrush =
@@ -2833,17 +2823,18 @@ fun WeatherAnimatedOverlay(
       )
     }
 
-  LaunchedEffect(effect, isHighRes4K, animationsEnabled) {
+  LaunchedEffect(effect, isTvPerfProfile, animationsEnabled) {
     if (!animationsEnabled) return@LaunchedEffect
+    // Yield initial tab-transition frames so opening Weather hits solid 60 FPS immediately
+    delay(220L)
     var lastNanos = 0L
     var lastEmitNanos = 0L
-    // Lower frame rate for slow ambient weather saves massive 4K GPU fill-rate on 65" TVs
     val minFrameStepNanos =
       when (effect) {
         WeatherEffectType.CLOUDS, WeatherEffectType.FOG, WeatherEffectType.SUNNY ->
-          if (isHighRes4K) 62_000_000L else 48_000_000L // ~16 FPS on 4K, ~20 FPS on HD
+          if (isTvPerfProfile) 62_000_000L else 48_000_000L // ~16 FPS on TV, ~20 FPS on mobile
         WeatherEffectType.SNOW, WeatherEffectType.RAIN, WeatherEffectType.THUNDERSTORM ->
-          if (isHighRes4K) 41_666_666L else 33_333_333L // ~24 FPS on 4K, 30 FPS on HD
+          if (isTvPerfProfile) 45_000_000L else 33_333_333L // ~22 FPS on TV, 30 FPS on mobile
       }
     while (isActive) {
       withFrameNanos { now ->
@@ -2900,15 +2891,16 @@ fun WeatherAnimatedOverlay(
     val height = size.height
     if (width <= 0f || height <= 0f) return@Canvas
 
-    val resScale = (width / 1280f).coerceIn(0.85f, 1.85f)
+    val resScale = (width / 1280f).coerceIn(0.85f, 1.65f)
     val isBannerCard = height < width * 0.45f
     val verticalSpeedMult = if (isBannerCard) 2.2f else 1f
     val rainLengthMult = if (isBannerCard) 0.72f else 1f
+    clipRect(left = 4f, top = 4f, right = (width - 4f).coerceAtLeast(4f), bottom = (height - 4f).coerceAtLeast(4f)) {
     when (effect) {
       WeatherEffectType.SNOW -> {
         val windDrift = timeSec * 0.012f
-        val maxFlakes = if (isHighRes4K) 20 else particles.snowflakes.size
-        val step = if (isHighRes4K) 2 else 1
+        val maxFlakes = if (isTvPerfProfile) 18 else particles.snowflakes.size
+        val step = if (isTvPerfProfile) 2 else 1
         var drawn = 0
         var idx = 0
         while (idx < particles.snowflakes.size && drawn < maxFlakes) {
@@ -2917,9 +2909,7 @@ fun WeatherAnimatedOverlay(
           drawn++
           val y = ((timeSec * flake.speed * verticalSpeedMult + flake.seed) % 1.18f - 0.09f) * height
           val sway =
-            (sin((timeSec * flake.swayFreq + flake.seed).toDouble()).toFloat() * 0.72f +
-              cos((timeSec * flake.swayFreq * 0.48f + flake.seed * 1.7f).toDouble()).toFloat() * 0.28f) *
-              flake.swayAmp * resScale
+            sin((timeSec * flake.swayFreq + flake.seed).toDouble()).toFloat() * flake.swayAmp * resScale
           val xRatioWrapped = ((flake.initialX + windDrift + flake.seed * 0.01f) % 1.08f + 1.08f) % 1.08f - 0.04f
           val x = xRatioWrapped * width + sway
           val drawSize = (flake.sizePx * resScale).roundToInt().coerceAtLeast(4)
@@ -2929,16 +2919,14 @@ fun WeatherAnimatedOverlay(
               2 -> particles.snowflakeFluffy
               else -> particles.snowflakeBokeh
             }
-          val twinkle =
-            0.84f + 0.16f * sin((timeSec * 2.2f + flake.seed * 3f).toDouble()).toFloat()
           val dstOffset = IntOffset((x - drawSize / 2f).roundToInt(), (y - drawSize / 2f).roundToInt())
           val dstSize = IntSize(drawSize, drawSize)
-          if (isHighRes4K || flake.variant == 0) {
+          if (isTvPerfProfile || flake.variant == 0) {
             drawImage(
               image = sprite,
               dstOffset = dstOffset,
               dstSize = dstSize,
-              alpha = (flake.alpha * twinkle).coerceIn(0f, 1f),
+              alpha = flake.alpha.coerceIn(0f, 1f),
               filterQuality = FilterQuality.Low,
             )
           } else {
@@ -2948,7 +2936,7 @@ fun WeatherAnimatedOverlay(
                 image = sprite,
                 dstOffset = dstOffset,
                 dstSize = dstSize,
-                alpha = (flake.alpha * twinkle).coerceIn(0f, 1f),
+                alpha = flake.alpha.coerceIn(0f, 1f),
                 filterQuality = FilterQuality.Low,
               )
             }
@@ -2957,137 +2945,87 @@ fun WeatherAnimatedOverlay(
       }
 
       WeatherEffectType.RAIN -> {
-        // Cool humid sheen across wet glass
         drawRect(
           brush = rainSheenBrush,
           size = size,
         )
 
         val slantBase = 9.5f * resScale * rainLengthMult
-        particles.raindrops.forEach { drop ->
+        val rainStep = if (isTvPerfProfile) 2 else 1
+        var rIdx = 0
+        while (rIdx < particles.raindrops.size) {
+          val drop = particles.raindrops[rIdx]
+          rIdx += rainStep
           val y = ((timeSec * drop.speed * verticalSpeedMult + drop.seed) % 1.24f - 0.14f) * height
           val x = ((drop.xRatio * width - (timeSec * 24f * resScale)) % width + width) % width
           val len = drop.length * rainLengthMult * resScale
           val slant = slantBase * (if (drop.isNear) 1.15f else 0.85f)
-          val start = Offset(x, y)
-          val end = Offset(x - slant, y + len)
-          val tipStart = Offset(x - slant * 0.62f, y + len * 0.62f)
           val baseColor = if (drop.isNear) Color(0xFFBAE6FD) else Color(0xFF7DD3FC)
           drawLine(
-            color = baseColor.copy(alpha = drop.alpha * 0.62f),
-            start = start,
-            end = end,
+            color = baseColor.copy(alpha = drop.alpha * 0.80f),
+            start = Offset(x, y),
+            end = Offset(x - slant, y + len),
             strokeWidth = drop.strokeWidth * resScale,
-            cap = StrokeCap.Round,
-          )
-          // Bright leading specular streak at the tip of the falling drop
-          drawLine(
-            color = Color(0xFFE0F2FE).copy(alpha = (drop.alpha * 0.92f).coerceAtMost(0.95f)),
-            start = tipStart,
-            end = end,
-            strokeWidth = drop.strokeWidth * resScale * 0.88f,
-            cap = StrokeCap.Round,
+            cap = StrokeCap.Butt,
           )
         }
 
-        // Clinging water droplets on the weather card glass surface
-        particles.cardDroplets.forEach { d ->
+        // Lightweight clinging water droplets on the glass surface (2 primitives instead of 6)
+        val dropletLimit = if (isTvPerfProfile) 10 else particles.cardDroplets.size
+        for (dIdx in 0 until minOf(dropletLimit, particles.cardDroplets.size)) {
+          val d = particles.cardDroplets[dIdx]
           val yNorm =
             if (d.slideSpeed > 0f) {
               ((d.yRatio + timeSec * d.slideSpeed) % 1.16f) - 0.08f
             } else {
               d.yRatio
             }
-          val wobbleX =
-            if (d.slideSpeed > 0f) {
-              sin((timeSec * 1.8f + d.seed).toDouble()).toFloat() * 1.6f * resScale
-            } else {
-              0f
-            }
-          val cx = d.xRatio * width + wobbleX
+          val cx = d.xRatio * width
           val cy = yNorm * height
           val r = d.radius * resScale
-
-          if (d.trailLen > 0f) {
-            drawLine(
-              color = Color(0xFFBAE6FD).copy(alpha = d.alpha * 0.24f),
-              start = Offset(cx, cy - d.trailLen * resScale),
-              end = Offset(cx, cy - r * 0.5f),
-              strokeWidth = (r * 0.72f).coerceAtLeast(1.2f),
-              cap = StrokeCap.Round,
-            )
-          }
-
-          // Subtle refraction shadow under the bead
           drawCircle(
-            color = Color(0xFF020617).copy(alpha = d.alpha * 0.34f),
-            radius = r * 1.14f,
-            center = Offset(cx + r * 0.14f, cy + r * 0.22f),
-          )
-          // Translucent glassy water body
-          drawCircle(
-            color = Color(0xFFBAE6FD).copy(alpha = d.alpha * 0.28f),
+            color = Color(0xFFBAE6FD).copy(alpha = d.alpha * 0.34f),
             radius = r,
             center = Offset(cx, cy),
           )
-          // Crisp rim contour
           drawCircle(
-            color = Color(0xFFE0F2FE).copy(alpha = d.alpha * 0.42f),
-            radius = r,
-            center = Offset(cx, cy),
-            style = Stroke(width = (0.9f * resScale).coerceAtLeast(0.8f)),
-          )
-          // Bottom bright caustic glow
-          drawCircle(
-            color = Color(0xFFE0F2FE).copy(alpha = d.alpha * 0.50f),
-            radius = r * 0.36f,
-            center = Offset(cx + r * 0.18f, cy + r * 0.32f),
-          )
-          // Top-left sharp specular highlight
-          drawCircle(
-            color = Color.White.copy(alpha = (d.alpha * 1.05f).coerceAtMost(0.95f)),
-            radius = (r * 0.26f).coerceAtLeast(0.75f),
-            center = Offset(cx - r * 0.30f, cy - r * 0.30f),
+            color = Color.White.copy(alpha = (d.alpha * 0.90f).coerceAtMost(0.92f)),
+            radius = (r * 0.28f).coerceAtLeast(0.8f),
+            center = Offset(cx - r * 0.28f, cy - r * 0.28f),
           )
         }
       }
 
       WeatherEffectType.THUNDERSTORM -> {
-        // Dramatic storm atmosphere with dark cloud canopy overhead
         drawRect(
           brush = stormCanopyBrush,
           size = size,
         )
 
         val stormSlant = 16f * resScale * rainLengthMult
-        particles.raindrops.forEach { drop ->
+        val stormStep = if (isTvPerfProfile) 2 else 1
+        var sIdx = 0
+        while (sIdx < particles.raindrops.size) {
+          val drop = particles.raindrops[sIdx]
+          sIdx += stormStep
           val speedMult = if (drop.isNear) 1.65f else 1.38f
           val y = ((timeSec * drop.speed * speedMult * verticalSpeedMult + drop.seed) % 1.24f - 0.14f) * height
           val x = ((drop.xRatio * width - (timeSec * 68f * resScale)) % width + width) % width
           val len = drop.length * 1.38f * rainLengthMult * resScale
           val slant = stormSlant * (if (drop.isNear) 1.15f else 0.85f)
-          val start = Offset(x, y)
-          val end = Offset(x - slant, y + len)
-          val tipStart = Offset(x - slant * 0.58f, y + len * 0.58f)
-          val baseColor = if (drop.isNear) Color(0xFF93C5FD) else Color(0xFF60A5FA)
+          val baseColor = if (drop.isNear) Color(0xFFBAE6FD) else Color(0xFF60A5FA)
           drawLine(
-            color = baseColor.copy(alpha = drop.alpha * 0.68f),
-            start = start,
-            end = end,
-            strokeWidth = (drop.strokeWidth * 1.12f) * resScale,
-            cap = StrokeCap.Round,
-          )
-          drawLine(
-            color = Color(0xFFE0F2FE).copy(alpha = (drop.alpha * 0.96f).coerceAtMost(0.95f)),
-            start = tipStart,
-            end = end,
-            strokeWidth = drop.strokeWidth * resScale * 0.92f,
-            cap = StrokeCap.Round,
+            color = baseColor.copy(alpha = drop.alpha * 0.82f),
+            start = Offset(x, y),
+            end = Offset(x - slant, y + len),
+            strokeWidth = (drop.strokeWidth * 1.1f) * resScale,
+            cap = StrokeCap.Butt,
           )
         }
 
-        // Clinging storm droplets on card glass
-        particles.cardDroplets.forEach { d ->
+        val dropletLimit = if (isTvPerfProfile) 10 else particles.cardDroplets.size
+        for (dIdx in 0 until minOf(dropletLimit, particles.cardDroplets.size)) {
+          val d = particles.cardDroplets[dIdx]
           val yNorm =
             if (d.slideSpeed > 0f) {
               ((d.yRatio + timeSec * d.slideSpeed * 1.45f) % 1.16f) - 0.08f
@@ -3097,35 +3035,15 @@ fun WeatherAnimatedOverlay(
           val cx = d.xRatio * width
           val cy = yNorm * height
           val r = d.radius * resScale
-          if (d.trailLen > 0f) {
-            drawLine(
-              color = Color(0xFF93C5FD).copy(alpha = d.alpha * 0.28f),
-              start = Offset(cx, cy - d.trailLen * 1.15f * resScale),
-              end = Offset(cx, cy - r * 0.5f),
-              strokeWidth = (r * 0.72f).coerceAtLeast(1.2f),
-              cap = StrokeCap.Round,
-            )
-          }
           drawCircle(
-            color = Color(0xFF020617).copy(alpha = d.alpha * 0.42f),
-            radius = r * 1.15f,
-            center = Offset(cx + r * 0.14f, cy + r * 0.22f),
-          )
-          drawCircle(
-            color = Color(0xFF93C5FD).copy(alpha = d.alpha * 0.30f),
+            color = Color(0xFF93C5FD).copy(alpha = d.alpha * 0.34f),
             radius = r,
             center = Offset(cx, cy),
           )
           drawCircle(
-            color = Color(0xFFE0F2FE).copy(alpha = d.alpha * 0.46f),
-            radius = r,
-            center = Offset(cx, cy),
-            style = Stroke(width = (0.9f * resScale).coerceAtLeast(0.8f)),
-          )
-          drawCircle(
-            color = Color.White.copy(alpha = (d.alpha * 1.05f).coerceAtMost(0.96f)),
-            radius = (r * 0.26f).coerceAtLeast(0.75f),
-            center = Offset(cx - r * 0.30f, cy - r * 0.30f),
+            color = Color.White.copy(alpha = (d.alpha * 0.90f).coerceAtMost(0.92f)),
+            radius = (r * 0.28f).coerceAtLeast(0.8f),
+            center = Offset(cx - r * 0.28f, cy - r * 0.28f),
           )
         }
 
@@ -3248,7 +3166,7 @@ fun WeatherAnimatedOverlay(
           size = size,
         )
 
-        val steps = 16
+        val steps = if (isTvPerfProfile) 10 else 16
         val amp1 = if (isBannerCard) 7f else 15f
         val amp2 = if (isBannerCard) 5f else 11f
 
@@ -3359,7 +3277,7 @@ fun WeatherAnimatedOverlay(
         val rayLength = maxOf(width * 0.62f, height * 1.9f)
         val rayAngle = (timeSec * 1.6f) % 360f
         rotate(rayAngle, sunCenter) {
-          val rayCount = 9
+          val rayCount = if (isTvPerfProfile) 6 else 9
           for (i in 0 until rayCount) {
             val baseRad = (i * (360.0 / rayCount) * PI / 180.0)
             val spreadRad = if (i % 2 == 0) 0.095 else 0.055
@@ -3389,7 +3307,7 @@ fun WeatherAnimatedOverlay(
           image = particles.sunCoronaSprite,
           dstOffset = IntOffset((sunCenter.x - sunSize / 2f).roundToInt(), (sunCenter.y - sunSize / 2f).roundToInt()),
           dstSize = IntSize(sunSize, sunSize),
-          filterQuality = FilterQuality.Medium,
+          filterQuality = FilterQuality.Low,
         )
 
         // Subtle warm lens flare bokeh rings along diagonal optical axis
@@ -3401,31 +3319,29 @@ fun WeatherAnimatedOverlay(
           val fr = minOf(width * sizeFactor, height * 0.28f)
           val flarePulse = 0.85f + 0.15f * sin((timeSec * 0.8f + t * 5f).toDouble()).toFloat()
           drawCircle(
-            color = Color(0xFFFEF9C3).copy(alpha = 0.065f * flarePulse),
+            color = Color(0xFFFEF9C3).copy(alpha = 0.08f * flarePulse),
             radius = fr,
             center = Offset(fx, fy),
-          )
-          drawCircle(
-            color = Color(0xFFFDE047).copy(alpha = 0.085f * flarePulse),
-            radius = fr,
-            center = Offset(fx, fy),
-            style = Stroke(width = 1.4f * resScale),
           )
         }
 
         // Gently rising golden atmospheric motes
-        particles.sunMotes.forEach { mote ->
+        val moteStep = if (isTvPerfProfile) 2 else 1
+        var mIdx = 0
+        while (mIdx < particles.sunMotes.size) {
+          val mote = particles.sunMotes[mIdx]
+          mIdx += moteStep
           val y = (1.06f - ((timeSec * mote.speed * (if (isBannerCard) 1.6f else 1f) + mote.seed) % 1.16f)) * height
           val sway = sin((timeSec * 1.2f + mote.seed).toDouble()).toFloat() * 14f * resScale
           val x = (mote.xRatio * width + sway).coerceIn(0f, width)
-          val twinkle = 0.72f + 0.28f * sin((timeSec * 2.1f + mote.seed * 2f).toDouble()).toFloat()
           drawCircle(
-            color = mote.color.copy(alpha = mote.color.alpha * twinkle),
+            color = mote.color,
             radius = mote.radius * resScale,
             center = Offset(x, y),
           )
         }
       }
+    }
     }
   }
 }

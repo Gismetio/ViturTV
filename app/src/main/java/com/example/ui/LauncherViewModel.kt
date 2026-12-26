@@ -1868,6 +1868,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun selectTab(tab: LauncherTab) {
+    com.example.ui.components.UiPerfThrottle.markInteraction()
     if (tab == LauncherTab.HOME && activeTab.value == LauncherTab.HOME) {
       resetHomeToFirstFavorite()
       return

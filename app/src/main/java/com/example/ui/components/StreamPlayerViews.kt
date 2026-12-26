@@ -15,6 +15,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.OptIn
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,8 +46,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,6 +66,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -98,6 +102,7 @@ fun Media3VideoBox(
   onPlaybackReady: () -> Unit = {},
   onPlaybackError: (String) -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
+  onSnapshotCapturedOnDispose: ((String, ImageBitmap) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -109,6 +114,8 @@ fun Media3VideoBox(
   val latestOnPlaybackReady by rememberUpdatedState(onPlaybackReady)
   val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
   val latestOnTelemetryUpdated by rememberUpdatedState(onTelemetryUpdated)
+  val latestOnSnapshotCaptured by rememberUpdatedState(onSnapshotCapturedOnDispose)
+  var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
   // Keep a single ExoPlayer alive across URL changes so switching cameras never tears down
   // MediaCodec / loader threads on the main thread.
@@ -121,13 +128,18 @@ fun Media3VideoBox(
           .setConnectTimeoutMs(8_000)
           .setReadTimeoutMs(12_000)
 
+      val renderersFactory =
+        DefaultRenderersFactory(context)
+          .setEnableDecoderFallback(true)
+
       val loadControl =
         DefaultLoadControl.Builder()
-          .setBufferDurationsMs(2_500, 12_000, 600, 1_500)
-          .setPrioritizeTimeOverSizeThresholds(true)
+          .setBufferDurationsMs(1_500, 6_000, 500, 1_000)
+          .setTargetBufferBytes(6 * 1024 * 1024)
+          .setPrioritizeTimeOverSizeThresholds(false)
           .build()
 
-      ExoPlayer.Builder(context)
+      ExoPlayer.Builder(context, renderersFactory)
         .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
         .setLoadControl(loadControl)
         .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
@@ -286,8 +298,27 @@ fun Media3VideoBox(
     exoPlayer.addListener(listener)
     lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
     onDispose {
+      runCatching {
+        val cb = latestOnSnapshotCaptured
+        val activeUrl = loadTracker.loadedUrl
+        if (cb != null && !activeUrl.isNullOrBlank() && loadTracker.readyNotified) {
+          val tex = findTextureViewInHierarchy(playerViewRef)
+          if (tex != null && tex.isAvailable && tex.width > 0 && tex.height > 0) {
+            val targetW = tex.width.coerceAtMost(640)
+            val targetH = (targetW * tex.height / tex.width).coerceAtLeast(1)
+            tex.getBitmap(targetW, targetH)?.let { bmp ->
+              if (isBitmapLikelyPopulated(bmp)) {
+                cb(activeUrl, bmp.asImageBitmap())
+              }
+            }
+          }
+        }
+      }
       runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
       runCatching { exoPlayer.removeListener(listener) }
+      // Detach Surface/TextureView before stopping & releasing MediaCodec to prevent TV VDEC hang
+      runCatching { playerViewRef?.player = null }
+      playerViewRef = null
       runCatching {
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
@@ -304,6 +335,7 @@ fun Media3VideoBox(
         } else {
           PlayerView(ctx)
         }
+      playerViewRef = view
       view.apply {
         layoutParams =
           ViewGroup.LayoutParams(
@@ -322,6 +354,7 @@ fun Media3VideoBox(
       }
     },
     update = { view ->
+      if (playerViewRef !== view) playerViewRef = view
       if (view.player !== exoPlayer) view.player = exoPlayer
       if (view.resizeMode != resizeMode) {
         view.resizeMode = resizeMode
@@ -330,6 +363,10 @@ fun Media3VideoBox(
       if (view.visibility != targetVisibility) {
         view.visibility = targetVisibility
       }
+    },
+    onRelease = { view ->
+      runCatching { view.player = null }
+      if (playerViewRef === view) playerViewRef = null
     },
     modifier = modifier,
   )
@@ -478,6 +515,7 @@ fun CameraStreamSurface(
       (resolution.kind == StreamKind.EXOPLAYER_HLS ||
         resolution.kind == StreamKind.EXOPLAYER_MEDIA) && exoError == null -> {
         var ready by remember(resolution.url, reloadNonce) { mutableStateOf(false) }
+        val cachedFrame = remember(resolution.url) { CameraSnapshotCache.get(resolution.url) }
         Media3VideoBox(
           videoUrl = resolution.url,
           forceHlsMimeType = resolution.kind == StreamKind.EXOPLAYER_HLS,
@@ -494,6 +532,9 @@ fun CameraStreamSurface(
             autoRefreshCount = 0
           },
           onTelemetryUpdated = onTelemetryUpdated,
+          onSnapshotCapturedOnDispose = { url, bmp ->
+            CameraSnapshotCache.put(url, bmp)
+          },
           onPlaybackError = { err ->
             // Automatically refresh Apps Script token when the Beltelecom HLS token expires
             if (autoRefreshCount < 3) {
@@ -506,7 +547,27 @@ fun CameraStreamSurface(
           },
         )
         if (!ready && !isPaused) {
-          CameraConnectingState(isPaused = false)
+          if (cachedFrame != null) {
+            Image(
+              bitmap = cachedFrame,
+              contentDescription = null,
+              contentScale = ContentScale.Crop,
+              filterQuality = FilterQuality.Low,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+              modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(
+                color = colors.glowAccent.copy(alpha = 0.85f),
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+          } else {
+            CameraConnectingState(isPaused = false)
+          }
         }
       }
       exoError != null -> {
