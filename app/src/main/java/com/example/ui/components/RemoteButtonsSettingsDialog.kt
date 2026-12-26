@@ -68,11 +68,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.YandexScenario
 import com.example.data.YandexSmartDevice
 import com.example.model.AppItem
@@ -80,6 +85,7 @@ import com.example.model.HdmiInputItem
 import com.example.model.RemoteButtonActionType
 import com.example.model.RemoteButtonBinding
 import com.example.model.RemoteButtonDefaults
+import com.example.service.RemoteKeyAccessibilityService
 import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.delay
 
@@ -112,6 +118,23 @@ fun RemoteButtonsSettingsDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = ViturTheme.colors
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val isServiceConnected by RemoteKeyAccessibilityService.isServiceConnected.collectAsStateWithLifecycle()
+  var isServiceEnabledInSettings by remember {
+    mutableStateOf(RemoteKeyAccessibilityService.isServiceEnabledInSettings(context))
+  }
+  DisposableEffect(lifecycleOwner, context) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        isServiceEnabledInSettings = RemoteKeyAccessibilityService.isServiceEnabledInSettings(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+  val isServiceActive = isServiceConnected || isServiceEnabledInSettings
+
   var currentView by remember { mutableStateOf<RemoteDialogView>(RemoteDialogView.List) }
   var captureHint by remember { mutableStateOf<String?>(null) }
   var lastCapturedReadout by remember { mutableStateOf<String?>(null) }
@@ -137,7 +160,7 @@ fun RemoteButtonsSettingsDialog(
       false
     } else {
       lastCapturedReadout = RemoteButtonDefaults.formatKeyLabel(keyCode, scanCode)
-      if (RemoteButtonDefaults.isProtectedKey(keyCode)) {
+      if (RemoteButtonDefaults.isProtectedKey(keyCode, scanCode)) {
         captureHint = "Эта клавиша зарезервирована для навигации ТВ — нажмите другую кнопку."
         true
       } else {
@@ -157,14 +180,18 @@ fun RemoteButtonsSettingsDialog(
     val captureTarget = (currentView as? RemoteDialogView.Capture)?.bindingId
     if (captureTarget != null) {
       captureHint = null
-      onRegisterCaptureListener { keyCode, scanCode ->
+      val listener: (Int, Int) -> Unit = { keyCode, scanCode ->
         handleCapturedKey(keyCode, scanCode)
       }
+      onRegisterCaptureListener(listener)
+      RemoteKeyAccessibilityService.captureListener = listener
     } else {
       onRegisterCaptureListener(null)
+      RemoteKeyAccessibilityService.captureListener = null
     }
     onDispose {
       onRegisterCaptureListener(null)
+      RemoteKeyAccessibilityService.captureListener = null
     }
   }
 
@@ -266,30 +293,43 @@ fun RemoteButtonsSettingsDialog(
 
         when (val v = currentView) {
           RemoteDialogView.List -> {
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = colors.glowAccent.copy(alpha = 0.10f),
-              border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.28f)),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Accessibility service status & quick enable button
+            if (isServiceActive) {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF10B981).copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.38f)),
+                modifier = Modifier.fillMaxWidth().testTag("remote_accessibility_status_active"),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.Info,
-                  contentDescription = null,
-                  tint = colors.glowAccent,
-                  modifier = Modifier.size(18.dp).padding(top = 1.dp),
-                )
-                Text(
-                  text =
-                    "Откройте кнопку и нажмите «Обучить клавишу». Если при нажатии вместо кода откроется само приложение — эту кнопку перехватывает прошивка ТВ.",
-                  color = colors.textSecondary,
-                  style = MaterialTheme.typography.bodySmall,
-                )
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = Color(0xFF34D399),
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "Служба перехвата активна — перехватывает кнопки пульта до запуска приложений.",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.bodySmall,
+                  )
+                }
               }
+            } else {
+              RemoteOptionRow(
+                title = "Включить службу перехвата пульта",
+                subtitle = "Нужна для Иви, Okko, VK Видео, Rutube, Kion, Wink и PatchWall (не читает экран)",
+                icon = Icons.Rounded.Info,
+                accentTint = Color(0xFFFBBF24),
+                onClick = { RemoteKeyAccessibilityService.openAccessibilitySettings(context) },
+                modifier =
+                  Modifier.focusRequester(initialFocus)
+                    .testTag("remote_accessibility_enable_button"),
+              )
             }
 
             bindings.forEachIndexed { idx, binding ->
@@ -298,7 +338,10 @@ fun RemoteButtonsSettingsDialog(
                 onClick = { currentView = RemoteDialogView.Detail(binding.id) },
                 modifier =
                   Modifier
-                    .then(if (idx == 0) Modifier.focusRequester(initialFocus) else Modifier)
+                    .then(
+                      if (idx == 0 && isServiceActive) Modifier.focusRequester(initialFocus)
+                      else Modifier
+                    )
                     .testTag("remote_button_row_${binding.id}"),
               )
             }
@@ -333,7 +376,9 @@ fun RemoteButtonsSettingsDialog(
                 ) {
                   Text(
                     text = "Код клавиши: ${RemoteButtonDefaults.formatKeyLabel(item.keyCode, item.scanCode)}",
-                    color = if (item.keyCode > 0) colors.glowAccent else colors.textSecondary,
+                    color =
+                      if (RemoteButtonDefaults.hasLearnedKey(item)) colors.glowAccent
+                      else colors.textSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                   )
@@ -346,7 +391,9 @@ fun RemoteButtonsSettingsDialog(
               }
 
               RemoteOptionRow(
-                title = if (item.keyCode > 0) "Переобучить клавишу" else "Обучить клавишу",
+                title =
+                  if (RemoteButtonDefaults.hasLearnedKey(item)) "Переобучить клавишу"
+                  else "Обучить клавишу",
                 subtitle = "Нажмите кнопку «${item.label}» на пульте, чтобы запомнить её код",
                 icon = Icons.Rounded.Keyboard,
                 accentTint = colors.glowAccent,
@@ -364,7 +411,7 @@ fun RemoteButtonsSettingsDialog(
                 modifier = Modifier.testTag("remote_button_pick_action"),
               )
 
-              if (item.keyCode > 0) {
+              if (RemoteButtonDefaults.hasLearnedKey(item)) {
                 RemoteOptionRow(
                   title = "Сбросить привязку клавиши",
                   subtitle = "Очистить запомненный код кнопки",
@@ -425,8 +472,13 @@ fun RemoteButtonsSettingsDialog(
                   fontWeight = FontWeight.Bold,
                 )
                 Text(
-                  text = "Лаунчер сразу сохранит keyCode и scanCode. Для отмены нажмите «Назад».",
-                  color = colors.textSecondary,
+                  text =
+                    if (isServiceActive) {
+                      "Служба перехвата активна — нажмите любую кнопку (даже Иви/PatchWall). Для отмены нажмите «Назад»."
+                    } else {
+                      "Служба перехвата выключена! Фирменные кнопки могут не ловиться — включите её в списке «Кнопки пульта»."
+                    },
+                  color = if (isServiceActive) colors.textSecondary else Color(0xFFFBBF24),
                   style = MaterialTheme.typography.bodySmall,
                 )
                 if (!lastCapturedReadout.isNullOrBlank()) {
@@ -643,7 +695,7 @@ private fun RemoteButtonListRow(
     animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
     label = "remote_row_scale",
   )
-  val learned = binding.keyCode > 0
+  val learned = RemoteButtonDefaults.hasLearnedKey(binding)
 
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -715,7 +767,7 @@ private fun RemoteButtonListRow(
           else Color.White.copy(alpha = 0.06f),
       ) {
         Text(
-          text = if (learned) "Код ${binding.keyCode}" else "Не обучена",
+          text = RemoteButtonDefaults.formatBadgeLabel(binding),
           color = if (learned) colors.glowAccent else colors.textSecondary,
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,

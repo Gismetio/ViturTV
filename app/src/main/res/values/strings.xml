@@ -33,4 +33,6 @@
     <string name="hdmi_connected">Подключён</string>
     <string name="quick_apps_subtitle">Вся библиотека</string>
     <string name="quick_settings_subtitle">Быстрый доступ</string>
+    <string name="remote_accessibility_label">Vitur TV — Кнопки пульта</string>
+    <string name="remote_accessibility_description">Перехватывает нажатия дополнительных кнопок пульта (Иви, Okko, VK Видео, Rutube, Kion, Wink, PatchWall) для назначения действий лаунчера. Не читает содержимое экрана.</string>
 </resources>

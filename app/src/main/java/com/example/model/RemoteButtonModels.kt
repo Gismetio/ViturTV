@@ -64,8 +64,9 @@ object RemoteButtonDefaults {
 
   /**
    * Keeps essential TV navigation, back/home, power, and volume keys safe from accidental remapping.
+   * Allows KEYCODE_UNKNOWN (0) when a unique hardware scanCode > 0 is reported (common on OEM TV remotes).
    */
-  fun isProtectedKey(keyCode: Int): Boolean =
+  fun isProtectedKey(keyCode: Int, scanCode: Int = 0): Boolean =
     when (keyCode) {
       AndroidKeyEvent.KEYCODE_DPAD_UP,
       AndroidKeyEvent.KEYCODE_DPAD_DOWN,
@@ -80,10 +81,13 @@ object RemoteButtonDefaults {
       AndroidKeyEvent.KEYCODE_POWER,
       AndroidKeyEvent.KEYCODE_VOLUME_UP,
       AndroidKeyEvent.KEYCODE_VOLUME_DOWN,
-      AndroidKeyEvent.KEYCODE_VOLUME_MUTE,
-      AndroidKeyEvent.KEYCODE_UNKNOWN -> true
+      AndroidKeyEvent.KEYCODE_VOLUME_MUTE -> true
+      AndroidKeyEvent.KEYCODE_UNKNOWN -> scanCode <= 0
       else -> false
     }
+
+  fun hasLearnedKey(binding: RemoteButtonBinding): Boolean =
+    binding.keyCode > 0 || binding.scanCode > 0
 
   /**
    * Guarantees the 6 preset slots always appear in order, preserving saved keycodes/actions
@@ -104,15 +108,19 @@ object RemoteButtonDefaults {
 
   /**
    * Finds the best matching binding for an incoming physical key press.
-   * Prefers exact (keyCode + scanCode) matches first so OEM buttons that share a generic keyCode
-   * stay cleanly separated; falls back to keyCode-only matches when scanCode is unavailable.
+   * Supports both standard keyCode matches and scanCode-only OEM buttons (keyCode == 0, scanCode > 0).
    */
   fun findMatchingBinding(
     bindings: List<RemoteButtonBinding>,
     keyCode: Int,
     scanCode: Int,
   ): RemoteButtonBinding? {
-    if (keyCode <= 0 || isProtectedKey(keyCode)) return null
+    if ((keyCode <= 0 && scanCode <= 0) || isProtectedKey(keyCode, scanCode)) return null
+    if (keyCode == AndroidKeyEvent.KEYCODE_UNKNOWN && scanCode > 0) {
+      return bindings.firstOrNull {
+        it.keyCode == AndroidKeyEvent.KEYCODE_UNKNOWN && it.scanCode == scanCode
+      }
+    }
     val learned = bindings.filter { it.keyCode == keyCode && it.keyCode > 0 }
     if (learned.isEmpty()) return null
     if (scanCode > 0) {
@@ -122,12 +130,20 @@ object RemoteButtonDefaults {
   }
 
   fun formatKeyLabel(keyCode: Int, scanCode: Int): String {
-    if (keyCode <= 0) return "Не обучена"
+    if (keyCode <= 0 && scanCode <= 0) return "Не обучена"
+    if (keyCode <= 0 && scanCode > 0) return "Скан-код $scanCode"
     val rawName = AndroidKeyEvent.keyCodeToString(keyCode)
     val shortName =
       if (rawName.startsWith("KEYCODE_")) rawName.removePrefix("KEYCODE_") else "Код $keyCode"
     return if (scanCode > 0) "$shortName ($keyCode) • скан $scanCode" else "$shortName ($keyCode)"
   }
+
+  fun formatBadgeLabel(binding: RemoteButtonBinding): String =
+    when {
+      binding.keyCode > 0 -> "Код ${binding.keyCode}"
+      binding.scanCode > 0 -> "Скан ${binding.scanCode}"
+      else -> "Не обучена"
+    }
 
   fun formatActionSummary(binding: RemoteButtonBinding): String =
     when (binding.actionType) {

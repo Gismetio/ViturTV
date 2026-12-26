@@ -1726,4 +1726,31 @@ class ExampleRobolectricTest {
       assertEquals("lamp_1", loaded.targetId)
       assertEquals("Люстра", loaded.targetLabel)
     }
+
+  @Test
+  fun `remote buttons support scanCode-only OEM keys with KEYCODE_UNKNOWN`() {
+    assertTrue(com.example.model.RemoteButtonDefaults.isProtectedKey(0, 0))
+    assertFalse(com.example.model.RemoteButtonDefaults.isProtectedKey(0, 240))
+
+    val patchwall =
+      com.example.model.RemoteButtonBinding(
+        id = "custom_patchwall",
+        label = "PatchWall",
+        keyCode = 0,
+        scanCode = 240,
+        actionType = com.example.model.RemoteButtonActionType.ADJUST_BRIGHTNESS,
+        isPreset = false,
+      )
+    val bindings = com.example.model.RemoteButtonDefaults.mergeWithPresets(listOf(patchwall))
+
+    assertTrue(com.example.model.RemoteButtonDefaults.hasLearnedKey(patchwall))
+    assertEquals("Скан 240", com.example.model.RemoteButtonDefaults.formatBadgeLabel(patchwall))
+    assertEquals("Скан-код 240", com.example.model.RemoteButtonDefaults.formatKeyLabel(0, 240))
+    assertEquals(
+      "custom_patchwall",
+      com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 0, 240)?.id,
+    )
+    assertNull(com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 0, 241))
+    assertNull(com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 0, 0))
+  }
 }

@@ -98,6 +98,7 @@ import com.example.audio.NavSoundEvent
 import com.example.model.AppUpdatePhase
 import com.example.model.LauncherTab
 import com.example.model.PreviewSourceOption
+import com.example.service.RemoteKeyAccessibilityService
 import com.example.ui.LauncherViewModel
 import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AddFavoriteDialog
@@ -249,6 +250,15 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    val bindingId = intent.getStringExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)
+    if (!bindingId.isNullOrBlank()) {
+      intent.removeExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)
+      launcherViewModel?.executeRemoteButtonById(
+        bindingId = bindingId,
+        onStartScreensaver = { onStartScreensaverRequest?.invoke() },
+      )
+      return
+    }
     if (LauncherViewModel.isHomeNavigationIntent(intent)) {
       launcherViewModel?.returnToHomeScreen()
     }
@@ -384,7 +394,20 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    RemoteKeyAccessibilityService.isLauncherInForeground = true
     window.lockRefreshRateTo60Fps(this)
+    intent?.getStringExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)?.let { bindingId ->
+      intent?.removeExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)
+      launcherViewModel?.executeRemoteButtonById(
+        bindingId = bindingId,
+        onStartScreensaver = { onStartScreensaverRequest?.invoke() },
+      )
+    }
+  }
+
+  override fun onPause() {
+    RemoteKeyAccessibilityService.isLauncherInForeground = false
+    super.onPause()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -462,6 +485,12 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       viewModel.closeBrightnessSlider()
       isScreensaverActive = true
     }
+    RemoteKeyAccessibilityService.activeActionHandler = { binding ->
+      viewModel.executeRemoteButtonFromService(
+        binding = binding,
+        onStartScreensaver = { hostActivity?.onStartScreensaverRequest?.invoke() },
+      )
+    }
     hostActivity?.onDismissScreensaverRequest = {
       isScreensaverActive = false
       hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
@@ -474,6 +503,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       hostActivity?.isBrightnessSliderCurrentlyVisible = false
       hostActivity?.onAdjustBrightnessRequest = null
       hostActivity?.onDismissBrightnessSliderRequest = null
+      RemoteKeyAccessibilityService.activeActionHandler = null
       if (hostActivity != null && !isScreensaverActive) {
         hostActivity.isScreensaverCurrentlyVisible = false
       }

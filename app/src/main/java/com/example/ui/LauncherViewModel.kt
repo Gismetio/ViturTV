@@ -59,6 +59,7 @@ import com.example.model.NightBrightnessDefaults
 import com.example.model.RemoteButtonActionType
 import com.example.model.RemoteButtonBinding
 import com.example.model.RemoteButtonDefaults
+import com.example.service.RemoteKeyAccessibilityService
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
 import com.example.model.WeatherInfo
@@ -90,6 +91,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -414,11 +416,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
   private val settingsFlow =
-    prefsRepo.settingsFlow.stateIn(
-      viewModelScope,
-      SharingStarted.Eagerly,
-      initialSettings,
-    )
+    prefsRepo.settingsFlow
+      .onEach { settings ->
+        RemoteKeyAccessibilityService.cachedBindings = settings.remoteButtonBindings
+      }
+      .stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        initialSettings,
+      )
 
   private val coreDataFlow =
     combine(activeTab, allApps, focusedAppId, settledAppId, activePreviews) {
@@ -1841,6 +1847,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isWeatherSettingsOpen.value = false
     isCarouselSettingsOpen.value = false
     isRemoteButtonsSettingsOpen.value = false
+    RemoteKeyAccessibilityService.isRemapDialogOpen = false
     isBrightnessSliderOpen.value = false
     isCameraSettingsOpen.value = false
     isCameraSelectionOpen.value = false
@@ -2395,6 +2402,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isThemesOpen.value = false
     isWallpaperOpen.value = false
     isRemoteButtonsSettingsOpen.value = true
+    RemoteKeyAccessibilityService.isRemapDialogOpen = true
     if (yandexSmartHomeService.hasToken() &&
       yandexSmartHomeState.value.devices.isEmpty() &&
       !yandexSmartHomeState.value.isLoading
@@ -2405,25 +2413,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun closeRemoteButtonsSettings() {
     isRemoteButtonsSettingsOpen.value = false
+    RemoteKeyAccessibilityService.isRemapDialogOpen = false
   }
 
   fun bindRemoteButtonKey(bindingId: String, keyCode: Int, scanCode: Int): Boolean {
-    if (keyCode <= 0 || RemoteButtonDefaults.isProtectedKey(keyCode)) return false
+    val safeKeyCode = keyCode.coerceAtLeast(0)
+    val safeScanCode = scanCode.coerceAtLeast(0)
+    if ((safeKeyCode <= 0 && safeScanCode <= 0) ||
+      RemoteButtonDefaults.isProtectedKey(safeKeyCode, safeScanCode)
+    ) {
+      return false
+    }
     val current = settingsFlow.value.remoteButtonBindings
     if (current.none { it.id == bindingId }) return false
     var clearedLabel: String? = null
     val updated =
       current.map { entry ->
         when {
-          entry.id == bindingId -> entry.copy(keyCode = keyCode, scanCode = scanCode.coerceAtLeast(0))
-          entry.keyCode == keyCode &&
-            ((scanCode > 0 && entry.scanCode == scanCode) || (scanCode == 0 && entry.scanCode == 0)) -> {
+          entry.id == bindingId -> entry.copy(keyCode = safeKeyCode, scanCode = safeScanCode)
+          entry.keyCode == safeKeyCode &&
+            ((safeScanCode > 0 && entry.scanCode == safeScanCode) ||
+              (safeKeyCode > 0 && safeScanCode == 0 && entry.scanCode == 0)) -> {
             clearedLabel = entry.label
             entry.copy(keyCode = 0, scanCode = 0)
           }
           else -> entry
         }
       }
+    RemoteKeyAccessibilityService.cachedBindings = updated
     viewModelScope.launch { prefsRepo.saveRemoteButtonBindings(updated) }
     val targetLabel = updated.firstOrNull { it.id == bindingId }?.label.orEmpty()
     val banner =
@@ -2532,6 +2549,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val next = NightBrightnessDefaults.cycleBrightnessPercent(uiState.value.nightBrightnessPercent)
       setNightBrightnessPercent(next)
     }
+  }
+
+  fun executeRemoteButtonById(
+    bindingId: String,
+    onStartScreensaver: () -> Unit = {},
+  ): Boolean {
+    val match =
+      settingsFlow.value.remoteButtonBindings.firstOrNull { it.id == bindingId } ?: return false
+    if (match.actionType == RemoteButtonActionType.NONE) return false
+    executeRemoteButtonAction(match, onStartScreensaver)
+    return true
+  }
+
+  fun executeRemoteButtonFromService(
+    binding: RemoteButtonBinding,
+    onStartScreensaver: () -> Unit = {},
+  ): Boolean {
+    if (binding.actionType == RemoteButtonActionType.NONE) return false
+    if (isRemoteButtonsSettingsOpen.value) return false
+    if (isBrightnessSliderOpen.value && binding.actionType != RemoteButtonActionType.ADJUST_BRIGHTNESS) {
+      return false
+    }
+    executeRemoteButtonAction(binding, onStartScreensaver)
+    return true
   }
 
   fun handleRemoteButtonKeyEvent(
