@@ -2,12 +2,16 @@ package com.example.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
@@ -54,28 +58,35 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     runCatching {
-      val info = serviceInfo ?: AccessibilityServiceInfo()
-      info.eventTypes = 0
-      info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-      info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-      serviceInfo = info
+      val existing = serviceInfo
+      if (existing != null &&
+        (existing.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) == 0
+      ) {
+        existing.eventTypes = 0
+        existing.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+        existing.flags = existing.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        serviceInfo = existing
+      }
     }
-    val controller =
-      GlobalBrightnessOverlayController(
-        serviceContext = this,
-        onBrightnessChanged = { newPercent ->
-          lastUserAdjustUptimeMs = SystemClock.uptimeMillis()
-          _globalBrightnessPercent.value = newPercent
-          schedulePersistBrightness(newPercent)
-        },
-        onOverlayError = {
-          _isGlobalOverlayAvailable.value = false
-        },
-      )
-    brightnessOverlay = controller
     activeInstance = this
-    _isGlobalOverlayAvailable.value = true
     _isServiceConnected.value = true
+
+    val controller =
+      runCatching {
+        GlobalBrightnessOverlayController(
+          serviceContext = this,
+          onBrightnessChanged = { newPercent ->
+            lastUserAdjustUptimeMs = SystemClock.uptimeMillis()
+            _globalBrightnessPercent.value = newPercent
+            schedulePersistBrightness(newPercent)
+          },
+          onOverlayError = {
+            _isGlobalOverlayAvailable.value = false
+          },
+        )
+      }.getOrNull()
+    brightnessOverlay = controller
+    _isGlobalOverlayAvailable.value = controller != null
 
     serviceScope.launch {
       runCatching {
@@ -88,7 +99,9 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
               NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - settings.nightDimPercent.coerceIn(0, 80)
             )
           _globalBrightnessPercent.value = brightness
-          controller.applyBrightness(brightness, notifyListener = false)
+          runCatching {
+            controller?.applyBrightness(brightness, notifyListener = false)
+          }
         }
       }
     }
@@ -456,6 +469,42 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
           "Включите «Vitur TV — Кнопки пульта» в списке спецвозможностей",
           Toast.LENGTH_LONG,
         ).show()
+      }
+    }
+
+    fun isRestrictedSettingsBlocked(context: Context): Boolean {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+      return runCatching {
+        val appOps = context.getSystemService(AppOpsManager::class.java) ?: return@runCatching false
+        val mode =
+          appOps.unsafeCheckOpNoThrow(
+            "android:access_restricted_settings",
+            Process.myUid(),
+            context.packageName,
+          )
+        mode == AppOpsManager.MODE_IGNORED || mode == AppOpsManager.MODE_ERRORED
+      }.getOrDefault(false)
+    }
+
+    fun openAppInfoSettings(context: Context) {
+      val detailsIntent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+          data = Uri.fromParts("package", context.packageName, null)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      val started = runCatching { context.startActivity(detailsIntent) }.isSuccess
+      if (started) {
+        Toast.makeText(
+          context,
+          "Нажмите ⋮ → «Разрешить ограниченные настройки»",
+          Toast.LENGTH_LONG,
+        ).show()
+      } else {
+        runCatching {
+          context.startActivity(
+            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          )
+        }
       }
     }
   }

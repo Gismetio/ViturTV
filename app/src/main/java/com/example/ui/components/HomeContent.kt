@@ -3006,7 +3006,7 @@ private fun HeaderClockWeatherRow(
   val isPsStyle = layoutTheme.isPlayStationStyle
   val textShadow =
     remember(isRandomBg) {
-      if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
+      if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 3f)
       else null
     }
   val tempSign = if (weather.temperatureCelsius > 0) "+" else ""
@@ -3153,7 +3153,7 @@ private fun LiveClockAndWeather(
   val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)).lowercase(ruLocale) }
   val textShadow =
     remember(isRandomBackdrop) {
-      if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
+      if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 3f)
       else null
     }
 

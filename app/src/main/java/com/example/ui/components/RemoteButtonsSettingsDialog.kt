@@ -1,9 +1,8 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -153,16 +152,22 @@ fun RemoteButtonsSettingsDialog(
   var isServiceEnabledInSettings by remember {
     mutableStateOf(RemoteKeyAccessibilityService.isServiceEnabledInSettings(context))
   }
+  var isRestrictedBlocked by remember {
+    mutableStateOf(RemoteKeyAccessibilityService.isRestrictedSettingsBlocked(context))
+  }
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         isServiceEnabledInSettings = RemoteKeyAccessibilityService.isServiceEnabledInSettings(context)
+        isRestrictedBlocked = RemoteKeyAccessibilityService.isRestrictedSettingsBlocked(context)
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
   val isServiceActive = isServiceConnected || isServiceEnabledInSettings
+  val showRestrictedHintBanner =
+    !isServiceActive && (isRestrictedBlocked || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
 
   var currentView by remember { mutableStateOf<RemoteDialogView>(RemoteDialogView.List) }
   var currentPage by remember { mutableIntStateOf(0) }
@@ -346,7 +351,14 @@ fun RemoteButtonsSettingsDialog(
       modifier =
         Modifier.widthIn(max = if (isListView) 860.dp else 640.dp)
           .fillMaxWidth(if (isListView) 0.92f else 0.90f)
-          .heightIn(max = if (isListView) 520.dp else 560.dp)
+          .heightIn(
+            max =
+              if (isListView) {
+                if (showRestrictedHintBanner) 590.dp else 520.dp
+              } else {
+                560.dp
+              }
+          )
           .testTag("remote_buttons_settings_dialog"),
       shape = RoundedCornerShape(26.dp),
       color = Color(0xFF111623),
@@ -463,6 +475,71 @@ fun RemoteButtonsSettingsDialog(
                       else "remote_accessibility_enable_button"
                     ),
               )
+            }
+          }
+        }
+
+        if (isListView && showRestrictedHintBanner) {
+          val bannerAccent = if (isRestrictedBlocked) Color(0xFFF59E0B) else Color(0xFF38BDF8)
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(bannerAccent.copy(alpha = 0.14f))
+                .border(1.dp, bannerAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .focusGroup()
+                .focusProperties { canFocus = !allowGridBridgeFocus }
+                .testTag("remote_restricted_settings_banner"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Info,
+              contentDescription = null,
+              tint = bannerAccent,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text =
+                "Android 13–14: если переключатель сразу гаснет — откройте «О приложении» → ⋮ → «Разрешить ограниченные настройки».",
+              color = colors.textPrimary.copy(alpha = 0.92f),
+              style = MaterialTheme.typography.bodySmall,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            var infoBtnFocused by remember { mutableStateOf(false) }
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = if (infoBtnFocused) bannerAccent else Color.White.copy(alpha = 0.12f),
+              border =
+                BorderStroke(
+                  width = if (infoBtnFocused) 1.5.dp else 1.dp,
+                  color = if (infoBtnFocused) Color.White else bannerAccent.copy(alpha = 0.65f),
+                ),
+              modifier =
+                Modifier.height(48.dp)
+                  .onFocusChanged { infoBtnFocused = it.isFocused }
+                  .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { RemoteKeyAccessibilityService.openAppInfoSettings(context) },
+                  )
+                  .testTag("remote_open_app_info_button"),
+            ) {
+              Box(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "О приложении",
+                  color = if (infoBtnFocused) Color(0xFF0B1120) else colors.textPrimary,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                )
+              }
             }
           }
         }
@@ -1274,19 +1351,9 @@ private fun VerticalRemotePageIndicator(
   ) {
     repeat(pageCount) { index ->
       val isActive = index == activePage
-      val dotColor by
-        animateColorAsState(
-          targetValue =
-            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.48f),
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "remote_page_dot_color_$index",
-        )
-      val dotSize by
-        animateDpAsState(
-          targetValue = if (isActive) 11.dp else 8.dp,
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "remote_page_dot_size_$index",
-        )
+      val dotColor =
+        if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.48f)
+      val dotSize = if (isActive) 11.dp else 8.dp
       Box(
         modifier =
           Modifier.size(dotSize)

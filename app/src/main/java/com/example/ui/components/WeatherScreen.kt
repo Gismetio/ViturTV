@@ -1165,26 +1165,11 @@ private fun WeatherVerticalPageIndicator(
     ) {
       repeat(pageCount) { index ->
         val isActive = index == activePage
-        val dotColor by
-          animateColorAsState(
-            targetValue =
-              if (isActive) Color(0xFF22C55E) else Color.White.copy(alpha = 0.34f),
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            label = "weather_page_dot_color_$index",
-          )
-        val dotBorderColor by
-          animateColorAsState(
-            targetValue =
-              if (isActive) Color(0xFFBBF7D0) else Color.White.copy(alpha = 0.86f),
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            label = "weather_page_dot_border_$index",
-          )
-        val dotSize by
-          animateDpAsState(
-            targetValue = if (isActive) 10.dp else 8.dp,
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            label = "weather_page_dot_size_$index",
-          )
+        val dotColor =
+          if (isActive) Color(0xFF22C55E) else Color.White.copy(alpha = 0.34f)
+        val dotBorderColor =
+          if (isActive) Color(0xFFBBF7D0) else Color.White.copy(alpha = 0.86f)
+        val dotSize = if (isActive) 10.dp else 8.dp
         Box(
           modifier =
             Modifier.size(dotSize)

@@ -551,19 +551,9 @@ private fun VerticalGalleryPageIndicator(
   ) {
     repeat(pageCount) { index ->
       val isActive = index == activePage
-      val dotColor by
-        animateColorAsState(
-          targetValue =
-            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "wp_page_dot_color_$index",
-        )
-      val dotSize by
-        animateDpAsState(
-          targetValue = if (isActive) 10.dp else 8.dp,
-          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-          label = "wp_page_dot_size_$index",
-        )
+      val dotColor =
+        if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f)
+      val dotSize = if (isActive) 10.dp else 8.dp
       Box(
         modifier =
           Modifier.size(dotSize)

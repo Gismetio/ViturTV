@@ -206,6 +206,7 @@ internal fun ViturDialog(
         val wrapper =
           object : android.view.Window.Callback by originalCallback {
             override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+              UiPerfThrottle.markInteraction()
               val capture = latestCapture.value
               if (event.action == AndroidKeyEvent.ACTION_UP && consumedUpKeyCode == event.keyCode) {
                 consumedUpKeyCode = null
@@ -521,43 +522,34 @@ private fun FeedModeChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusScale by
+  val focusScaleState =
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
       label = "feed_chip_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> Color.White
-          selected -> colors.glowAccent.copy(alpha = 0.9f)
-          else -> colors.borderSubtle.copy(alpha = 0.85f)
-        },
-      animationSpec = tween(durationMillis = 100),
-      label = "feed_chip_border",
-    )
-  val bgColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active && selected -> colors.glowAccent.copy(alpha = 0.42f)
-          active -> Color.White.copy(alpha = 0.16f)
-          selected -> colors.glowAccent.copy(alpha = 0.22f)
-          else -> colors.surfaceGlass.copy(alpha = 0.65f)
-        },
-      animationSpec = tween(durationMillis = 100),
-      label = "feed_chip_bg",
-    )
+  val borderColor =
+    when {
+      active -> Color.White
+      selected -> colors.glowAccent.copy(alpha = 0.9f)
+      else -> colors.borderSubtle.copy(alpha = 0.85f)
+    }
+  val bgColor =
+    when {
+      active && selected -> colors.glowAccent.copy(alpha = 0.42f)
+      active -> Color.White.copy(alpha = 0.16f)
+      selected -> colors.glowAccent.copy(alpha = 0.22f)
+      else -> colors.surfaceGlass.copy(alpha = 0.65f)
+    }
 
   Surface(
     modifier =
       modifier
         .height(48.dp)
         .graphicsLayer {
-          scaleX = focusScale
-          scaleY = focusScale
+          val s = focusScaleState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -784,23 +776,19 @@ private fun ContextMenuActionRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.028f else 1f,
-      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
       label = "ctx_action_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active && destructive -> Color(0xFFFCA5A5)
-          active -> colors.borderFocus
-          highlighted -> colors.glowAccent.copy(alpha = 0.65f)
-          else -> colors.borderSubtle
-        },
-      label = "ctx_action_border",
-    )
+  val borderColor =
+    when {
+      active && destructive -> Color(0xFFFCA5A5)
+      active -> colors.borderFocus
+      highlighted -> colors.glowAccent.copy(alpha = 0.65f)
+      else -> colors.borderSubtle
+    }
   val accentColor =
     when {
       destructive -> colors.liveRed
@@ -827,8 +815,9 @@ private fun ContextMenuActionRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = 52.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -976,10 +965,10 @@ private fun AppPickerRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.024f else 1f,
-      animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
       label = "picker_row_scale",
     )
   val bgBrush =
@@ -994,8 +983,9 @@ private fun AppPickerRow(
       Modifier.fillMaxWidth()
         .defaultMinSize(minHeight = 56.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(app.id) {
@@ -1081,38 +1071,28 @@ private fun TileActionChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = (isFocused || isHovered) && enabled
-  val scale by
+  val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
       label = "tile_action_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          !enabled -> colors.borderSubtle.copy(alpha = 0.28f)
-          active && destructive -> Color(0xFFFCA5A5)
-          active -> Color.White
-          destructive -> colors.liveRed.copy(alpha = 0.45f)
-          else -> colors.borderSubtle.copy(alpha = 0.85f)
-        },
-      animationSpec = tween(durationMillis = 100),
-      label = "tile_action_border",
-    )
-  val bgColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          !enabled -> colors.surfaceGlass.copy(alpha = 0.28f)
-          active && destructive -> Color(0xFFDC2626)
-          active -> colors.glowAccent.copy(alpha = 0.34f)
-          destructive -> Color(0x2AEF4444)
-          else -> colors.surfaceGlass.copy(alpha = 0.72f)
-        },
-      animationSpec = tween(durationMillis = 100),
-      label = "tile_action_bg",
-    )
+  val borderColor =
+    when {
+      !enabled -> colors.borderSubtle.copy(alpha = 0.28f)
+      active && destructive -> Color(0xFFFCA5A5)
+      active -> Color.White
+      destructive -> colors.liveRed.copy(alpha = 0.45f)
+      else -> colors.borderSubtle.copy(alpha = 0.85f)
+    }
+  val bgColor =
+    when {
+      !enabled -> colors.surfaceGlass.copy(alpha = 0.28f)
+      active && destructive -> Color(0xFFDC2626)
+      active -> colors.glowAccent.copy(alpha = 0.34f)
+      destructive -> Color(0x2AEF4444)
+      else -> colors.surfaceGlass.copy(alpha = 0.72f)
+    }
   val contentTint =
     when {
       !enabled -> colors.textMuted.copy(alpha = 0.45f)
@@ -1126,8 +1106,9 @@ private fun TileActionChip(
       modifier
         .height(48.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -3071,22 +3052,18 @@ private fun HdmiPresetChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
+  val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.05f else if (selected) 1.02f else 1f,
-      animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
       label = "hdmi_preset_scale",
     )
-  val borderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          active -> colors.borderFocus
-          selected -> colors.glowAccent
-          else -> colors.borderSubtle
-        },
-      label = "hdmi_preset_border",
-    )
+  val borderColor =
+    when {
+      active -> colors.borderFocus
+      selected -> colors.glowAccent
+      else -> colors.borderSubtle
+    }
   val bgBrush =
     remember(selected, active, colors) {
       when {
@@ -3106,8 +3083,9 @@ private fun HdmiPresetChip(
       modifier
         .defaultMinSize(minHeight = 58.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scaleState.value
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(preset.label) {

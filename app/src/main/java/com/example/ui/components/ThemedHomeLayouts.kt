@@ -842,17 +842,19 @@ fun MacOsWallpaperBackdrop(
         }
       val livePhaseState = remember { mutableFloatStateOf(0.08f) }
       val context = LocalContext.current
-      val isHighRes4K =
+      val isTvPerfProfile =
         remember(context) {
           val dm = context.resources.displayMetrics
-          dm.widthPixels >= 2560 || dm.heightPixels >= 1440
+          dm.widthPixels >= 1280 || dm.heightPixels >= 720
         }
-      LaunchedEffect(animateLiveOrbs, isHighRes4K) {
+      LaunchedEffect(animateLiveOrbs, isTvPerfProfile) {
         if (!animateLiveOrbs) return@LaunchedEffect
+        delay(220L)
         var lastNanos = 0L
         var lastEmitNanos = 0L
-        // Gentle 22s nebula orbit: ~24 FPS on 4K / ~30 FPS on HD, and fully paused during D-pad navigation
-        val minStepNanos = if (isHighRes4K) 41_666_666L else 33_333_333L
+        // Gentle 22s nebula orbit: ~16 FPS on TV/large screens (Xiaomi 4K reports 1920x1080 logical),
+        // ~24 FPS on compact screens, and fully paused during D-pad navigation
+        val minStepNanos = if (isTvPerfProfile) 62_000_000L else 41_666_666L
         while (true) {
           withFrameNanos { now ->
             if (UiPerfThrottle.isActivelyNavigating()) {
@@ -2045,7 +2047,7 @@ fun MacOsHomeContent(
       val isRandomBg = LocalIsRandomWallpaperActive.current
       val randomShadow =
         remember(isRandomBg) {
-          if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 10f)
+          if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 3f)
           else null
         }
       Column(

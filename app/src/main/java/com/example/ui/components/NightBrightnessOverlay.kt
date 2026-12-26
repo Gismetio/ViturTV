@@ -73,7 +73,7 @@ fun NightBrightnessOverlay(
     shape = RoundedCornerShape(22.dp),
     color = Color(0xF0111622),
     border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.45f)),
-    shadowElevation = 10.dp,
+    shadowElevation = 0.dp,
     modifier =
       modifier
         .widthIn(min = 320.dp, max = 460.dp)

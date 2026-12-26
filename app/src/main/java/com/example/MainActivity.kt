@@ -483,7 +483,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       isScreensaverSettingsOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
 
-  val anyDialogOpen = anySettingsDialogOpen || isScreensaverActive
+  val anyPopupDialogOpen =
+    state.isAddTileDialogOpen ||
+      state.configuringTileApp != null ||
+      state.contextMenuApp != null ||
+      state.configuringHdmiInput != null
+
+  val anyDialogOpen = anySettingsDialogOpen || isScreensaverActive || anyPopupDialogOpen
 
   DisposableEffect(hostActivity, isScreensaverActive, state.isBrightnessSliderOpen) {
     hostActivity?.isScreensaverCurrentlyVisible = isScreensaverActive
@@ -795,18 +801,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             state.activeTab == LauncherTab.HOME &&
               !isSettingsMenuOpen &&
               !isCarouselSourceMenuOpen &&
-              !state.isSettingsOpen &&
-              !state.isWeatherSettingsOpen &&
-              !state.isCarouselSettingsOpen &&
-              !state.isRemoteButtonsSettingsOpen &&
-              !state.isCameraSettingsOpen &&
-              !state.isCameraSelectionOpen &&
-              !state.isCameraReorderOpen &&
-              !state.isAppearanceOpen &&
-              !state.isThemesOpen &&
-              !state.isAboutOpen &&
-              !state.diagnostics.isOpen &&
-              !state.yandexSmartHome.isOpen &&
+              !anyDialogOpen &&
               !state.isCameraFullscreen &&
               state.fullscreenPreview == null
           MacOsWallpaperBackdrop(

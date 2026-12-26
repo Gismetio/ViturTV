@@ -112,13 +112,8 @@ internal fun HeroPageIndicatorDots(
     val inactiveScale = if (compactDots) 0.75f else 0.8f
     repeat(pageCount) { index ->
       val isActive = index == activePage
-      val dotColor by
-        animateColorAsState(
-          targetValue =
-            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f),
-          animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-          label = "hero_dot_color_$index",
-        )
+      val dotColor =
+        if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f)
       val dotScaleState =
         animateFloatAsState(
           targetValue = if (isActive) 1f else inactiveScale,
