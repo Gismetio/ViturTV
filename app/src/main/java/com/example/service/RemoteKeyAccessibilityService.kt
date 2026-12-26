@@ -58,12 +58,19 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       serviceInfo = info
     }
     val controller =
-      GlobalBrightnessOverlayController(applicationContext) { newPercent ->
-        _globalBrightnessPercent.value = newPercent
-        schedulePersistBrightness(newPercent)
-      }
+      GlobalBrightnessOverlayController(
+        serviceContext = this,
+        onBrightnessChanged = { newPercent ->
+          _globalBrightnessPercent.value = newPercent
+          schedulePersistBrightness(newPercent)
+        },
+        onOverlayError = {
+          _isGlobalOverlayAvailable.value = false
+        },
+      )
     brightnessOverlay = controller
     activeInstance = this
+    _isGlobalOverlayAvailable.value = true
     _isServiceConnected.value = true
 
     serviceScope.launch {
@@ -118,6 +125,7 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       activeInstance = null
     }
     _isServiceConnected.value = false
+    _isGlobalOverlayAvailable.value = false
   }
 
   override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -177,7 +185,15 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
           consumedKeyUpKeyCode = keyCode
           consumedKeyUpScanCode = scanCode
-          overlay?.openOrCycle()
+          val shown = overlay?.openOrCycle() == true
+          if (!shown) {
+            val handler = activeActionHandler
+            if (handler != null && isLauncherInForeground) {
+              mainHandler.post { handler(match) }
+            } else {
+              showToast("Не удалось показать ползунок яркости")
+            }
+          }
         }
         return true
       }
@@ -332,6 +348,9 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
     private val _isServiceConnected = MutableStateFlow(false)
     val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
 
+    private val _isGlobalOverlayAvailable = MutableStateFlow(false)
+    val isGlobalOverlayAvailable: StateFlow<Boolean> = _isGlobalOverlayAvailable.asStateFlow()
+
     private val _globalBrightnessPercent =
       MutableStateFlow(NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT)
     val globalBrightnessPercent: StateFlow<Int> = _globalBrightnessPercent.asStateFlow()
@@ -350,9 +369,9 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
     }
 
     fun requestOpenOrCycleBrightness(): Boolean {
+      if (!_isGlobalOverlayAvailable.value) return false
       val overlay = activeInstance?.brightnessOverlay ?: return false
-      overlay.openOrCycle()
-      return true
+      return overlay.openOrCycle()
     }
 
     fun isServiceEnabledInSettings(context: Context): Boolean =

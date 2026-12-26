@@ -1413,6 +1413,7 @@ fun MacOsHomeContent(
   onBoostTv: () -> Unit = {},
   canOpenSourceMenu: Boolean = false,
   onOpenSourceMenu: () -> Unit = {},
+  spotlightBridgeFocusRequester: FocusRequester = remember { FocusRequester() },
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -1471,8 +1472,8 @@ fun MacOsHomeContent(
       List(maxDockPerPage) { dockFocusRequester }
     }
     val spotlightFocusRequester = remember { FocusRequester() }
-    val spotlightBridgeFocusRequester = remember { FocusRequester() }
     var allowSpotlightBridgeFocus by remember { mutableStateOf(false) }
+    var spotlightBridgeHasFocus by remember { mutableStateOf(false) }
     var pendingSpotlightFocusAfterLoad by remember { mutableStateOf(false) }
     var pendingSourceMenuFocus by remember { mutableStateOf(false) }
     val sourceMenuClosedAtMs = remember { longArrayOf(0L) }
@@ -1863,11 +1864,16 @@ fun MacOsHomeContent(
           return@LaunchedEffect
         }
         if (pendingSourceMenuFocus && focusedZone == ThemedZone.PREVIEW && !latestIsCarouselLoading && latestPreviews.isNotEmpty()) {
-          withFrameNanos {}
           pendingSourceMenuFocus = false
           pendingSpotlightFocusAfterLoad = false
-          allowSpotlightBridgeFocus = false
           spotlightEnterTick++
+          var waited = 0
+          repeat(2) { withFrameNanos {} }
+          while (spotlightBridgeHasFocus && waited < 8) {
+            withFrameNanos {}
+            waited++
+          }
+          allowSpotlightBridgeFocus = false
           return@LaunchedEffect
         }
         delay(60L)
@@ -1890,8 +1896,14 @@ fun MacOsHomeContent(
             if (pendingSourceMenuFocus) {
               pendingSourceMenuFocus = false
               pendingSpotlightFocusAfterLoad = false
-              allowSpotlightBridgeFocus = false
               spotlightEnterTick++
+              var waited = 0
+              repeat(2) { withFrameNanos {} }
+              while (spotlightBridgeHasFocus && waited < 8) {
+                withFrameNanos {}
+                waited++
+              }
+              allowSpotlightBridgeFocus = false
             } else {
               runCatching { spotlightFocusRequester.requestFocus() }
               allowSpotlightBridgeFocus = false
@@ -2051,6 +2063,7 @@ fun MacOsHomeContent(
                     (state.isCarouselLoading && focusedZone == ThemedZone.PREVIEW)
               }
               .focusRequester(spotlightBridgeFocusRequester)
+              .onFocusChanged { spotlightBridgeHasFocus = it.isFocused }
               .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
                   when (keyEvent.key) {
@@ -3520,6 +3533,10 @@ fun PlayStatoonHomeContent(
       val closed = wasOverlayOpen && !isOverlayOpen
       wasOverlayOpen = isOverlayOpen
       if (closed) {
+        if (focusedZone == ThemedZone.PREVIEW && hasPreviews && !state.isCarouselLoading) {
+          focusPreviewArea()
+          return@LaunchedEffect
+        }
         delay(60L)
         if (focusedZone == ThemedZone.PREVIEW && (hasPreviews || state.isCarouselLoading)) {
           if (!state.isCarouselLoading) focusPreviewArea()

@@ -164,6 +164,7 @@ fun AeroTopBar(
   showWeatherTab: Boolean,
   homeResetTick: Int = 0,
   isSettingsMenuOpen: Boolean = false,
+  blockFocus: Boolean = false,
   homeTabFocusRequester: FocusRequester,
   appsTabFocusRequester: FocusRequester,
   settingsButtonFocusRequester: FocusRequester = remember { FocusRequester() },
@@ -238,20 +239,28 @@ fun AeroTopBar(
           label = "Главная",
           selected = activeTab == LauncherTab.HOME,
           onClick = { onSelectTab(LauncherTab.HOME) },
-          modifier = Modifier.focusRequester(homeTabFocusRequester).testTag("tab_home"),
+          modifier =
+            Modifier.focusProperties { canFocus = !blockFocus }
+              .focusRequester(homeTabFocusRequester)
+              .testTag("tab_home"),
         )
         TopPillTab(
           label = "Приложения",
           selected = activeTab == LauncherTab.APPS,
           onClick = { onSelectTab(LauncherTab.APPS) },
-          modifier = Modifier.focusRequester(appsTabFocusRequester).testTag("tab_apps"),
+          modifier =
+            Modifier.focusProperties { canFocus = !blockFocus }
+              .focusRequester(appsTabFocusRequester)
+              .testTag("tab_apps"),
         )
         if (showWeatherTab) {
           TopPillTab(
             label = "Погода",
             selected = activeTab == LauncherTab.WEATHER,
             onClick = { onSelectTab(LauncherTab.WEATHER) },
-            modifier = Modifier.testTag("tab_weather"),
+            modifier =
+              Modifier.focusProperties { canFocus = !blockFocus }
+                .testTag("tab_weather"),
           )
         }
       }
@@ -262,7 +271,8 @@ fun AeroTopBar(
         label = "Настройки",
         onClick = onToggleSettingsMenu,
         modifier =
-          Modifier.focusRequester(settingsButtonFocusRequester)
+          Modifier.focusProperties { canFocus = !blockFocus }
+            .focusRequester(settingsButtonFocusRequester)
             .testTag("settings_button"),
       )
     }
@@ -1199,6 +1209,7 @@ fun HomeDashboardContent(
   onRefreshSystemStats: () -> Unit = {},
   onBoostTv: () -> Unit = {},
   onOpenSourceMenu: () -> Unit = {},
+  carouselBridgeFocusRequester: FocusRequester = remember { FocusRequester() },
   modifier: Modifier = Modifier,
 ) {
   val pageSize = 6
@@ -1215,8 +1226,8 @@ fun HomeDashboardContent(
   var lastHandledTopBarReturnTick by remember { mutableIntStateOf(returnFromTopBarTick) }
   var lastHandledResumeTick by remember { mutableIntStateOf(state.resumeFocusTick) }
   var lastHandledHomeResetTick by remember { mutableIntStateOf(state.homeResetTick) }
-  val carouselBridgeFocusRequester = remember { FocusRequester() }
   var allowCarouselBridgeFocus by remember { mutableStateOf(false) }
+  var carouselBridgeHasFocus by remember { mutableStateOf(false) }
   var pendingCarouselFocusAfterLoad by remember { mutableStateOf(false) }
   var pendingSourceMenuFocus by remember { mutableStateOf(false) }
   val sourceMenuClosedAtMs = remember { longArrayOf(0L) }
@@ -1843,17 +1854,22 @@ fun HomeDashboardContent(
         runCatching { carouselBridgeFocusRequester.requestFocus() }
         return@LaunchedEffect
       }
-      // Restore immediately (without a 60ms blank gap) when closing the carousel source menu
-      // so FocusManager never jumps focus onto another Home element.
+      // Restore immediately when closing the carousel source menu without dropping the bridge first,
+      // so FocusManager never kicks focus onto the top "Главная" tab.
       if (pendingSourceMenuFocus && dockFocusRef.zone == HomeFocusZone.CAROUSEL && !currentIsCarouselLoading) {
-        withFrameNanos {}
         if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
           heroGroupState = HeroGroupState.APP_PREVIEW
         }
         pendingSourceMenuFocus = false
         pendingCarouselFocusAfterLoad = false
-        allowCarouselBridgeFocus = false
         enterCarouselTick++
+        var waited = 0
+        repeat(2) { withFrameNanos {} }
+        while (carouselBridgeHasFocus && waited < 8) {
+          withFrameNanos {}
+          waited++
+        }
+        allowCarouselBridgeFocus = false
         return@LaunchedEffect
       }
       delay(60L)
@@ -1873,8 +1889,14 @@ fun HomeDashboardContent(
                 } else if (pendingSourceMenuFocus) {
                   pendingSourceMenuFocus = false
                   pendingCarouselFocusAfterLoad = false
-                  allowCarouselBridgeFocus = false
                   enterCarouselTick++
+                  var waited = 0
+                  repeat(2) { withFrameNanos {} }
+                  while (carouselBridgeHasFocus && waited < 8) {
+                    withFrameNanos {}
+                    waited++
+                  }
+                  allowCarouselBridgeFocus = false
                 } else {
                   restoreCarouselTick++
                   allowCarouselBridgeFocus = false
@@ -1885,8 +1907,14 @@ fun HomeDashboardContent(
                   heroGroupState = HeroGroupState.APP_PREVIEW
                   pendingSourceMenuFocus = false
                   pendingCarouselFocusAfterLoad = false
-                  allowCarouselBridgeFocus = false
                   enterCarouselTick++
+                  var waited = 0
+                  repeat(2) { withFrameNanos {} }
+                  while (carouselBridgeHasFocus && waited < 8) {
+                    withFrameNanos {}
+                    waited++
+                  }
+                  allowCarouselBridgeFocus = false
                 } else {
                   restoreCarouselTick++
                 }
@@ -1904,8 +1932,14 @@ fun HomeDashboardContent(
               if (pendingSourceMenuFocus) {
                 pendingSourceMenuFocus = false
                 pendingCarouselFocusAfterLoad = false
-                allowCarouselBridgeFocus = false
                 enterCarouselTick++
+                var waited = 0
+                repeat(2) { withFrameNanos {} }
+                while (carouselBridgeHasFocus && waited < 8) {
+                  withFrameNanos {}
+                  waited++
+                }
+                allowCarouselBridgeFocus = false
               } else {
                 restoreCarouselTick++
                 allowCarouselBridgeFocus = false
@@ -2092,6 +2126,7 @@ fun HomeDashboardContent(
       onBoostTv = onBoostTv,
       canOpenSourceMenu = canOpenSourceMenu,
       onOpenSourceMenu = currentOnOpenSourceMenu,
+      spotlightBridgeFocusRequester = carouselBridgeFocusRequester,
       modifier = modifier,
     )
     return
@@ -2233,6 +2268,7 @@ fun HomeDashboardContent(
                     (state.isCarouselLoading && dockFocusRef.zone == HomeFocusZone.CAROUSEL)
               }
               .focusRequester(carouselBridgeFocusRequester)
+              .onFocusChanged { carouselBridgeHasFocus = it.isFocused }
               .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
                   when (keyEvent.key) {

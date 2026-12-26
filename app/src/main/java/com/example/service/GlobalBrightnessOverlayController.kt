@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -32,11 +33,12 @@ import kotlin.math.sin
  * and the HUD window is removed automatically after 4.5s of inactivity.
  */
 class GlobalBrightnessOverlayController(
-  private val context: Context,
+  private val serviceContext: Context,
   private val onBrightnessChanged: (percent: Int) -> Unit,
+  private val onOverlayError: ((Throwable) -> Unit)? = null,
 ) {
 
-  private val windowManager = context.getSystemService(WindowManager::class.java)
+  private val windowManager = serviceContext.getSystemService(WindowManager::class.java)
   private val mainHandler = Handler(Looper.getMainLooper())
 
   private var dimView: View? = null
@@ -63,14 +65,14 @@ class GlobalBrightnessOverlayController(
     TypedValue.applyDimension(
       TypedValue.COMPLEX_UNIT_DIP,
       value.toFloat(),
-      context.resources.displayMetrics,
+      serviceContext.resources.displayMetrics,
     ).roundToInt()
 
   private fun dpF(value: Float): Float =
     TypedValue.applyDimension(
       TypedValue.COMPLEX_UNIT_DIP,
       value,
-      context.resources.displayMetrics,
+      serviceContext.resources.displayMetrics,
     )
 
   fun applyBrightness(percent: Int, notifyListener: Boolean = false) {
@@ -88,12 +90,13 @@ class GlobalBrightnessOverlayController(
     }
   }
 
-  fun openOrCycle() {
-    if (!isHudVisible) {
+  fun openOrCycle(): Boolean {
+    return if (!isHudVisible) {
       showHud()
     } else {
       val next = NightBrightnessDefaults.cycleBrightnessPercent(currentBrightnessPercent)
       applyBrightness(next, notifyListener = true)
+      true
     }
   }
 
@@ -103,34 +106,45 @@ class GlobalBrightnessOverlayController(
     applyBrightness(next, notifyListener = true)
   }
 
-  fun showHud() {
-    runOnMain {
-      if (windowManager == null) return@runOnMain
-      if (hudView == null) {
-        hudView = buildHudView()
-      }
-      val view = hudView ?: return@runOnMain
-      updateHudVisuals(currentBrightnessPercent)
-      if (!isHudVisible) {
-        val params =
-          WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-          ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(32)
-          }
-        val added = runCatching { windowManager.addView(view, params) }.isSuccess
-        if (added) {
-          isHudVisible = true
-        }
-      }
-      scheduleAutoHide()
+  fun showHud(): Boolean {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      mainHandler.post { showHud() }
+      return true
     }
+    if (windowManager == null) return false
+    if (hudView == null) {
+      hudView = buildHudView()
+    }
+    val view = hudView ?: return false
+    updateHudVisuals(currentBrightnessPercent)
+    if (!isHudVisible) {
+      val params =
+        WindowManager.LayoutParams(
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          WindowManager.LayoutParams.WRAP_CONTENT,
+          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+          PixelFormat.TRANSLUCENT,
+        ).apply {
+          gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+          y = dp(32)
+        }
+      val added =
+        runCatching { windowManager.addView(view, params) }
+          .onFailure { err ->
+            Log.e(TAG, "Failed to add brightness HUD overlay", err)
+            onOverlayError?.invoke(err)
+          }
+          .isSuccess
+      if (added) {
+        isHudVisible = true
+      } else {
+        return false
+      }
+    }
+    scheduleAutoHide()
+    return true
   }
 
   fun hideHud() {
@@ -181,7 +195,7 @@ class GlobalBrightnessOverlayController(
       return
     }
     val scrim =
-      View(context).apply {
+      View(serviceContext).apply {
         setBackgroundColor(Color.BLACK)
         this.alpha = alpha
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -202,7 +216,13 @@ class GlobalBrightnessOverlayController(
             WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
       }
-    val added = runCatching { wm.addView(scrim, params) }.isSuccess
+    val added =
+      runCatching { wm.addView(scrim, params) }
+        .onFailure { err ->
+          Log.e(TAG, "Failed to add night dim overlay", err)
+          onOverlayError?.invoke(err)
+        }
+        .isSuccess
     if (added) {
       dimView = scrim
       // Keep HUD stacked above the dim scrim whenever dimming turns on while HUD is open
@@ -230,7 +250,7 @@ class GlobalBrightnessOverlayController(
     hudBgDrawable = containerBg
 
     val root =
-      LinearLayout(context).apply {
+      LinearLayout(serviceContext).apply {
         orientation = LinearLayout.VERTICAL
         background = containerBg
         setPadding(dp(18), dp(14), dp(18), dp(14))
@@ -240,7 +260,7 @@ class GlobalBrightnessOverlayController(
 
     // Header row: icon + title/hint + percentage badge
     val headerRow =
-      LinearLayout(context).apply {
+      LinearLayout(serviceContext).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
       }
@@ -253,13 +273,13 @@ class GlobalBrightnessOverlayController(
     iconBgDrawable = iconBg
 
     val iconHolder =
-      FrameLayout(context).apply {
+      FrameLayout(serviceContext).apply {
         background = iconBg
         layoutParams =
           LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) }
       }
     val modeIcon =
-      ModeIconView(context).apply {
+      ModeIconView(serviceContext).apply {
         layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
       }
     iconView = modeIcon
@@ -267,12 +287,12 @@ class GlobalBrightnessOverlayController(
     headerRow.addView(iconHolder)
 
     val textCol =
-      LinearLayout(context).apply {
+      LinearLayout(serviceContext).apply {
         orientation = LinearLayout.VERTICAL
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
       }
     val title =
-      TextView(context).apply {
+      TextView(serviceContext).apply {
         setTextColor(Color.parseColor("#FFF8FAFC"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -280,7 +300,7 @@ class GlobalBrightnessOverlayController(
       }
     titleView = title
     val hint =
-      TextView(context).apply {
+      TextView(serviceContext).apply {
         setTextColor(Color.parseColor("#B8CBD5E1"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         text = "← / → яркость  •  OK / Назад скрыть"
@@ -298,7 +318,7 @@ class GlobalBrightnessOverlayController(
       }
     badgeBgDrawable = badgeBg
     val badge =
-      TextView(context).apply {
+      TextView(serviceContext).apply {
         background = badgeBg
         setTextColor(Color.parseColor("#FFFBBF24"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -317,7 +337,7 @@ class GlobalBrightnessOverlayController(
 
     // Slider row: - button + bar + + button
     val sliderRow =
-      LinearLayout(context).apply {
+      LinearLayout(serviceContext).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         layoutParams =
@@ -328,7 +348,7 @@ class GlobalBrightnessOverlayController(
       }
 
     val minusBtn =
-      TextView(context).apply {
+      TextView(serviceContext).apply {
         text = "−"
         contentDescription = "Уменьшить яркость"
         gravity = Gravity.CENTER
@@ -347,7 +367,7 @@ class GlobalBrightnessOverlayController(
         setColor(Color.parseColor("#26FFFFFF"))
       }
     val track =
-      FrameLayout(context).apply {
+      FrameLayout(serviceContext).apply {
         background = trackBg
         layoutParams =
           LinearLayout.LayoutParams(0, dp(9), 1f).apply {
@@ -366,7 +386,7 @@ class GlobalBrightnessOverlayController(
     fillBgDrawable = fillBg
 
     val fill =
-      View(context).apply {
+      View(serviceContext).apply {
         background = fillBg
         layoutParams = FrameLayout.LayoutParams(dp(12), FrameLayout.LayoutParams.MATCH_PARENT)
       }
@@ -375,7 +395,7 @@ class GlobalBrightnessOverlayController(
     sliderRow.addView(track)
 
     val plusBtn =
-      TextView(context).apply {
+      TextView(serviceContext).apply {
         text = "+"
         contentDescription = "Увеличить яркость"
         gravity = Gravity.CENTER
@@ -497,6 +517,7 @@ class GlobalBrightnessOverlayController(
   }
 
   companion object {
+    private const val TAG = "GlobalBrightnessOverlay"
     private const val AUTO_HIDE_DELAY_MS = 4500L
   }
 }

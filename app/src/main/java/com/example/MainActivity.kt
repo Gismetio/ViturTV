@@ -396,6 +396,7 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     RemoteKeyAccessibilityService.isLauncherInForeground = true
+    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
     window.lockRefreshRateTo60Fps(this)
     intent?.getStringExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)?.let { bindingId ->
       intent?.removeExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)
@@ -408,6 +409,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onPause() {
     RemoteKeyAccessibilityService.isLauncherInForeground = false
+    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
     super.onPause()
   }
 
@@ -443,6 +445,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   val homeTabFocusRequester = remember { FocusRequester() }
   val appsTabFocusRequester = remember { FocusRequester() }
   val settingsButtonFocusRequester = remember { FocusRequester() }
+  val carouselSourceReturnFocusRequester = remember { FocusRequester() }
   var isSettingsMenuOpen by remember { mutableStateOf(false) }
   var savedSettingsSubmenu by remember { mutableStateOf(SettingsSubmenu.ROOT) }
   var savedSettingsSelectedIndex by remember { mutableIntStateOf(0) }
@@ -517,7 +520,12 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     }
   }
 
+  var isLauncherResumed by remember(lifecycleOwner) {
+    mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+  }
+
   LaunchedEffect(
+    isLauncherResumed,
     state.settings.screensaverEnabled,
     state.settings.screensaverTimeoutMinutes,
     anyDialogOpen,
@@ -526,7 +534,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     state.isCameraFullscreen,
     state.fullscreenPreview,
   ) {
-    if (!state.settings.screensaverEnabled ||
+    if (!isLauncherResumed ||
+      !state.settings.screensaverEnabled ||
       anyDialogOpen ||
       isSettingsMenuOpen ||
       isCarouselSourceMenuOpen ||
@@ -620,12 +629,28 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   DisposableEffect(lifecycleOwner) {
     var firstResumeSkipped = false
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) {
-        if (firstResumeSkipped) {
-          viewModel.onLauncherResumed()
-        } else {
-          firstResumeSkipped = true
+      when (event) {
+        Lifecycle.Event.ON_RESUME -> {
+          hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+          isLauncherResumed = true
+          if (firstResumeSkipped) {
+            viewModel.onLauncherResumed()
+          } else {
+            firstResumeSkipped = true
+          }
         }
+        Lifecycle.Event.ON_PAUSE -> {
+          isLauncherResumed = false
+          hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+        }
+        Lifecycle.Event.ON_STOP -> {
+          isLauncherResumed = false
+          // Never leave an old screensaver waiting underneath when returning from YouTube or another app.
+          if (isScreensaverActive && !returnToScreensaverSettingsAfterPreview) {
+            isScreensaverActive = false
+          }
+        }
+        else -> Unit
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -845,6 +870,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           showWeatherTab = state.settings.showWeatherTab,
           homeResetTick = state.homeResetTick,
           isSettingsMenuOpen = isSettingsMenuOpen,
+          blockFocus = isCarouselSourceMenuOpen,
           homeTabFocusRequester = homeTabFocusRequester,
           appsTabFocusRequester = appsTabFocusRequester,
           settingsButtonFocusRequester = settingsButtonFocusRequester,
@@ -917,6 +943,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                     isCarouselSourceMenuOpen = true
                   }
                 },
+                carouselBridgeFocusRequester = carouselSourceReturnFocusRequester,
               )
             }
             LauncherTab.APPS -> {
@@ -1339,7 +1366,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             sources = state.activePreviewSources,
             activeSourceId = state.activePreviewSourceId,
             onSelectSource = { source -> viewModel.setAppPreviewSource(targetApp, source) },
-            onDismiss = { isCarouselSourceMenuOpen = false },
+            onDismiss = {
+              runCatching { carouselSourceReturnFocusRequester.requestFocus() }
+              isCarouselSourceMenuOpen = false
+            },
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
           )
         } else {
@@ -1416,8 +1446,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
       // Zero-cost software night-mode dim scrim: handled globally by TYPE_ACCESSIBILITY_OVERLAY
       // whenever the Accessibility service is connected (avoids double-dimming).
-      val isGlobalOverlayActive by
+      val isServiceConnected by
         RemoteKeyAccessibilityService.isServiceConnected.collectAsStateWithLifecycle()
+      val isGlobalOverlayAvailable by
+        RemoteKeyAccessibilityService.isGlobalOverlayAvailable.collectAsStateWithLifecycle()
+      val isGlobalOverlayActive = isServiceConnected && isGlobalOverlayAvailable
       if (!isGlobalOverlayActive) {
         val dimAlpha = ((100 - state.nightBrightnessPercent).coerceIn(0, 80)) / 100f
         if (dimAlpha > 0f) {
