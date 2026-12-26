@@ -241,6 +241,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
           withFrameNanos {}
           runCatching { reportFullyDrawn() }
+          // Drop redundant full-screen 4K windowBackground overdraw once our opaque Compose root is drawn
+          runCatching { window.setBackgroundDrawable(null) }
           vm.onFirstFrameRendered()
         }
         AeroTvLauncherScreen(viewModel = vm)
@@ -267,11 +269,15 @@ class MainActivity : ComponentActivity() {
 
   override fun onUserInteraction() {
     super.onUserInteraction()
-    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+    val now = android.os.SystemClock.uptimeMillis()
+    lastUserActivityMs = now
+    com.example.ui.components.UiPerfThrottle.markInteraction(now)
   }
 
   override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
-    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+    val now = android.os.SystemClock.uptimeMillis()
+    lastUserActivityMs = now
+    com.example.ui.components.UiPerfThrottle.markInteraction(now)
     if (isScreensaverCurrentlyVisible) {
       if (event.action == AndroidKeyEvent.ACTION_DOWN) {
         consumeWakeKeyUpCode = event.keyCode

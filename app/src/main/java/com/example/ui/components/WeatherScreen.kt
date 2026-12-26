@@ -149,6 +149,7 @@ fun NewYearSnowCap(
   cornerRadius: Dp = 16.dp,
   modifier: Modifier = Modifier,
   seed: Int = 0,
+  simplified: Boolean = false,
 ) {
   if (!LocalNewYearMode.current) return
 
@@ -267,37 +268,44 @@ fun NewYearSnowCap(
                 Triple(sx, sy, (0.55f + rng.nextFloat() * 0.55f).dp.toPx())
               }
 
-            val rPx = cornerRadius.toPx().coerceAtMost(w * 0.5f)
-            val topClipPath = Path().apply {
-              addRoundRect(
-                RoundRect(
-                  left = 0f,
-                  top = 0f,
-                  right = w,
-                  bottom = h + rPx,
-                  topLeftCornerRadius = CornerRadius(rPx, rPx),
-                  topRightCornerRadius = CornerRadius(rPx, rPx),
-                )
-              )
-            }
-
-            onDrawBehind {
-              clipPath(topClipPath) {
-                drawPath(path = shadowPath, brush = frostHaloBrush)
+            if (simplified) {
+              // Lightweight single-path snow rim without stencil clipPath or specks for dense 4K grids
+              onDrawBehind {
                 drawPath(path = driftPath, brush = snowTopBrush)
-                for (glint in glints) {
-                  drawCircle(
-                    color = Color(0xCCFFFFFF),
-                    radius = glint.third,
-                    center = Offset(glint.first, glint.second),
+              }
+            } else {
+              val rPx = cornerRadius.toPx().coerceAtMost(w * 0.5f)
+              val topClipPath = Path().apply {
+                addRoundRect(
+                  RoundRect(
+                    left = 0f,
+                    top = 0f,
+                    right = w,
+                    bottom = h + rPx,
+                    topLeftCornerRadius = CornerRadius(rPx, rPx),
+                    topRightCornerRadius = CornerRadius(rPx, rPx),
                   )
-                }
-                for (speck in specks) {
-                  drawCircle(
-                    color = Color(0x66F0F9FF),
-                    radius = speck.third,
-                    center = Offset(speck.first, speck.second),
-                  )
+                )
+              }
+
+              onDrawBehind {
+                clipPath(topClipPath) {
+                  drawPath(path = shadowPath, brush = frostHaloBrush)
+                  drawPath(path = driftPath, brush = snowTopBrush)
+                  for (glint in glints) {
+                    drawCircle(
+                      color = Color(0xCCFFFFFF),
+                      radius = glint.third,
+                      center = Offset(glint.first, glint.second),
+                    )
+                  }
+                  for (speck in specks) {
+                    drawCircle(
+                      color = Color(0x66F0F9FF),
+                      radius = speck.third,
+                      center = Offset(speck.first, speck.second),
+                    )
+                  }
                 }
               }
             }
@@ -2839,7 +2847,11 @@ fun WeatherAnimatedOverlay(
       }
     while (isActive) {
       withFrameNanos { now ->
-        if (lastNanos > 0L && now - lastEmitNanos >= minFrameStepNanos) {
+        // Yield full 4K GPU/RenderThread frame budget during active D-pad cursor navigation
+        if (UiPerfThrottle.isActivelyNavigating()) {
+          lastNanos = now
+          lastEmitNanos = now
+        } else if (lastNanos > 0L && now - lastEmitNanos >= minFrameStepNanos) {
           val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.08f)
           timeSec += dt
           lastEmitNanos = now
@@ -2895,7 +2907,14 @@ fun WeatherAnimatedOverlay(
     when (effect) {
       WeatherEffectType.SNOW -> {
         val windDrift = timeSec * 0.012f
-        particles.snowflakes.forEach { flake ->
+        val maxFlakes = if (isHighRes4K) 20 else particles.snowflakes.size
+        val step = if (isHighRes4K) 2 else 1
+        var drawn = 0
+        var idx = 0
+        while (idx < particles.snowflakes.size && drawn < maxFlakes) {
+          val flake = particles.snowflakes[idx]
+          idx += step
+          drawn++
           val y = ((timeSec * flake.speed * verticalSpeedMult + flake.seed) % 1.18f - 0.09f) * height
           val sway =
             (sin((timeSec * flake.swayFreq + flake.seed).toDouble()).toFloat() * 0.72f +
@@ -2914,7 +2933,7 @@ fun WeatherAnimatedOverlay(
             0.84f + 0.16f * sin((timeSec * 2.2f + flake.seed * 3f).toDouble()).toFloat()
           val dstOffset = IntOffset((x - drawSize / 2f).roundToInt(), (y - drawSize / 2f).roundToInt())
           val dstSize = IntSize(drawSize, drawSize)
-          if (flake.variant == 0) {
+          if (isHighRes4K || flake.variant == 0) {
             drawImage(
               image = sprite,
               dstOffset = dstOffset,

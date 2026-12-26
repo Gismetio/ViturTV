@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 private val AppCardShape = RoundedCornerShape(14.dp)
 private val AppArtShape = RoundedCornerShape(10.dp)
 private val MacOsAppCardShape = RoundedCornerShape(20.dp)
+private val StaticFullFocusState = androidx.compose.runtime.mutableFloatStateOf(1f)
 
 internal fun computeTargetSlotWhenMovingDownToNextPage(
   colIndex: Int,
@@ -767,17 +768,6 @@ private fun AppLibraryCard(
   val glowAccent = colors.glowAccent
   val themeCardShape = if (isMacOs) MacOsAppCardShape else layoutTheme.cardShape
 
-  val focusProgressState =
-    if (isMacOs) {
-      null
-    } else {
-      animateFloatAsState(
-        targetValue = if (active) 1f else 0f,
-        animationSpec = snap(),
-        label = "app_card_focus",
-      )
-    }
-
   Box(
     modifier =
       modifier
@@ -918,12 +908,13 @@ private fun AppLibraryCard(
       NewYearSnowCap(
         cornerRadius = themeCardCorner,
         seed = app.id.hashCode(),
+        simplified = true,
         modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
       )
 
-      if (active || focusProgressState!!.value > 0.001f) {
+      if (active) {
         FocusHighlightOverlay(
-          focusProgressState = focusProgressState!!,
+          focusProgressState = StaticFullFocusState,
           cornerRadius = themeCardCorner,
           smallCornerRadius = themeCardSmallCorner,
           accentColor = glowAccent,

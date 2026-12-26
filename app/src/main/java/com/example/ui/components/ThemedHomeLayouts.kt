@@ -76,6 +76,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -838,18 +840,37 @@ fun MacOsWallpaperBackdrop(
               StaticWallpaperBitmapCache.liveOrbCache.put(k, it)
             }
         }
-      val phaseState: androidx.compose.runtime.State<Float>? =
-        if (animateLiveOrbs) {
-          val transition = rememberInfiniteTransition(label = "macos_live_wp")
-          transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "macos_live_phase",
-          )
-        } else {
-          null
+      val livePhaseState = remember { mutableFloatStateOf(0.08f) }
+      val context = LocalContext.current
+      val isHighRes4K =
+        remember(context) {
+          val dm = context.resources.displayMetrics
+          dm.widthPixels >= 2560 || dm.heightPixels >= 1440
         }
+      LaunchedEffect(animateLiveOrbs, isHighRes4K) {
+        if (!animateLiveOrbs) return@LaunchedEffect
+        var lastNanos = 0L
+        var lastEmitNanos = 0L
+        // Gentle 22s nebula orbit: ~24 FPS on 4K / ~30 FPS on HD, and fully paused during D-pad navigation
+        val minStepNanos = if (isHighRes4K) 41_666_666L else 33_333_333L
+        while (true) {
+          withFrameNanos { now ->
+            if (UiPerfThrottle.isActivelyNavigating()) {
+              lastNanos = now
+              lastEmitNanos = now
+            } else if (lastNanos > 0L && now - lastEmitNanos >= minStepNanos) {
+              val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.1f)
+              livePhaseState.floatValue = (livePhaseState.floatValue + dtSec / 22f) % 1f
+              lastNanos = now
+              lastEmitNanos = now
+            } else if (lastNanos == 0L) {
+              lastNanos = now
+              lastEmitNanos = now
+            }
+          }
+        }
+      }
+      val phaseState: androidx.compose.runtime.State<Float>? = if (animateLiveOrbs) livePhaseState else null
       // Static opaque RGB_565 base + 3 tiny (96x96) Gaussian orbs (~126 KB total in GPU L1 cache):
       // Smooth periodic Lissajous orbits via pure RenderThread graphicsLayer translation.
       // Zero seams, zero stripes, zero recompositions, low fillrate for locked high FPS on 4K TVs.
@@ -1170,14 +1191,22 @@ fun PlayStatoonHeroBackdrop(
               contentDescription = null,
               contentScale = ContentScale.Crop,
               filterQuality = FilterQuality.Low,
+              alpha = 0.92f,
               modifier =
                 Modifier.fillMaxWidth(0.76f)
                   .fillMaxHeight(0.88f)
-                  .align(Alignment.TopEnd)
-                  .graphicsLayer { alpha = 0.92f },
+                  .align(Alignment.TopEnd),
             )
-            Box(modifier = Modifier.fillMaxSize().background(leftFadeScrim))
-            Box(modifier = Modifier.fillMaxSize().background(bottomFadeScrim))
+            // Single merged drawWithCache pass cuts 2 full-screen 4K scrim layers to 1
+            Spacer(
+              modifier =
+                Modifier.fillMaxSize().drawWithCache {
+                  onDrawBehind {
+                    drawRect(brush = leftFadeScrim)
+                    drawRect(brush = bottomFadeScrim)
+                  }
+                }
+            )
           }
         }
         fallbackId != null && fallbackApp != null -> {
@@ -2015,8 +2044,10 @@ fun MacOsHomeContent(
       val compactHeroHeader = isCompact || isCameraMode || isYandexSplitMode || forceYandexHero
       val isRandomBg = LocalIsRandomWallpaperActive.current
       val randomShadow =
-        if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 10f)
-        else null
+        remember(isRandomBg) {
+          if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 10f)
+          else null
+        }
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.graphicsLayer {}.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
@@ -4038,9 +4069,6 @@ private fun PlayStatoonAppIconTile(
     label = "ps_icon_halo",
   )
   val tileShape = remember { RoundedCornerShape(14.dp) }
-  val showFocusHighlight by remember {
-    derivedStateOf { isFocused || focusProgress.value > 0.001f }
-  }
 
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -4053,8 +4081,6 @@ private fun PlayStatoonAppIconTile(
             val s = 1f + 0.18f * focusProgress.value
             scaleX = s
             scaleY = s
-            clip = true
-            shape = tileShape
           }
           .border(
             width = if (isSettled && !active) 1.5.dp else 1.dp,
@@ -4123,17 +4149,15 @@ private fun PlayStatoonAppIconTile(
           ),
     ) {
       SquareAppIconArtwork(app = app, cornerRadius = 14.dp, modifier = Modifier.fillMaxSize())
-      if (showFocusHighlight) {
-        FocusHighlightOverlay(
-          focusProgressState = focusProgress,
-          cornerRadius = 14.dp,
-          accentColor = Color(0xFFDBEAFE),
-          borderColor = Color.White,
-          borderWidth = 2.5.dp,
-          focusFillColor = Color.White.copy(alpha = 0.08f),
-          outerHaloColor = Color(0x8893C5FD),
-        )
-      }
+      FocusHighlightOverlay(
+        focusProgressState = focusProgress,
+        cornerRadius = 14.dp,
+        accentColor = Color(0xFFDBEAFE),
+        borderColor = Color.White,
+        borderWidth = 2.5.dp,
+        focusFillColor = Color.White.copy(alpha = 0.08f),
+        outerHaloColor = Color(0x8893C5FD),
+      )
     }
     Spacer(modifier = Modifier.height(6.dp))
     if (active) {

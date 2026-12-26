@@ -1878,7 +1878,7 @@ fun InstalledAppTileArt(
             bitmap = art.bitmap,
             contentDescription = app.title,
             contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Medium,
+            filterQuality = FilterQuality.Low,
             modifier =
               Modifier.size(34.dp)
                 .clip(RoundedCornerShape(8.dp)),

@@ -2994,8 +2994,10 @@ private fun HeaderClockWeatherRow(
   val isStandardTheme = layoutTheme.layoutId == LayoutThemeId.STANDARD
   val isPsStyle = layoutTheme.isPlayStationStyle
   val textShadow =
-    if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
-    else null
+    remember(isRandomBg) {
+      if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
+      else null
+    }
   val tempSign = if (weather.temperatureCelsius > 0) "+" else ""
   val weatherSummary = "${weather.city} $tempSign${weather.temperatureCelsius}° ${weather.conditionText}"
   val sourceLabel =
@@ -3139,8 +3141,10 @@ private fun LiveClockAndWeather(
   val timeText = remember(nowMillis) { timeFormatter.format(Date(nowMillis)) }
   val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)).lowercase(ruLocale) }
   val textShadow =
-    if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
-    else null
+    remember(isRandomBackdrop) {
+      if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 10f)
+      else null
+    }
 
   val clockSize =
     when {
@@ -3793,10 +3797,6 @@ private fun FavoriteAppTile(
     }
   val focusScaleDelta = if (isPsStyle) 0.06f else 0.048f
 
-  val showFocusHighlight by remember {
-    derivedStateOf { isFocused || isHovered || focusProgressState.value > 0.001f }
-  }
-
   Box(
     modifier =
       modifier
@@ -3807,11 +3807,7 @@ private fun FavoriteAppTile(
           scaleX = s
           scaleY = s
           translationY = -3.dp.toPx() * p
-          clip = true
-          shape = tileShape
         }
-        .background(colors.backgroundDeep.copy(alpha = 0.85f))
-        .border(width = baseBorderDp, color = baseBorderColor, shape = tileShape)
         .onFocusChanged {
           isFocused = it.isFocused
           if (it.isFocused) {
@@ -3878,32 +3874,40 @@ private fun FavoriteAppTile(
         )
         .testTag("fav_tile_${app.id}")
   ) {
-    AppTileArtwork(
-      app = app,
-      modifier = Modifier.fillMaxSize(),
-    )
-    if (showFocusHighlight) {
-      FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
-        cornerRadius = tileCorner,
-        smallCornerRadius = tileSmallCorner,
-        accentColor = sheenAccent,
-        borderColor = focusBorderColor,
-        borderWidth =
-          when {
-            isPsStyle -> 3.dp
-            isLightArtwork -> 3.5.dp
-            else -> layoutTheme.focusBorderWidth
-          },
-        focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
-        outerHaloColor =
-          when {
-            isPsStyle -> Color(0x8893C5FD)
-            isLightArtwork -> colors.glowAccent.copy(alpha = 0.9f)
-            else -> null
-          },
+    // Static rounded clip & border live inside the non-clipping scaling graphicsLayer so RenderThread
+    // never reallocates an offscreen clipped layer during D-pad focus zoom animations.
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .clip(tileShape)
+          .background(colors.backgroundDeep.copy(alpha = 0.85f))
+          .border(width = baseBorderDp, color = baseBorderColor, shape = tileShape)
+    ) {
+      AppTileArtwork(
+        app = app,
+        modifier = Modifier.fillMaxSize(),
       )
     }
+    FocusHighlightOverlay(
+      focusProgressState = focusProgressState,
+      cornerRadius = tileCorner,
+      smallCornerRadius = tileSmallCorner,
+      accentColor = sheenAccent,
+      borderColor = focusBorderColor,
+      borderWidth =
+        when {
+          isPsStyle -> 3.dp
+          isLightArtwork -> 3.5.dp
+          else -> layoutTheme.focusBorderWidth
+        },
+      focusFillColor = if (isLightArtwork) Color.Transparent else Color.White.copy(alpha = 0.06f),
+      outerHaloColor =
+        when {
+          isPsStyle -> Color(0x8893C5FD)
+          isLightArtwork -> colors.glowAccent.copy(alpha = 0.9f)
+          else -> null
+        },
+    )
   }
 }
 

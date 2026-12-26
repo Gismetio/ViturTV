@@ -828,7 +828,7 @@ internal fun SingleAppFallbackHeroCard(
 
   val isAccessAction = item.intentUri == "vitur://request_tv_access"
   val ctaLabel = if (isAccessAction) "Разрешить доступ" else "Открыть"
-  val cardShape = RoundedCornerShape(if (isCinemaStyle) 20.dp else 18.dp)
+  val cardShape = remember(isCinemaStyle) { RoundedCornerShape(if (isCinemaStyle) 20.dp else 18.dp) }
   val cardBrush =
     remember(item.accentStartHex, item.accentEndHex, isCinemaStyle) {
       Brush.linearGradient(
@@ -1248,17 +1248,16 @@ private fun PreviewVideoCard(
           }
         }
 
-        if (active || focusProgressState.value > 0.001f) {
-          FocusHighlightOverlay(
-            focusProgressState = focusProgressState,
-            cornerRadius = cardCorner,
-            smallCornerRadius = cardSmallCorner,
-            accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
-            borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
-            borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
-            outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
-          )
-        }
+        // Keep FocusHighlightOverlay mounted so focusProgressState.value is read ONLY inside RenderThread graphicsLayer (0 recompositions/frame)
+        FocusHighlightOverlay(
+          focusProgressState = focusProgressState,
+          cornerRadius = cardCorner,
+          smallCornerRadius = cardSmallCorner,
+          accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
+          borderColor = if (layoutTheme.isPlayStationStyle) Color.White else focusBorder,
+          borderWidth = layoutTheme.focusBorderWidth.coerceAtLeast(2.5.dp),
+          outerHaloColor = if (layoutTheme.isPlayStationStyle) Color(0x6693C5FD) else null,
+        )
       }
     }
 

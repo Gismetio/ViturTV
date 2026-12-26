@@ -1824,4 +1824,14 @@ class ExampleRobolectricTest {
       // Empty fallback must never block memory fast-path or future live provider queries
       assertNull(repo.readMemoryPreviewsFast(appItem, requestedSourceId = null, maxCount = 15))
     }
+
+  @Test
+  fun `ui perf throttle pauses ambient animations only during active navigation window`() {
+    com.example.ui.components.UiPerfThrottle.resetForTest()
+    assertFalse(com.example.ui.components.UiPerfThrottle.isActivelyNavigating(nowUptimeMs = 1_000L))
+    com.example.ui.components.UiPerfThrottle.markInteraction(nowUptimeMs = 1_000L)
+    assertTrue(com.example.ui.components.UiPerfThrottle.isActivelyNavigating(cooldownMs = 450L, nowUptimeMs = 1_200L))
+    assertFalse(com.example.ui.components.UiPerfThrottle.isActivelyNavigating(cooldownMs = 450L, nowUptimeMs = 1_450L))
+    assertFalse(com.example.ui.components.UiPerfThrottle.isActivelyNavigating(cooldownMs = 450L, nowUptimeMs = 2_000L))
+  }
 }
