@@ -1802,4 +1802,26 @@ class ExampleRobolectricTest {
       )
     )
   }
+
+  @Test
+  fun `empty fallback previews are not fast-cached in memory and carousel enter triggers load`() =
+    runBlocking {
+      val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val repo = TvAppRepository(ctx)
+      repo.clearPreviewCache()
+      val appItem =
+        AppItem(
+          id = "ru.ivi.client.test",
+          title = "IVI",
+          packageName = "ru.ivi.client.test",
+          isInstalled = true,
+          categoryLabel = "Кино",
+          presetKey = "ivi",
+        )
+      val firstLoad = repo.loadPreviewsForApp(appItem, requestedSourceId = null, maxCount = 15)
+      assertTrue(firstLoad.third.isNotEmpty())
+      assertTrue(firstLoad.third.all { it.isEmptyFallback })
+      // Empty fallback must never block memory fast-path or future live provider queries
+      assertNull(repo.readMemoryPreviewsFast(appItem, requestedSourceId = null, maxCount = 15))
+    }
 }

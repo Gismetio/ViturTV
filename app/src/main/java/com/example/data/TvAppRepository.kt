@@ -74,6 +74,7 @@ class TvAppRepository(private val context: Context) {
   private val itunesSearchSemaphore = Semaphore(4)
   private val wikiSearchSemaphore = Semaphore(4)
   private val cacheTtlMs = 180_000L
+  private val emptyFallbackCacheTtlMs = 8_000L
 
   fun clearPreviewCache() {
     previewPoolCache.clear()
@@ -1700,7 +1701,7 @@ class TvAppRepository(private val context: Context) {
 
     for (key in candidateKeys) {
       val mem = previewPoolCache[key]
-      if (mem != null && mem.items.isNotEmpty()) {
+      if (mem != null && mem.items.any { !it.isEmptyFallback }) {
         seedTrailerCacheFromItems(mem.items)
         val effId =
           requestedSourceId?.takeIf { it.isNotBlank() }
@@ -1786,7 +1787,10 @@ class TvAppRepository(private val context: Context) {
           if (!requestedSourceId.isNullOrBlank()) {
             val fastKey = "${app.id}:$requestedSourceId:st_$showTrailers"
             val fastMem = previewPoolCache[fastKey]
-            if (fastMem != null && (now - fastMem.timestampMs) < cacheTtlMs && fastMem.items.isNotEmpty()) {
+            val fastMemTtl =
+              if (fastMem?.items?.any { !it.isEmptyFallback } == true) cacheTtlMs
+              else emptyFallbackCacheTtlMs
+            if (fastMem != null && (now - fastMem.timestampMs) < fastMemTtl && fastMem.items.isNotEmpty()) {
               seedTrailerCacheFromItems(fastMem.items)
               val resolvedSources = if (fastMem.sources.isNotEmpty()) fastMem.sources else discoverSourcesForApp(app)
               val isStHistory = isSmartTubeApp(app) && isHistoryOrWatchNextSource(requestedSourceId, resolvedSources)
@@ -1853,7 +1857,10 @@ class TvAppRepository(private val context: Context) {
 
         val cacheKey = "${app.id}:$effectiveSourceId:st_$showTrailers"
         val cached = previewPoolCache[cacheKey]
-        if (!forceRefresh && cached != null && (now - cached.timestampMs) < cacheTtlMs && cached.items.isNotEmpty()) {
+        val cachedTtl =
+          if (cached?.items?.any { !it.isEmptyFallback } == true) cacheTtlMs
+          else emptyFallbackCacheTtlMs
+        if (!forceRefresh && cached != null && (now - cached.timestampMs) < cachedTtl && cached.items.isNotEmpty()) {
           seedTrailerCacheFromItems(cached.items)
           val resolvedSources = if (sources.isNotEmpty()) sources else cached.sources
           return@withContext Triple(

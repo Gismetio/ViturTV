@@ -319,6 +319,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private var probeJob: Job? = null
   private var focusLoadJob: Job? = null
+  private var activeFocusLoadAppId: String? = null
   private var carouselPreloadJob: Job? = null
   private var bannerJob: Job? = null
   private var sourceDiscoverJob: Job? = null
@@ -783,12 +784,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val stage3GapMs = if (lowRam) 1_000L else 750L
         val stage4GapMs = if (lowRam) 1_800L else 1_600L
 
-        // Stage 1: Binder listeners, audio warm-up, and Keystore token decrypt off the main thread
+        // Stage 1: Binder listeners, audio warm-up, Keystore token decrypt, and immediate first-app previews if uncached
         delay(stage1Ms)
         registerTvInputCallback()
         registerWifiMonitor()
         registerVolumeMonitor()
         navSoundManager.warmUpAsync()
+        val s1 = settingsFlow.value
+        val earlyApp = initialResolvedSettledApp
+        if (earlyApp != null &&
+          !earlyApp.isCamera &&
+          !s1.cameraInsteadOfCarousel &&
+          activePreviews.value.none { !it.isEmptyFallback } &&
+          !(focusLoadJob?.isActive == true && activeFocusLoadAppId == earlyApp.id)
+        ) {
+          loadFocusedAppContent(earlyApp, immediate = true)
+        }
         val hasYandexToken = runCatching { yandexSmartHomeService.readTokenAsync() != null }.getOrDefault(false)
         if (yandexSmartHomeState.value.hasToken != hasYandexToken) {
           yandexSmartHomeState.value = yandexSmartHomeState.value.copy(hasToken = hasYandexToken)
@@ -803,7 +814,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           probeCameraStream(force = false)
         }
 
-        // Stage 3: Quiet Yandex Smart Home refresh (cached cards remain visible) + Weather refresh + polling
+        // Stage 3: Quiet Yandex Smart Home refresh (cached cards remain visible) + non-blocking Weather refresh + polling
         delay(stage3GapMs)
         val s3 = settingsFlow.value
         if (s3.yandexInsteadOfCarousel && hasYandexToken) {
@@ -818,13 +829,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             lastWeatherFetchMs > 0L &&
             weatherAgeMs in 0L until (20L * 60_000L)
         if (!isCachedWeatherFresh) {
-          val fetched = appRepo.fetchWeather(weatherCity)
-          if (fetched.isLive || !weather.value.isLive) {
-            weather.value = fetched
-            if (fetched.isLive) {
-              lastWeatherFetchMs = System.currentTimeMillis()
+          launch {
+            val fetched = appRepo.fetchWeather(weatherCity)
+            if (fetched.isLive || !weather.value.isLive) {
+              weather.value = fetched
+              if (fetched.isLive) {
+                lastWeatherFetchMs = System.currentTimeMillis()
+              }
+              scheduleSnapshotPersist()
             }
-            scheduleSnapshotPersist()
           }
         }
         startYandexAutoPolling()
@@ -859,6 +872,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         launch(Dispatchers.IO) {
           delay(1_400L)
           warmCachedFavoriteCoversInBackground(appCtx)
+        }
+        // If a cold-booted TV app (like IVI) published TvContract channels after initial launch, retry once quietly.
+        launch {
+          delay(4_500L)
+          val settled = allApps.value.find { it.id == settledAppId.value }
+          if (settled != null &&
+            !settled.isCamera &&
+            activePreviews.value.none { !it.isEmptyFallback } &&
+            focusLoadJob?.isActive != true
+          ) {
+            refreshSettledPreviewsQuietly(settled)
+          }
         }
         delay(1_200L)
         checkGithubUpdateOnStartup()
@@ -1362,6 +1387,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (isCarouselLoading.value) {
           isCarouselLoading.value = false
         }
+        scheduleCarouselPreload(cached.third)
       }
     }
   }
@@ -1506,15 +1532,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       rawHdmiInputs.value = withContext(Dispatchers.IO) { appRepo.loadHdmiInputs() }
       hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
       isDefaultHome.value = appRepo.isDefaultHomeLauncher()
+      val targetApp = visibleApps.find { it.id == initialFocusId }
+      val hasRealPreviews = activePreviews.value.any { !it.isEmptyFallback }
       if (!currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
         probeCameraStream(force = false)
-      } else {
-        visibleApps.find { it.id == initialFocusId }?.let { targetApp ->
-          if (activePreviews.value.isNotEmpty() && settledAppId.value == targetApp.id) {
-            refreshSettledPreviewsQuietly(targetApp)
-          } else {
-            loadFocusedAppContent(targetApp, immediate = true)
-          }
+        if (targetApp != null && !targetApp.isCamera && !hasRealPreviews) {
+          refreshSettledPreviewsQuietly(targetApp)
+        }
+      } else if (targetApp != null) {
+        if (hasRealPreviews && settledAppId.value == targetApp.id) {
+          refreshSettledPreviewsQuietly(targetApp)
+        } else if (!(focusLoadJob?.isActive == true && activeFocusLoadAppId == targetApp.id)) {
+          loadFocusedAppContent(targetApp, immediate = true)
         }
       }
       scheduleSnapshotPersist()
@@ -1540,9 +1569,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       if (settledAppId.value == app.id && loaded.third.isNotEmpty()) {
         activePreviewSources.value = loaded.first
         activePreviewSourceId.value = loaded.second
-        val currentIds = activePreviews.value.map { it.id }
-        val newIds = loaded.third.map { it.id }
-        if (activePreviews.value.isEmpty() || currentIds != newIds) {
+        val currentSig = activePreviews.value.map { Triple(it.id, it.imageUrl, it.isEmptyFallback) }
+        val newSig = loaded.third.map { Triple(it.id, it.imageUrl, it.isEmptyFallback) }
+        if (activePreviews.value.isEmpty() || currentSig != newSig) {
           warmVisiblePreviewDiskCache(loaded.third)
           if (settledAppId.value == app.id) {
             activePreviews.value = loaded.third
@@ -1608,9 +1637,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
     if (isCameraStreamReady.value && !currentSettings.disableCamera && currentSettings.cameraInsteadOfCarousel) {
       probeCameraStream(force = false)
-    } else if (isCameraStreamReady.value) {
-      val currentApp = allApps.value.find { it.id == settledAppId.value }
-      if (currentApp != null && !currentApp.isCamera && activePreviews.value.isEmpty()) {
+    } else {
+      val currentApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+      if (currentApp != null &&
+        !currentApp.isCamera &&
+        activePreviews.value.none { !it.isEmptyFallback } &&
+        !(focusLoadJob?.isActive == true && activeFocusLoadAppId == currentApp.id)
+      ) {
         loadFocusedAppContent(currentApp, immediate = true)
       }
     }
@@ -1903,13 +1936,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun settleFocusedAppOnCarouselEnter() {
     val targetId = focusedAppId.value ?: return
-    if (settledAppId.value == targetId) return
     val targetApp = allApps.value.find { it.id == targetId } ?: return
+    val hasRealPreviews =
+      targetApp.isCamera || activePreviews.value.any { !it.isEmptyFallback }
+    if (settledAppId.value == targetId && hasRealPreviews) return
+    if (focusLoadJob?.isActive == true && activeFocusLoadAppId == targetId) return
     loadFocusedAppContent(targetApp, immediate = true)
   }
 
   private fun loadFocusedAppContent(app: AppItem, immediate: Boolean) {
     focusLoadJob?.cancel()
+    activeFocusLoadAppId = app.id
     focusLoadJob =
       viewModelScope.launch {
         // Wait 520ms before switching preview carousel / instantiating Camera ExoPlayer so normal
@@ -1948,11 +1985,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return@launch
           }
           // Keep existing card rectangles mounted while loading so focus stays locked and cards swap in place
+          val showImmediateSkeleton = immediate && activePreviews.value.none { !it.isEmptyFallback }
+          if (showImmediateSkeleton) {
+            isCarouselLoading.value = true
+          }
           val skeletonJob =
             launch {
-              delay(220L)
-              if (settledAppId.value == app.id) {
-                isCarouselLoading.value = true
+              if (!showImmediateSkeleton) {
+                delay(220L)
+                if (settledAppId.value == app.id) {
+                  isCarouselLoading.value = true
+                }
               }
             }
           val loaded =
