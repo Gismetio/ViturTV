@@ -1238,13 +1238,22 @@ fun SettingsDialog(
                 modifier = Modifier.size(20.dp),
               )
             }
-            Text(
-              text = "Настройка Vitur",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.headlineMedium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "Настройка Vitur",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "Режим 60 FPS • Xiaomi TV 65\" 4K оптимизирован",
+                color = colors.glowAccent,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
 
