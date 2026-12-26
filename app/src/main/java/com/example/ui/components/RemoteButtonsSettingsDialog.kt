@@ -1,12 +1,17 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,8 +33,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
@@ -66,7 +69,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -85,6 +90,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,8 +120,12 @@ private sealed interface RemoteDialogView {
   data object AddCustom : RemoteDialogView
 }
 
-private const val REMOTE_SLOTS_PER_PAGE = 7
+private const val REMOTE_SLOTS_PER_PAGE = 8
+private const val REMOTE_GRID_COLUMNS = 2
+private const val REMOTE_GRID_ROWS = 4
+private val REMOTE_GRID_PAGE_HEIGHT = 326.dp
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun RemoteButtonsSettingsDialog(
   bindings: List<RemoteButtonBinding>,
@@ -160,21 +171,51 @@ fun RemoteButtonsSettingsDialog(
   var customName by remember { mutableStateOf("") }
 
   val initialFocus = remember { FocusRequester() }
-  val backToList: () -> Unit = {
-    captureHint = null
-    currentView = RemoteDialogView.List
-  }
+  val slotRequesters = remember { List(REMOTE_SLOTS_PER_PAGE) { FocusRequester() } }
+  val gridBridgeFocusRequester = remember { FocusRequester() }
+  var pendingFocusSlot by remember { mutableIntStateOf(-1) }
+  var focusRequestTick by remember { mutableIntStateOf(0) }
+  var allowGridBridgeFocus by remember { mutableStateOf(false) }
 
+  // Include the "Добавить свою кнопку" tile as the final slot across all pages:
+  // with 7 presets everything stays on 1 clean 2x4 page; when adding an 8th button,
+  // it lands directly on page 1 and "Добавить свою кнопку" moves smoothly to page 2.
+  val allEntries: List<RemoteButtonBinding?> =
+    remember(bindings) { bindings.map<RemoteButtonBinding, RemoteButtonBinding?> { it } + null }
   val pages =
-    remember(bindings) {
-      val chunked = bindings.chunked(REMOTE_SLOTS_PER_PAGE)
-      if (chunked.isEmpty()) listOf(emptyList()) else chunked
+    remember(allEntries) {
+      val chunked = allEntries.chunked(REMOTE_SLOTS_PER_PAGE)
+      if (chunked.isEmpty()) listOf(listOf<RemoteButtonBinding?>(null)) else chunked
     }
   val totalPages = pages.size.coerceAtLeast(1)
   if (currentPage >= totalPages) {
     currentPage = (totalPages - 1).coerceAtLeast(0)
   }
+  val safePage = currentPage.coerceIn(0, totalPages - 1)
   val learnedCount = remember(bindings) { bindings.count { RemoteButtonDefaults.hasLearnedKey(it) } }
+
+  fun requestPageWithFocus(targetPage: Int, slotInPage: Int) {
+    val clamped = targetPage.coerceIn(0, totalPages - 1)
+    if (clamped == safePage) return
+    allowGridBridgeFocus = true
+    runCatching { gridBridgeFocusRequester.requestFocus() }
+    pendingFocusSlot = slotInPage
+    currentPage = clamped
+    focusRequestTick++
+  }
+
+  val backToList: (String?) -> Unit = { focusBindingId ->
+    captureHint = null
+    if (focusBindingId != null) {
+      val idx = bindings.indexOfFirst { it.id == focusBindingId }
+      if (idx >= 0) {
+        currentPage = (idx / REMOTE_SLOTS_PER_PAGE).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+        pendingFocusSlot = idx % REMOTE_SLOTS_PER_PAGE
+        focusRequestTick++
+      }
+    }
+    currentView = RemoteDialogView.List
+  }
 
   val activeBinding: RemoteButtonBinding? =
     when (val v = currentView) {
@@ -227,18 +268,47 @@ fun RemoteButtonsSettingsDialog(
 
   LaunchedEffect(currentView) {
     delay(90L)
-    runCatching { initialFocus.requestFocus() }
+    if (currentView is RemoteDialogView.List && pendingFocusSlot >= 0) {
+      return@LaunchedEffect
+    }
+    runCatching {
+      if (currentView is RemoteDialogView.List && isServiceActive) {
+        slotRequesters[0].requestFocus()
+      } else {
+        initialFocus.requestFocus()
+      }
+    }
+  }
+
+  LaunchedEffect(focusRequestTick, currentView) {
+    if (currentView is RemoteDialogView.List && focusRequestTick > 0 && pendingFocusSlot >= 0) {
+      val slot = pendingFocusSlot
+      pendingFocusSlot = -1
+      withFrameNanos {}
+      withFrameNanos {}
+      val pageSize = pages.getOrElse(currentPage) { emptyList() }.size
+      if (pageSize > 0) {
+        val target = slot.coerceIn(0, pageSize - 1)
+        val ok = runCatching { slotRequesters[target].requestFocus() }.isSuccess
+        if (!ok) {
+          delay(45L)
+          runCatching { slotRequesters[target].requestFocus() }
+        }
+      }
+      withFrameNanos {}
+      allowGridBridgeFocus = false
+    }
   }
 
   val handleBack: () -> Unit = {
     when (val v = currentView) {
       RemoteDialogView.List -> {
-        if (currentPage > 0) currentPage -= 1 else onDismiss()
+        if (safePage > 0) requestPageWithFocus(safePage - 1, 0) else onDismiss()
       }
-      is RemoteDialogView.Detail -> backToList()
+      is RemoteDialogView.Detail -> backToList(v.bindingId)
       is RemoteDialogView.Capture -> currentView = RemoteDialogView.Detail(v.bindingId)
       is RemoteDialogView.ActionPicker -> currentView = RemoteDialogView.Detail(v.bindingId)
-      RemoteDialogView.AddCustom -> backToList()
+      RemoteDialogView.AddCustom -> backToList(null)
     }
   }
 
@@ -315,7 +385,8 @@ fun RemoteButtonsSettingsDialog(
                 when (val v = currentView) {
                   is RemoteDialogView.Capture -> currentView = RemoteDialogView.Detail(v.bindingId)
                   is RemoteDialogView.ActionPicker -> currentView = RemoteDialogView.Detail(v.bindingId)
-                  else -> backToList()
+                  is RemoteDialogView.Detail -> backToList(v.bindingId)
+                  else -> backToList(null)
                 }
               },
               modifier = Modifier.testTag("remote_buttons_back_button"),
@@ -361,8 +432,10 @@ fun RemoteButtonsSettingsDialog(
               overflow = TextOverflow.Ellipsis,
             )
             if (isListView) {
+              val pageHint =
+                if (totalPages > 1) " • Стр. ${safePage + 1} из $totalPages" else ""
               Text(
-                text = "Обучено: $learnedCount из ${bindings.size} • Нажмите на слот, чтобы задать клавишу и действие",
+                text = "Обучено: $learnedCount из ${bindings.size}$pageHint",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
@@ -372,85 +445,158 @@ fun RemoteButtonsSettingsDialog(
           }
 
           if (isListView) {
-            AccessibilityStatusPill(
-              isActive = isServiceActive,
-              onClick = { RemoteKeyAccessibilityService.openAccessibilitySettings(context) },
+            Row(
               modifier =
-                Modifier.then(
-                    if (!isServiceActive) Modifier.focusRequester(initialFocus) else Modifier
-                  )
-                  .testTag(
-                    if (isServiceActive) "remote_accessibility_status_active"
-                    else "remote_accessibility_enable_button"
-                  ),
-            )
+                Modifier.focusGroup()
+                  .focusProperties { canFocus = !allowGridBridgeFocus },
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              AccessibilityStatusPill(
+                isActive = isServiceActive,
+                onClick = { RemoteKeyAccessibilityService.openAccessibilitySettings(context) },
+                modifier =
+                  Modifier.then(
+                      if (!isServiceActive) Modifier.focusRequester(initialFocus) else Modifier
+                    )
+                    .testTag(
+                      if (isServiceActive) "remote_accessibility_status_active"
+                      else "remote_accessibility_enable_button"
+                    ),
+              )
+            }
           }
         }
 
         when (val v = currentView) {
           RemoteDialogView.List -> {
-            val pageBindings = pages.getOrElse(currentPage) { emptyList() }
-            val gridSlots = remember(pageBindings) { pageBindings.map<RemoteButtonBinding, RemoteButtonBinding?> { it } + null }
-            val rows = remember(gridSlots) { gridSlots.chunked(2) }
+            val pageEntries = pages.getOrElse(safePage) { emptyList() }
+            val rows = remember(pageEntries) { pageEntries.chunked(REMOTE_GRID_COLUMNS) }
+            val totalRowsOnPage = rows.size.coerceAtLeast(1)
 
-            Column(
-              modifier = Modifier.fillMaxWidth(),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .then(if (totalPages > 1) Modifier.height(REMOTE_GRID_PAGE_HEIGHT) else Modifier),
             ) {
-              rows.forEachIndexed { rowIdx, rowItems ->
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  rowItems.forEachIndexed { colIdx, slotBinding ->
-                    val globalSlotIdx = rowIdx * 2 + colIdx
-                    if (slotBinding != null) {
-                      RemoteButtonGridCard(
-                        binding = slotBinding,
-                        slotNumber = currentPage * REMOTE_SLOTS_PER_PAGE + globalSlotIdx,
-                        onClick = { currentView = RemoteDialogView.Detail(slotBinding.id) },
-                        modifier =
-                          Modifier.weight(1f)
-                            .then(
-                              if (globalSlotIdx == 0 && isServiceActive) {
-                                Modifier.focusRequester(initialFocus)
-                              } else {
-                                Modifier
+              // Invisible bridge holds focus during page transitions so focus never leaps to the header.
+              Box(
+                modifier =
+                  Modifier.size(1.dp)
+                    .align(Alignment.TopStart)
+                    .focusRequester(gridBridgeFocusRequester)
+                    .focusProperties { canFocus = allowGridBridgeFocus }
+                    .focusable()
+              )
+
+              Column(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .padding(end = if (totalPages > 1) 44.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                rows.forEachIndexed { rowIdx, rowItems ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    rowItems.forEachIndexed { colIdx, slotBinding ->
+                      val globalSlotIdx = rowIdx * REMOTE_GRID_COLUMNS + colIdx
+                      val isBottomRowInCol = globalSlotIdx + REMOTE_GRID_COLUMNS >= pageEntries.size
+                      val pagingModifier =
+                        Modifier.focusRequester(slotRequesters[globalSlotIdx])
+                          .focusProperties {
+                            up =
+                              if (rowIdx == 0 && safePage > 0) FocusRequester.Cancel
+                              else FocusRequester.Default
+                          }
+                          .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) {
+                              return@onPreviewKeyEvent false
+                            }
+                            when (keyEvent.key) {
+                              Key.DirectionDown -> {
+                                if (isBottomRowInCol) {
+                                  if (safePage < totalPages - 1) {
+                                    if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                      val nextCount =
+                                        pages.getOrElse(safePage + 1) { emptyList() }.size.coerceAtLeast(1)
+                                      val targetSlot = colIdx.coerceAtMost(nextCount - 1)
+                                      requestPageWithFocus(safePage + 1, targetSlot)
+                                    }
+                                    true
+                                  } else {
+                                    rowIdx == totalRowsOnPage - 1
+                                  }
+                                } else {
+                                  false
+                                }
                               }
-                            )
-                            .testTag("remote_button_row_${slotBinding.id}"),
-                      )
-                    } else {
-                      AddCustomGridCard(
-                        onClick = {
-                          customName = ""
-                          currentView = RemoteDialogView.AddCustom
-                        },
-                        modifier = Modifier.weight(1f).testTag("remote_button_add_custom"),
-                      )
+                              Key.DirectionUp -> {
+                                if (rowIdx == 0 && safePage > 0) {
+                                  if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                    val prevCount =
+                                      pages.getOrElse(safePage - 1) { emptyList() }.size.coerceAtLeast(1)
+                                    val prevLastRow = (prevCount - 1) / REMOTE_GRID_COLUMNS
+                                    val candidate = prevLastRow * REMOTE_GRID_COLUMNS + colIdx
+                                    val targetSlot = candidate.coerceAtMost(prevCount - 1)
+                                    requestPageWithFocus(safePage - 1, targetSlot)
+                                  }
+                                  true
+                                } else {
+                                  false
+                                }
+                              }
+                              else -> false
+                            }
+                          }
+                      if (slotBinding != null) {
+                        RemoteButtonGridCard(
+                          binding = slotBinding,
+                          slotNumber = safePage * REMOTE_SLOTS_PER_PAGE + globalSlotIdx,
+                          onClick = { currentView = RemoteDialogView.Detail(slotBinding.id) },
+                          modifier =
+                            Modifier.weight(1f)
+                              .then(pagingModifier)
+                              .testTag("remote_button_row_${slotBinding.id}"),
+                        )
+                      } else {
+                        AddCustomGridCard(
+                          onClick = {
+                            customName = ""
+                            currentView = RemoteDialogView.AddCustom
+                          },
+                          modifier =
+                            Modifier.weight(1f)
+                              .then(pagingModifier)
+                              .testTag("remote_button_add_custom"),
+                        )
+                      }
                     }
-                  }
-                  if (rowItems.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+                    if (rowItems.size == 1) {
+                      Spacer(modifier = Modifier.weight(1f))
+                    }
                   }
                 }
               }
-            }
 
-            if (totalPages > 1) {
-              RemoteDialogPagerBar(
-                currentPage = currentPage,
-                totalPages = totalPages,
-                onPrev = { currentPage = (currentPage - 1).coerceAtLeast(0) },
-                onNext = { currentPage = (currentPage + 1).coerceAtMost(totalPages - 1) },
-              )
+              if (totalPages > 1) {
+                VerticalRemotePageIndicator(
+                  activePage = safePage,
+                  pageCount = totalPages,
+                  onSelectPage = { p -> requestPageWithFocus(p, 0) },
+                  modifier =
+                    Modifier.align(Alignment.CenterEnd)
+                      .padding(end = 4.dp)
+                      .testTag("remote_buttons_page_indicator"),
+                )
+              }
             }
           }
 
           is RemoteDialogView.Detail -> {
             val item = activeBinding
             if (item == null) {
-              backToList()
+              backToList(null)
             } else {
               Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -518,7 +664,7 @@ fun RemoteButtonsSettingsDialog(
                   accentTint = colors.liveRed,
                   onClick = {
                     onRemoveCustom(item.id)
-                    backToList()
+                    backToList(null)
                   },
                   modifier = Modifier.testTag("remote_button_delete_custom"),
                 )
@@ -601,7 +747,7 @@ fun RemoteButtonsSettingsDialog(
           is RemoteDialogView.ActionPicker -> {
             val item = activeBinding
             if (item == null) {
-              backToList()
+              backToList(null)
             } else {
               val choose: (RemoteButtonActionType, String, String) -> Unit = { type, id, label ->
                 onSelectAction(item.id, type, id, label)
@@ -768,6 +914,8 @@ fun RemoteButtonsSettingsDialog(
                 keyboardController?.hide()
                 val createdId = onAddCustom(customName.trim())
                 if (createdId != null) {
+                  val expectedIndex = bindings.size
+                  currentPage = expectedIndex / REMOTE_SLOTS_PER_PAGE
                   currentView = RemoteDialogView.Capture(createdId)
                 }
               },
@@ -1107,56 +1255,58 @@ private fun AddCustomGridCard(
 }
 
 @Composable
-private fun RemoteDialogPagerBar(
-  currentPage: Int,
-  totalPages: Int,
-  onPrev: () -> Unit,
-  onNext: () -> Unit,
+private fun VerticalRemotePageIndicator(
+  activePage: Int,
+  pageCount: Int,
+  onSelectPage: (Int) -> Unit,
+  modifier: Modifier = Modifier,
 ) {
-  val colors = ViturTheme.colors
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.Center,
-    verticalAlignment = Alignment.CenterVertically,
+  val containerShape = RoundedCornerShape(999.dp)
+  Column(
+    modifier =
+      modifier
+        .clip(containerShape)
+        .background(Color.White.copy(alpha = 0.08f))
+        .border(1.dp, Color.White.copy(alpha = 0.16f), containerShape)
+        .padding(horizontal = 7.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    IconButton(
-      onClick = onPrev,
-      enabled = currentPage > 0,
-      modifier = Modifier.testTag("remote_buttons_page_prev"),
-    ) {
-      Icon(
-        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-        contentDescription = "Предыдущая страница",
-        tint = if (currentPage > 0) Color.White else Color.White.copy(alpha = 0.28f),
-        modifier = Modifier.size(24.dp),
-      )
-    }
-    Spacer(modifier = Modifier.width(6.dp))
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      for (i in 0 until totalPages) {
-        val selected = i == currentPage
-        Box(
-          modifier =
-            Modifier.size(width = if (selected) 22.dp else 8.dp, height = 8.dp)
-              .clip(CircleShape)
-              .background(if (selected) colors.glowAccent else Color.White.copy(alpha = 0.28f))
+    repeat(pageCount) { index ->
+      val isActive = index == activePage
+      val dotColor by
+        animateColorAsState(
+          targetValue =
+            if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.48f),
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          label = "remote_page_dot_color_$index",
         )
-      }
-    }
-    Spacer(modifier = Modifier.width(6.dp))
-    IconButton(
-      onClick = onNext,
-      enabled = currentPage < totalPages - 1,
-      modifier = Modifier.testTag("remote_buttons_page_next"),
-    ) {
-      Icon(
-        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-        contentDescription = "Следующая страница",
-        tint = if (currentPage < totalPages - 1) Color.White else Color.White.copy(alpha = 0.28f),
-        modifier = Modifier.size(24.dp),
+      val dotSize by
+        animateDpAsState(
+          targetValue = if (isActive) 11.dp else 8.dp,
+          animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+          label = "remote_page_dot_size_$index",
+        )
+      Box(
+        modifier =
+          Modifier.size(dotSize)
+            .clip(CircleShape)
+            .background(dotColor)
+            .then(
+              if (isActive) {
+                Modifier.border(1.2.dp, Color(0xFF86EFAC).copy(alpha = 0.85f), CircleShape)
+              } else {
+                Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+              }
+            )
+            .semantics {
+              contentDescription = "Страница ${index + 1} из $pageCount"
+            }
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+            ) { onSelectPage(index) }
+            .testTag("remote_buttons_page_dot_$index"),
       )
     }
   }
