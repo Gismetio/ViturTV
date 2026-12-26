@@ -113,6 +113,8 @@ import com.example.ui.components.MacOsWallpaperBackdrop
 import com.example.ui.components.PlayStatoonHeroBackdrop
 import com.example.ui.components.CameraSettingsDialog
 import com.example.ui.components.CarouselSettingsDialog
+import com.example.ui.components.RemoteButtonsSettingsDialog
+import com.example.ui.components.NightBrightnessOverlay
 import com.example.ui.components.CarouselSourceMenuOverlay
 import com.example.ui.components.FullscreenCameraOverlay
 import com.example.ui.components.FullscreenPreviewOverlay
@@ -196,8 +198,14 @@ class MainActivity : ComponentActivity() {
   private var displayManager: DisplayManager? = null
   internal var isScreensaverCurrentlyVisible: Boolean = false
   internal var onDismissScreensaverRequest: (() -> Unit)? = null
+  internal var onStartScreensaverRequest: (() -> Unit)? = null
+  internal var onRemoteButtonKeyCapture: ((keyCode: Int, scanCode: Int) -> Unit)? = null
+  internal var isBrightnessSliderCurrentlyVisible: Boolean = false
+  internal var onAdjustBrightnessRequest: ((deltaPercent: Int) -> Unit)? = null
+  internal var onDismissBrightnessSliderRequest: (() -> Unit)? = null
   internal var lastUserActivityMs: Long = android.os.SystemClock.uptimeMillis()
   private var consumeWakeKeyUpCode: Int? = null
+  private var consumeRemoteKeyUpCode: Int? = null
   private val displayListener =
     object : DisplayManager.DisplayListener {
       override fun onDisplayAdded(displayId: Int) = Unit
@@ -269,7 +277,68 @@ class MainActivity : ComponentActivity() {
       consumeWakeKeyUpCode = null
       return true
     }
+    if (event.action == AndroidKeyEvent.ACTION_UP && consumeRemoteKeyUpCode == event.keyCode) {
+      consumeRemoteKeyUpCode = null
+      return true
+    }
+    // Live key-learning capture inside Settings -> Кнопки пульта
+    val captureCb = onRemoteButtonKeyCapture
+    if (captureCb != null) {
+      val isCancelKey =
+        event.keyCode == AndroidKeyEvent.KEYCODE_BACK ||
+          event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE
+      if (!isCancelKey) {
+        if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          consumeRemoteKeyUpCode = event.keyCode
+          captureCb(event.keyCode, event.scanCode)
+        }
+        return true
+      }
+      return super.dispatchKeyEvent(event)
+    }
     val vm = launcherViewModel
+    if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0 && vm != null) {
+      val handledCustom =
+        vm.handleRemoteButtonKeyEvent(
+          keyCode = event.keyCode,
+          scanCode = event.scanCode,
+          onStartScreensaver = { onStartScreensaverRequest?.invoke() },
+        )
+      if (handledCustom) {
+        consumeRemoteKeyUpCode = event.keyCode
+        return true
+      }
+    }
+    // Intercept D-pad left/right and Back/OK while the compact night-brightness HUD is visible
+    if (isBrightnessSliderCurrentlyVisible) {
+      when (event.keyCode) {
+        AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+          if (event.action == AndroidKeyEvent.ACTION_DOWN) {
+            onAdjustBrightnessRequest?.invoke(-10)
+          }
+          return true
+        }
+        AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+          if (event.action == AndroidKeyEvent.ACTION_DOWN) {
+            onAdjustBrightnessRequest?.invoke(+10)
+          }
+          return true
+        }
+        AndroidKeyEvent.KEYCODE_BACK,
+        AndroidKeyEvent.KEYCODE_ESCAPE,
+        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+        AndroidKeyEvent.KEYCODE_ENTER,
+        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+        AndroidKeyEvent.KEYCODE_DPAD_UP,
+        AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+          if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            consumeRemoteKeyUpCode = event.keyCode
+            onDismissBrightnessSliderRequest?.invoke()
+          }
+          return true
+        }
+      }
+    }
     if (event.action == AndroidKeyEvent.ACTION_DOWN) {
       val soundEvent =
         when (event.keyCode) {
@@ -365,6 +434,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.isCameraReorderOpen ||
       state.isWeatherSettingsOpen ||
       state.isCarouselSettingsOpen ||
+      state.isRemoteButtonsSettingsOpen ||
       state.isThemesOpen ||
       state.isWallpaperOpen ||
       state.isAppearanceOpen ||
@@ -376,8 +446,22 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
   val anyDialogOpen = anySettingsDialogOpen || isScreensaverActive
 
-  DisposableEffect(hostActivity, isScreensaverActive) {
+  DisposableEffect(hostActivity, isScreensaverActive, state.isBrightnessSliderOpen) {
     hostActivity?.isScreensaverCurrentlyVisible = isScreensaverActive
+    hostActivity?.isBrightnessSliderCurrentlyVisible =
+      state.isBrightnessSliderOpen && !isScreensaverActive
+    hostActivity?.onAdjustBrightnessRequest = { delta ->
+      viewModel.adjustNightBrightness(delta)
+    }
+    hostActivity?.onDismissBrightnessSliderRequest = {
+      viewModel.closeBrightnessSlider()
+    }
+    hostActivity?.onStartScreensaverRequest = {
+      isSettingsMenuOpen = false
+      isCarouselSourceMenuOpen = false
+      viewModel.closeBrightnessSlider()
+      isScreensaverActive = true
+    }
     hostActivity?.onDismissScreensaverRequest = {
       isScreensaverActive = false
       hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
@@ -387,6 +471,9 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       }
     }
     onDispose {
+      hostActivity?.isBrightnessSliderCurrentlyVisible = false
+      hostActivity?.onAdjustBrightnessRequest = null
+      hostActivity?.onDismissBrightnessSliderRequest = null
       if (hostActivity != null && !isScreensaverActive) {
         hostActivity.isScreensaverCurrentlyVisible = false
       }
@@ -614,6 +701,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
               !state.isSettingsOpen &&
               !state.isWeatherSettingsOpen &&
               !state.isCarouselSettingsOpen &&
+              !state.isRemoteButtonsSettingsOpen &&
               !state.isCameraSettingsOpen &&
               !state.isCameraSelectionOpen &&
               !state.isCameraReorderOpen &&
@@ -945,6 +1033,24 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         )
       }
 
+      if (state.isRemoteButtonsSettingsOpen) {
+        RemoteButtonsSettingsDialog(
+          bindings = state.settings.remoteButtonBindings,
+          allApps = state.allApps,
+          hdmiInputs = state.hdmiInputs,
+          yandexScenarios = state.yandexSmartHome.scenarios,
+          onBindKey = viewModel::bindRemoteButtonKey,
+          onClearKey = viewModel::clearRemoteButtonKey,
+          onSelectAction = viewModel::updateRemoteButtonAction,
+          onAddCustom = viewModel::addCustomRemoteButton,
+          onRemoveCustom = viewModel::removeCustomRemoteButton,
+          onRegisterCaptureListener = { listener ->
+            hostActivity?.onRemoteButtonKeyCapture = listener
+          },
+          onDismiss = viewModel::closeRemoteButtonsSettings,
+        )
+      }
+
       if (state.isCameraSettingsOpen) {
         CameraSettingsDialog(
           disableCamera = state.settings.disableCamera,
@@ -1074,6 +1180,14 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             wasSettingsDialogOpen = true
             viewModel.openCarouselSettings()
           },
+          onOpenRemoteButtonsSettings = {
+            wasSettingsDialogOpen = true
+            viewModel.openRemoteButtonsSettings()
+          },
+          onOpenNightBrightness = {
+            isSettingsMenuOpen = false
+            viewModel.openBrightnessSlider()
+          },
           onOpenThemes = {
             wasSettingsDialogOpen = true
             viewModel.openThemes()
@@ -1192,6 +1306,30 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
               isScreensaverSettingsOpen = true
             }
           },
+        )
+      }
+
+      // Zero-cost software night-mode dim scrim: omitted completely at 100% brightness.
+      val dimAlpha = ((100 - state.nightBrightnessPercent).coerceIn(0, 80)) / 100f
+      if (dimAlpha > 0f) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Color.Black.copy(alpha = dimAlpha))
+              .testTag("night_dim_scrim"),
+        )
+      }
+
+      if (state.isBrightnessSliderOpen && !isScreensaverActive) {
+        NightBrightnessOverlay(
+          brightnessPercent = state.nightBrightnessPercent,
+          onAdjust = viewModel::adjustNightBrightness,
+          onSetBrightness = viewModel::setNightBrightnessPercent,
+          onDismiss = viewModel::closeBrightnessSlider,
+          modifier =
+            Modifier.align(Alignment.BottomCenter)
+              .windowInsetsPadding(WindowInsets.safeDrawing)
+              .padding(bottom = 28.dp),
         )
       }
 

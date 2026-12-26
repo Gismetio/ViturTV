@@ -1530,4 +1530,167 @@ class ExampleRobolectricTest {
       )
     )
   }
+
+  @Test
+  fun `remote button defaults include all 6 Russian TV app presets and preserve custom buttons`() {
+    val presetLabels = com.example.model.RemoteButtonDefaults.DEFAULT_PRESETS.map { it.label }
+    assertEquals(listOf("Иви", "Okko", "VK Видео", "Rutube", "Kion", "Wink"), presetLabels)
+
+    val merged =
+      com.example.model.RemoteButtonDefaults.mergeWithPresets(
+        listOf(
+          com.example.model.RemoteButtonBinding(
+            id = "preset_okko",
+            label = "Old Okko Name",
+            keyCode = 190,
+            scanCode = 142,
+            actionType = com.example.model.RemoteButtonActionType.OPEN_CAMERA,
+          ),
+          com.example.model.RemoteButtonBinding(
+            id = "custom_1",
+            label = "Кинопоиск",
+            keyCode = 191,
+            scanCode = 143,
+            actionType = com.example.model.RemoteButtonActionType.BOOST_TV,
+            isPreset = false,
+          ),
+        )
+      )
+    assertEquals(7, merged.size)
+    assertEquals("Okko", merged.first { it.id == "preset_okko" }.label)
+    assertEquals(190, merged.first { it.id == "preset_okko" }.keyCode)
+    assertEquals("Кинопоиск", merged.last().label)
+  }
+
+  @Test
+  fun `remote button matching prioritizes scanCode and ignores protected navigation keys`() {
+    val bindings =
+      listOf(
+        com.example.model.RemoteButtonBinding(
+          id = "preset_ivi",
+          label = "Иви",
+          keyCode = 190,
+          scanCode = 101,
+          actionType = com.example.model.RemoteButtonActionType.OPEN_CAMERA,
+          isPreset = true,
+        ),
+        com.example.model.RemoteButtonBinding(
+          id = "preset_wink",
+          label = "Wink",
+          keyCode = 190,
+          scanCode = 102,
+          actionType = com.example.model.RemoteButtonActionType.BOOST_TV,
+          isPreset = true,
+        ),
+        com.example.model.RemoteButtonBinding(
+          id = "preset_kion",
+          label = "Kion",
+          keyCode = 195,
+          scanCode = 0,
+          actionType = com.example.model.RemoteButtonActionType.OPEN_WEATHER,
+          isPreset = true,
+        ),
+      )
+
+    assertEquals(
+      "preset_ivi",
+      com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 190, 101)?.id,
+    )
+    assertEquals(
+      "preset_wink",
+      com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 190, 102)?.id,
+    )
+    assertEquals(
+      "preset_kion",
+      com.example.model.RemoteButtonDefaults.findMatchingBinding(bindings, 195, 444)?.id,
+    )
+    assertNull(
+      com.example.model.RemoteButtonDefaults.findMatchingBinding(
+        bindings,
+        android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+        0,
+      )
+    )
+    assertNull(
+      com.example.model.RemoteButtonDefaults.findMatchingBinding(
+        bindings,
+        android.view.KeyEvent.KEYCODE_HOME,
+        0,
+      )
+    )
+  }
+
+  @Test
+  fun `remote button bindings persist cleanly through LauncherPreferencesRepository`() =
+    runBlocking {
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val repo = com.example.data.LauncherPreferencesRepository(context)
+      val saved =
+        com.example.model.RemoteButtonDefaults.mergeWithPresets(
+          listOf(
+            com.example.model.RemoteButtonBinding(
+              id = "preset_ivi",
+              label = "Иви",
+              keyCode = 192,
+              scanCode = 211,
+              actionType = com.example.model.RemoteButtonActionType.OPEN_APP,
+              targetId = "top.rootu.lampa",
+              targetLabel = "LAMPA",
+              isPreset = true,
+            ),
+            com.example.model.RemoteButtonBinding(
+              id = "custom_test",
+              label = "Кнопка ТВ",
+              keyCode = 193,
+              scanCode = 212,
+              actionType = com.example.model.RemoteButtonActionType.TOGGLE_MUTE,
+              isPreset = false,
+            ),
+          )
+        )
+      repo.saveRemoteButtonBindings(saved)
+      val loaded = repo.settingsFlow.first().remoteButtonBindings
+      assertEquals(7, loaded.size)
+      val ivi = loaded.first { it.id == "preset_ivi" }
+      assertEquals(192, ivi.keyCode)
+      assertEquals(211, ivi.scanCode)
+      assertEquals(com.example.model.RemoteButtonActionType.OPEN_APP, ivi.actionType)
+      assertEquals("top.rootu.lampa", ivi.targetId)
+      assertEquals("LAMPA", ivi.targetLabel)
+      val custom = loaded.first { it.id == "custom_test" }
+      assertEquals("Кнопка ТВ", custom.label)
+      assertEquals(com.example.model.RemoteButtonActionType.TOGGLE_MUTE, custom.actionType)
+    }
+
+  @Test
+  fun `night brightness defaults clamp dim conversion and cycle cleanly`() {
+    assertEquals(20, com.example.model.NightBrightnessDefaults.clampBrightnessPercent(0))
+    assertEquals(100, com.example.model.NightBrightnessDefaults.clampBrightnessPercent(140))
+    assertEquals(0, com.example.model.NightBrightnessDefaults.dimPercentForBrightness(100))
+    assertEquals(80, com.example.model.NightBrightnessDefaults.dimPercentForBrightness(20))
+    assertEquals(30, com.example.model.NightBrightnessDefaults.dimPercentForBrightness(70))
+
+    assertEquals(80, com.example.model.NightBrightnessDefaults.cycleBrightnessPercent(100))
+    assertEquals(60, com.example.model.NightBrightnessDefaults.cycleBrightnessPercent(80))
+    assertEquals(40, com.example.model.NightBrightnessDefaults.cycleBrightnessPercent(60))
+    assertEquals(20, com.example.model.NightBrightnessDefaults.cycleBrightnessPercent(40))
+    assertEquals(100, com.example.model.NightBrightnessDefaults.cycleBrightnessPercent(20))
+    assertEquals(60, com.example.model.NightBrightnessDefaults.cycleBrightnessPercent(70))
+  }
+
+  @Test
+  fun `night dim percent persists and clamps through LauncherPreferencesRepository`() =
+    runBlocking {
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val repo = com.example.data.LauncherPreferencesRepository(context)
+
+      repo.updateNightDimPercent(45)
+      assertEquals(45, repo.settingsFlow.first().nightDimPercent)
+
+      repo.updateNightDimPercent(99)
+      assertEquals(80, repo.settingsFlow.first().nightDimPercent)
+
+      repo.updateNightDimPercent(-10)
+      assertEquals(0, repo.settingsFlow.first().nightDimPercent)
+    }
 }

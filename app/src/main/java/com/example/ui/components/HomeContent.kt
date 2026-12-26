@@ -60,6 +60,8 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Thunderstorm
@@ -294,6 +296,8 @@ fun SettingsMenuOverlay(
   onOpenWeatherSettings: () -> Unit,
   onOpenScreensaverSettings: () -> Unit = {},
   onOpenCarouselSettings: () -> Unit,
+  onOpenRemoteButtonsSettings: () -> Unit = {},
+  onOpenNightBrightness: () -> Unit = {},
   onOpenThemes: () -> Unit,
   onOpenWallpaper: () -> Unit,
   onOpenNetworkDiagnostics: () -> Unit,
@@ -337,6 +341,8 @@ fun SettingsMenuOverlay(
       onOpenWeatherSettings,
       onOpenScreensaverSettings,
       onOpenCarouselSettings,
+      onOpenRemoteButtonsSettings,
+      onOpenNightBrightness,
       onOpenThemes,
       onOpenWallpaper,
       onOpenYandexSmartHome,
@@ -406,6 +412,18 @@ fun SettingsMenuOverlay(
               icon = Icons.Rounded.ViewCarousel,
               label = "Карусель",
               onClick = onOpenCarouselSettings,
+            ),
+            SettingsMenuEntry(
+              testTag = "menu_remote_buttons_settings",
+              icon = Icons.Rounded.SettingsRemote,
+              label = "Кнопки пульта",
+              onClick = onOpenRemoteButtonsSettings,
+            ),
+            SettingsMenuEntry(
+              testTag = "menu_night_brightness",
+              icon = Icons.Rounded.Bedtime,
+              label = "Яркость экрана",
+              onClick = onOpenNightBrightness,
             ),
             SettingsMenuEntry(
               testTag = "menu_yandex_smart_home",
@@ -1228,6 +1246,7 @@ fun HomeDashboardContent(
       state.isSettingsOpen ||
       state.isWeatherSettingsOpen ||
       state.isCarouselSettingsOpen ||
+      state.isRemoteButtonsSettingsOpen ||
       state.isCameraSettingsOpen ||
       state.isCameraSelectionOpen ||
       state.isCameraReorderOpen ||

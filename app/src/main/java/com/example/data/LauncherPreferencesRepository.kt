@@ -12,6 +12,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppItem
 import com.example.model.HdmiInputOverride
 import com.example.model.InputIconType
+import com.example.model.RemoteButtonActionType
+import com.example.model.RemoteButtonBinding
+import com.example.model.RemoteButtonDefaults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
@@ -91,6 +94,8 @@ data class LauncherSettings(
   val screensaverTimeoutMinutes: Int = 5,
   val screensaverSlideIntervalSeconds: Int = 30,
   val screensaverShowClockWeather: Boolean = true,
+  val remoteButtonBindings: List<RemoteButtonBinding> = RemoteButtonDefaults.DEFAULT_PRESETS,
+  val nightDimPercent: Int = 0,
 )
 
 class LauncherPreferencesRepository(private val context: Context) {
@@ -132,6 +137,8 @@ class LauncherPreferencesRepository(private val context: Context) {
     val SCREENSAVER_TIMEOUT_MINUTES = intPreferencesKey("screensaver_timeout_minutes")
     val SCREENSAVER_SLIDE_INTERVAL_SECONDS = intPreferencesKey("screensaver_slide_interval_seconds")
     val SCREENSAVER_SHOW_CLOCK_WEATHER = booleanPreferencesKey("screensaver_show_clock_weather")
+    val REMOTE_BUTTON_BINDINGS_JSON = stringPreferencesKey("remote_button_bindings_json")
+    val NIGHT_DIM_PERCENT = intPreferencesKey("night_dim_percent")
   }
 
   val settingsFlow: Flow<LauncherSettings> =
@@ -191,6 +198,11 @@ class LauncherPreferencesRepository(private val context: Context) {
         screensaverTimeoutMinutes = (prefs[Keys.SCREENSAVER_TIMEOUT_MINUTES] ?: 5).coerceIn(1, 30),
         screensaverSlideIntervalSeconds = (prefs[Keys.SCREENSAVER_SLIDE_INTERVAL_SECONDS] ?: 30).coerceIn(10, 120),
         screensaverShowClockWeather = prefs[Keys.SCREENSAVER_SHOW_CLOCK_WEATHER] ?: true,
+        remoteButtonBindings =
+          RemoteButtonDefaults.mergeWithPresets(
+            prefs[Keys.REMOTE_BUTTON_BINDINGS_JSON]?.let(::decodeRemoteButtonBindings) ?: emptyList()
+          ),
+        nightDimPercent = (prefs[Keys.NIGHT_DIM_PERCENT] ?: 0).coerceIn(0, 80),
       )
     }
 
@@ -600,6 +612,7 @@ class LauncherPreferencesRepository(private val context: Context) {
       prefs[Keys.MAX_PREVIEWS] = 15
       prefs[Keys.APP_PREVIEW_SOURCES_JSON] = "{}"
       prefs[Keys.HDMI_OVERRIDES_JSON] = "{}"
+      prefs[Keys.NIGHT_DIM_PERCENT] = 0
     }
   }
 
@@ -720,6 +733,65 @@ class LauncherPreferencesRepository(private val context: Context) {
               if (iconName == "XBOX") InputIconType.SOUNDBAR
               else runCatching { InputIconType.valueOf(iconName) }.getOrDefault(InputIconType.HDMI)
             put(key, HdmiInputOverride(customTitle = title, iconType = iconType))
+          }
+        }
+      }
+      .getOrNull()
+
+  suspend fun saveRemoteButtonBindings(bindings: List<RemoteButtonBinding>) {
+    context.launcherDataStore.edit { prefs ->
+      prefs[Keys.REMOTE_BUTTON_BINDINGS_JSON] = encodeRemoteButtonBindings(bindings)
+    }
+  }
+
+  suspend fun updateNightDimPercent(dimPercent: Int) {
+    val clamped = dimPercent.coerceIn(0, 80)
+    context.launcherDataStore.edit { prefs -> prefs[Keys.NIGHT_DIM_PERCENT] = clamped }
+  }
+
+  private fun encodeRemoteButtonBindings(bindings: List<RemoteButtonBinding>): String {
+    val arr = JSONArray()
+    bindings.forEach { b ->
+      arr.put(
+        JSONObject().apply {
+          put("id", b.id)
+          put("label", b.label)
+          put("keyCode", b.keyCode)
+          put("scanCode", b.scanCode)
+          put("actionType", b.actionType.name)
+          put("targetId", b.targetId)
+          put("targetLabel", b.targetLabel)
+          put("isPreset", b.isPreset)
+        }
+      )
+    }
+    return arr.toString()
+  }
+
+  private fun decodeRemoteButtonBindings(json: String): List<RemoteButtonBinding>? =
+    runCatching {
+        val arr = JSONArray(json)
+        buildList {
+          for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+            val label = obj.optString("label").takeIf { it.isNotBlank() } ?: continue
+            val actionName = obj.optString("actionType", RemoteButtonActionType.NONE.name)
+            val actionType =
+              runCatching { RemoteButtonActionType.valueOf(actionName) }
+                .getOrDefault(RemoteButtonActionType.NONE)
+            add(
+              RemoteButtonBinding(
+                id = id,
+                label = label,
+                keyCode = obj.optInt("keyCode", 0).coerceAtLeast(0),
+                scanCode = obj.optInt("scanCode", 0).coerceAtLeast(0),
+                actionType = actionType,
+                targetId = obj.optString("targetId", ""),
+                targetLabel = obj.optString("targetLabel", ""),
+                isPreset = obj.optBoolean("isPreset", false),
+              )
+            )
           }
         }
       }

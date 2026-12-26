@@ -55,6 +55,10 @@ import com.example.model.LauncherTab
 import com.example.model.PreviewItem
 import com.example.model.PreviewSourceOption
 import com.example.model.QuickActionKind
+import com.example.model.NightBrightnessDefaults
+import com.example.model.RemoteButtonActionType
+import com.example.model.RemoteButtonBinding
+import com.example.model.RemoteButtonDefaults
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
 import com.example.model.WeatherInfo
@@ -134,6 +138,7 @@ data class LauncherUiState(
   val isSettingsOpen: Boolean = false,
   val isWeatherSettingsOpen: Boolean = false,
   val isCarouselSettingsOpen: Boolean = false,
+  val isRemoteButtonsSettingsOpen: Boolean = false,
   val isCameraSettingsOpen: Boolean = false,
   val isCameraSelectionOpen: Boolean = false,
   val isCameraReorderOpen: Boolean = false,
@@ -157,6 +162,8 @@ data class LauncherUiState(
   val isRefreshingRandomWallpapers: Boolean = false,
   val randomWallpaperRefreshTick: Int = 0,
   val isCameraStreamReady: Boolean = false,
+  val isBrightnessSliderOpen: Boolean = false,
+  val nightBrightnessPercent: Int = NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT,
 )
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
@@ -254,6 +261,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val isSettingsOpen = MutableStateFlow(false)
   private val isWeatherSettingsOpen = MutableStateFlow(false)
   private val isCarouselSettingsOpen = MutableStateFlow(false)
+  private val isRemoteButtonsSettingsOpen = MutableStateFlow(false)
+  private val isBrightnessSliderOpen = MutableStateFlow(false)
+  private val nightBrightnessOverride = MutableStateFlow<Int?>(null)
+  private var nightDimSaveJob: Job? = null
   private val isCameraSettingsOpen = MutableStateFlow(false)
   private val isCameraSelectionOpen = MutableStateFlow(false)
   private val isCameraReorderOpen = MutableStateFlow(false)
@@ -659,6 +670,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(isThemesOpen) { state, themesOpen -> state.copy(isThemesOpen = themesOpen) }
       .combine(isWallpaperOpen) { state, wallpaperOpen -> state.copy(isWallpaperOpen = wallpaperOpen) }
       .combine(isCarouselSettingsOpen) { state, carouselOpen -> state.copy(isCarouselSettingsOpen = carouselOpen) }
+      .combine(isRemoteButtonsSettingsOpen) { state, remoteOpen ->
+        state.copy(isRemoteButtonsSettingsOpen = remoteOpen)
+      }
       .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
       .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
       .combine(yandexSmartHomeState) { state, yh -> state.copy(yandexSmartHome = yh) }
@@ -666,6 +680,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         state.copy(isRefreshingRandomWallpapers = refreshing, randomWallpaperRefreshTick = tick)
       }
       .combine(isCameraStreamReady) { state, ready -> state.copy(isCameraStreamReady = ready) }
+      .combine(
+        isBrightnessSliderOpen.combine(nightBrightnessOverride) { open, overrideVal ->
+          open to overrideVal
+        }
+      ) { state, (sliderOpen, brightnessOverride) ->
+        val persistedBrightness =
+          NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - state.settings.nightDimPercent.coerceIn(0, 80)
+        state.copy(
+          isBrightnessSliderOpen = sliderOpen,
+          nightBrightnessPercent =
+            NightBrightnessDefaults.clampBrightnessPercent(brightnessOverride ?: persistedBrightness),
+        )
+      }
       .distinctUntilChanged()
       .stateIn(
         viewModelScope,
@@ -1813,6 +1840,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     isSettingsOpen.value = false
     isWeatherSettingsOpen.value = false
     isCarouselSettingsOpen.value = false
+    isRemoteButtonsSettingsOpen.value = false
+    isBrightnessSliderOpen.value = false
     isCameraSettingsOpen.value = false
     isCameraSelectionOpen.value = false
     isCameraReorderOpen.value = false
@@ -2355,6 +2384,201 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun closeCarouselSettings() {
     isCarouselSettingsOpen.value = false
+  }
+
+  fun openRemoteButtonsSettings() {
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCarouselSettingsOpen.value = false
+    isCameraSettingsOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    isWallpaperOpen.value = false
+    isRemoteButtonsSettingsOpen.value = true
+  }
+
+  fun closeRemoteButtonsSettings() {
+    isRemoteButtonsSettingsOpen.value = false
+  }
+
+  fun bindRemoteButtonKey(bindingId: String, keyCode: Int, scanCode: Int): Boolean {
+    if (keyCode <= 0 || RemoteButtonDefaults.isProtectedKey(keyCode)) return false
+    val current = settingsFlow.value.remoteButtonBindings
+    if (current.none { it.id == bindingId }) return false
+    var clearedLabel: String? = null
+    val updated =
+      current.map { entry ->
+        when {
+          entry.id == bindingId -> entry.copy(keyCode = keyCode, scanCode = scanCode.coerceAtLeast(0))
+          entry.keyCode == keyCode &&
+            ((scanCode > 0 && entry.scanCode == scanCode) || (scanCode == 0 && entry.scanCode == 0)) -> {
+            clearedLabel = entry.label
+            entry.copy(keyCode = 0, scanCode = 0)
+          }
+          else -> entry
+        }
+      }
+    viewModelScope.launch { prefsRepo.saveRemoteButtonBindings(updated) }
+    val targetLabel = updated.firstOrNull { it.id == bindingId }?.label.orEmpty()
+    val banner =
+      if (clearedLabel != null) {
+        "Клавиша назначена на «$targetLabel» (снята с «$clearedLabel»)"
+      } else {
+        "Клавиша сохранена для «$targetLabel»"
+      }
+    showBanner(banner)
+    return true
+  }
+
+  fun clearRemoteButtonKey(bindingId: String) {
+    val current = settingsFlow.value.remoteButtonBindings
+    val updated =
+      current.map { if (it.id == bindingId) it.copy(keyCode = 0, scanCode = 0) else it }
+    viewModelScope.launch { prefsRepo.saveRemoteButtonBindings(updated) }
+  }
+
+  fun updateRemoteButtonAction(
+    bindingId: String,
+    actionType: RemoteButtonActionType,
+    targetId: String = "",
+    targetLabel: String = "",
+  ) {
+    val current = settingsFlow.value.remoteButtonBindings
+    val updated =
+      current.map {
+        if (it.id == bindingId) {
+          it.copy(actionType = actionType, targetId = targetId, targetLabel = targetLabel)
+        } else {
+          it
+        }
+      }
+    viewModelScope.launch { prefsRepo.saveRemoteButtonBindings(updated) }
+  }
+
+  fun addCustomRemoteButton(rawLabel: String): String? {
+    val label = rawLabel.trim()
+    if (label.isEmpty()) {
+      showBanner("Введите название кнопки")
+      return null
+    }
+    val id = "custom_${java.util.UUID.randomUUID().toString().take(8)}"
+    val updated =
+      settingsFlow.value.remoteButtonBindings +
+        RemoteButtonBinding(id = id, label = label, isPreset = false)
+    viewModelScope.launch { prefsRepo.saveRemoteButtonBindings(updated) }
+    return id
+  }
+
+  fun removeCustomRemoteButton(bindingId: String) {
+    val updated =
+      settingsFlow.value.remoteButtonBindings.filterNot { it.id == bindingId && !it.isPreset }
+    viewModelScope.launch { prefsRepo.saveRemoteButtonBindings(updated) }
+  }
+
+  fun toggleMusicMute() {
+    val am = audioManager ?: return
+    runCatching {
+      am.adjustStreamVolume(
+        AudioManager.STREAM_MUSIC,
+        AudioManager.ADJUST_TOGGLE_MUTE,
+        AudioManager.FLAG_SHOW_UI,
+      )
+      val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+      val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+      val isMuted =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.isStreamMute(AudioManager.STREAM_MUSIC)
+        else curVol == 0
+      systemVolume.value = if (isMuted) 0 else ((curVol * 100f) / maxVol).toInt().coerceIn(0, 100)
+      showBanner(if (isMuted) "Звук выключен" else "Звук включён")
+    }
+  }
+
+  fun openBrightnessSlider() {
+    isBrightnessSliderOpen.value = true
+  }
+
+  fun closeBrightnessSlider() {
+    isBrightnessSliderOpen.value = false
+  }
+
+  fun setNightBrightnessPercent(percent: Int) {
+    val clamped = NightBrightnessDefaults.clampBrightnessPercent(percent)
+    nightBrightnessOverride.value = clamped
+    val dimPercent = NightBrightnessDefaults.dimPercentForBrightness(clamped)
+    nightDimSaveJob?.cancel()
+    nightDimSaveJob =
+      viewModelScope.launch {
+        delay(220L)
+        prefsRepo.updateNightDimPercent(dimPercent)
+        nightBrightnessOverride.value = null
+      }
+  }
+
+  fun adjustNightBrightness(deltaPercent: Int) {
+    val current = uiState.value.nightBrightnessPercent
+    setNightBrightnessPercent(current + deltaPercent)
+  }
+
+  fun cycleOrOpenBrightnessSlider() {
+    if (!isBrightnessSliderOpen.value) {
+      isBrightnessSliderOpen.value = true
+    } else {
+      val next = NightBrightnessDefaults.cycleBrightnessPercent(uiState.value.nightBrightnessPercent)
+      setNightBrightnessPercent(next)
+    }
+  }
+
+  fun handleRemoteButtonKeyEvent(
+    keyCode: Int,
+    scanCode: Int,
+    onStartScreensaver: () -> Unit = {},
+  ): Boolean {
+    if (hasBlockingDialogOpen()) return false
+    val match =
+      RemoteButtonDefaults.findMatchingBinding(
+        bindings = settingsFlow.value.remoteButtonBindings,
+        keyCode = keyCode,
+        scanCode = scanCode,
+      ) ?: return false
+    if (match.actionType == RemoteButtonActionType.NONE) return false
+    if (isBrightnessSliderOpen.value && match.actionType != RemoteButtonActionType.ADJUST_BRIGHTNESS) {
+      return false
+    }
+    executeRemoteButtonAction(match, onStartScreensaver)
+    return true
+  }
+
+  private fun executeRemoteButtonAction(
+    binding: RemoteButtonBinding,
+    onStartScreensaver: () -> Unit,
+  ) {
+    when (binding.actionType) {
+      RemoteButtonActionType.NONE -> Unit
+      RemoteButtonActionType.OPEN_CAMERA -> openCameraFullscreen()
+      RemoteButtonActionType.BOOST_TV -> boostTvFromHome()
+      RemoteButtonActionType.OPEN_APP -> {
+        val app = uiState.value.allApps.firstOrNull { it.id == binding.targetId }
+        if (app != null) onAppActivated(app)
+        else showBanner("Приложение «${binding.targetLabel}» не найдено")
+      }
+      RemoteButtonActionType.OPEN_HDMI -> {
+        val input = uiState.value.hdmiInputs.firstOrNull { it.id == binding.targetId }
+        if (input != null) onHdmiInputClicked(input)
+        else showBanner("Вход «${binding.targetLabel}» не найден")
+      }
+      RemoteButtonActionType.RUN_YANDEX_SCENARIO -> {
+        val scenario =
+          yandexSmartHomeState.value.scenarios.firstOrNull { it.id == binding.targetId }
+        if (scenario != null) runYandexScenario(scenario)
+        else showBanner("Сценарий «${binding.targetLabel}» не найден")
+      }
+      RemoteButtonActionType.OPEN_YANDEX_HOME -> openYandexSmartHome()
+      RemoteButtonActionType.OPEN_WEATHER -> selectTab(LauncherTab.WEATHER)
+      RemoteButtonActionType.START_SCREENSAVER -> onStartScreensaver()
+      RemoteButtonActionType.TOGGLE_MUTE -> toggleMusicMute()
+      RemoteButtonActionType.ADJUST_BRIGHTNESS -> cycleOrOpenBrightnessSlider()
+      RemoteButtonActionType.OPEN_SYSTEM_SETTINGS -> openSystemSettings()
+    }
   }
 
   fun saveCarouselSettings(
@@ -3373,6 +3597,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isSettingsOpen.value ||
       isWeatherSettingsOpen.value ||
       isCarouselSettingsOpen.value ||
+      isRemoteButtonsSettingsOpen.value ||
       isCameraSettingsOpen.value ||
       isCameraSelectionOpen.value ||
       isCameraReorderOpen.value ||
