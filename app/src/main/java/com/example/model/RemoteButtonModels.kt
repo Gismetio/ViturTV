@@ -54,12 +54,13 @@ data class RemoteButtonBinding(
 object RemoteButtonDefaults {
   val DEFAULT_PRESETS: List<RemoteButtonBinding> =
     listOf(
-      RemoteButtonBinding(id = "preset_ivi", label = "Иви", isPreset = true),
-      RemoteButtonBinding(id = "preset_okko", label = "Okko", isPreset = true),
-      RemoteButtonBinding(id = "preset_vk_video", label = "VK Видео", isPreset = true),
-      RemoteButtonBinding(id = "preset_rutube", label = "Rutube", isPreset = true),
-      RemoteButtonBinding(id = "preset_kion", label = "Kion", isPreset = true),
-      RemoteButtonBinding(id = "preset_wink", label = "Wink", isPreset = true),
+      RemoteButtonBinding(id = "preset_patchwall", label = "Patch wall", isPreset = true),
+      RemoteButtonBinding(id = "preset_ivi", label = "Кнопка 1", isPreset = true),
+      RemoteButtonBinding(id = "preset_okko", label = "Кнопка 2", isPreset = true),
+      RemoteButtonBinding(id = "preset_vk_video", label = "Кнопка 3", isPreset = true),
+      RemoteButtonBinding(id = "preset_rutube", label = "Кнопка 4", isPreset = true),
+      RemoteButtonBinding(id = "preset_kion", label = "Кнопка 5", isPreset = true),
+      RemoteButtonBinding(id = "preset_wink", label = "Кнопка 6", isPreset = true),
     )
 
   /**
@@ -90,8 +91,8 @@ object RemoteButtonDefaults {
     binding.keyCode > 0 || binding.scanCode > 0
 
   /**
-   * Guarantees the 6 preset slots always appear in order, preserving saved keycodes/actions
-   * and appending any user-created custom buttons.
+   * Guarantees the 7 preset slots always appear in order (Patch wall, Кнопка 1..6),
+   * preserving saved keycodes/actions and appending any user-created custom buttons.
    */
   fun mergeWithPresets(saved: List<RemoteButtonBinding>): List<RemoteButtonBinding> {
     val savedById = saved.associateBy { it.id }

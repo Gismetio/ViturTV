@@ -1532,9 +1532,12 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `remote button defaults include all 6 Russian TV app presets and preserve custom buttons`() {
+  fun `remote button defaults include Patch wall and 6 numbered presets and preserve custom buttons`() {
     val presetLabels = com.example.model.RemoteButtonDefaults.DEFAULT_PRESETS.map { it.label }
-    assertEquals(listOf("Иви", "Okko", "VK Видео", "Rutube", "Kion", "Wink"), presetLabels)
+    assertEquals(
+      listOf("Patch wall", "Кнопка 1", "Кнопка 2", "Кнопка 3", "Кнопка 4", "Кнопка 5", "Кнопка 6"),
+      presetLabels,
+    )
 
     val merged =
       com.example.model.RemoteButtonDefaults.mergeWithPresets(
@@ -1556,8 +1559,8 @@ class ExampleRobolectricTest {
           ),
         )
       )
-    assertEquals(7, merged.size)
-    assertEquals("Okko", merged.first { it.id == "preset_okko" }.label)
+    assertEquals(8, merged.size)
+    assertEquals("Кнопка 2", merged.first { it.id == "preset_okko" }.label)
     assertEquals(190, merged.first { it.id == "preset_okko" }.keyCode)
     assertEquals("Кинопоиск", merged.last().label)
   }
@@ -1650,8 +1653,9 @@ class ExampleRobolectricTest {
         )
       repo.saveRemoteButtonBindings(saved)
       val loaded = repo.settingsFlow.first().remoteButtonBindings
-      assertEquals(7, loaded.size)
+      assertEquals(8, loaded.size)
       val ivi = loaded.first { it.id == "preset_ivi" }
+      assertEquals("Кнопка 1", ivi.label)
       assertEquals(192, ivi.keyCode)
       assertEquals(211, ivi.scanCode)
       assertEquals(com.example.model.RemoteButtonActionType.OPEN_APP, ivi.actionType)
@@ -1661,6 +1665,28 @@ class ExampleRobolectricTest {
       assertEquals("Кнопка ТВ", custom.label)
       assertEquals(com.example.model.RemoteButtonActionType.TOGGLE_MUTE, custom.actionType)
     }
+
+  @Test
+  fun `direct accessibility settings intents target RemoteKeyAccessibilityService first`() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val intents = com.example.service.RemoteKeyAccessibilityService.buildDirectAccessibilityIntents(context)
+    assertEquals(4, intents.size)
+    assertEquals("android.settings.ACCESSIBILITY_DETAILS_SETTINGS", intents[0].action)
+    val expectedComponent =
+      android.content.ComponentName(
+        context,
+        com.example.service.RemoteKeyAccessibilityService::class.java,
+      )
+    assertEquals(
+      expectedComponent,
+      @Suppress("DEPRECATION") intents[0].getParcelableExtra<android.content.ComponentName>(android.content.Intent.EXTRA_COMPONENT_NAME),
+    )
+    assertEquals(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS, intents[1].action)
+    assertEquals(
+      expectedComponent.flattenToString(),
+      intents[1].getStringExtra(":settings:fragment_args_key"),
+    )
+  }
 
   @Test
   fun `night brightness defaults clamp dim conversion and cycle cleanly`() {

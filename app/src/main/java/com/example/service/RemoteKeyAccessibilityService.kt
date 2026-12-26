@@ -412,22 +412,51 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
         enabled.split(':').any { it.equals(full, ignoreCase = true) || it.equals(short, ignoreCase = true) }
       }.getOrDefault(false)
 
-    fun openAccessibilitySettings(context: Context) {
-      val intent =
-        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      runCatching { context.startActivity(intent) }
-        .onFailure {
-          runCatching {
-            context.startActivity(
-              Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-          }
+    internal fun buildDirectAccessibilityIntents(context: Context): List<Intent> {
+      val component = ComponentName(context, RemoteKeyAccessibilityService::class.java)
+      val flattened = component.flattenToString()
+      val detailsIntent =
+        Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").apply {
+          putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-      Toast.makeText(
-        context,
-        "Включите «Vitur TV — Кнопки пульта» в списке спецвозможностей",
-        Toast.LENGTH_LONG,
-      ).show()
+      val highlightedListIntent =
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+          putExtra(":settings:fragment_args_key", flattened)
+          putExtra(
+            ":settings:show_fragment_args",
+            android.os.Bundle().apply { putString(":settings:fragment_args_key", flattened) },
+          )
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      val plainListIntent =
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      val generalSettingsIntent =
+        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      return listOf(detailsIntent, highlightedListIntent, plainListIntent, generalSettingsIntent)
+    }
+
+    fun openAccessibilitySettings(context: Context) {
+      val candidates = buildDirectAccessibilityIntents(context)
+      val pm = context.packageManager
+      var launchedIndex = -1
+      for ((idx, intent) in candidates.withIndex()) {
+        val resolvable = runCatching { intent.resolveActivity(pm) != null }.getOrDefault(false)
+        if (!resolvable && idx < candidates.lastIndex) continue
+        val started = runCatching { context.startActivity(intent) }.isSuccess
+        if (started) {
+          launchedIndex = idx
+          break
+        }
+      }
+      // Show a short hint when the TV firmware opens the general list instead of the service toggle
+      if (launchedIndex != 0) {
+        Toast.makeText(
+          context,
+          "Включите «Vitur TV — Кнопки пульта» в списке спецвозможностей",
+          Toast.LENGTH_LONG,
+        ).show()
+      }
     }
   }
 }
