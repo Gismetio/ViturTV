@@ -1,9 +1,6 @@
 package com.example.ui.components
 
 import android.view.KeyEvent as AndroidKeyEvent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,12 +42,7 @@ internal fun CameraCenterArrowButton(
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
   val latestOnClick by rememberUpdatedState(onClick)
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.15f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "cam_center_arrow_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   Box(
     modifier =
@@ -93,7 +85,7 @@ internal fun CameraCenterArrowButton(
         ),
       modifier =
         Modifier.size(38.dp).graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.15f else 1f
           scaleX = s
           scaleY = s
           alpha = if (enabled) 1f else 0.4f

@@ -347,20 +347,6 @@ fun WeatherScreen(
   val hourFocusRequesters = remember { List(9) { FocusRequester() } }
   val firstForecastFocusRequester = remember { FocusRequester() }
 
-  val pageProgressState =
-    animateFloatAsState(
-      targetValue = activePage.toFloat(),
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "weather_page_slide",
-    )
-  val isPageTransitioning by remember {
-    derivedStateOf {
-      val p = pageProgressState.value
-      p > 0.01f && p < 0.99f
-    }
-  }
-  val latestActivePage by rememberUpdatedState(activePage)
-
   fun switchToPage(targetPage: Int, focusContent: Boolean = true) {
     val clamped = targetPage.coerceIn(0, 1)
     if (clamped == activePage) {
@@ -760,19 +746,10 @@ fun WeatherScreen(
               }
             }
 
+          if (activePage == 0) {
           Column(
             modifier =
               Modifier.fillMaxSize()
-                .graphicsLayer {
-                  val p = pageProgressState.value
-                  translationY = -p * size.height
-                  alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
-                }
-                .focusProperties {
-                  enter = {
-                    if (latestActivePage == 0) FocusRequester.Default else FocusRequester.Cancel
-                  }
-                }
                 .focusGroup()
                 .testTag("weather_page_now"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -792,7 +769,7 @@ fun WeatherScreen(
               if (heroCardWeatherEffect != null) {
                 WeatherAnimatedOverlay(
                   effect = heroCardWeatherEffect,
-                  animationsEnabled = activePage == 0 && !isPageTransitioning,
+                  animationsEnabled = activePage == 0,
                   modifier = Modifier.matchParentSize(),
                 )
               }
@@ -1011,21 +988,11 @@ fun WeatherScreen(
               }
             }
           }
-
+          } else {
           // PAGE 1: Full-screen 3-day or 7-day Forecast
           Column(
             modifier =
               Modifier.fillMaxSize()
-                .graphicsLayer {
-                  val p = pageProgressState.value
-                  translationY = (1f - p) * size.height
-                  alpha = (p * 1.15f).coerceIn(0f, 1f)
-                }
-                .focusProperties {
-                  enter = {
-                    if (latestActivePage == 1) FocusRequester.Default else FocusRequester.Cancel
-                  }
-                }
                 .focusGroup()
                 .testTag("weather_page_forecast"),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1120,6 +1087,7 @@ fun WeatherScreen(
                 }
               }
             }
+          }
           }
         }
 
@@ -1217,7 +1185,7 @@ private fun WeatherOutlinedText(
 ) {
   val textShadow =
     remember(outlineColor) {
-      Shadow(color = outlineColor, offset = Offset(0f, 1.5f), blurRadius = 3f)
+      Shadow(color = outlineColor, offset = Offset(0f, 1.5f), blurRadius = 0f)
     }
   val resolvedFontWeight = fontWeight ?: style.fontWeight
   Text(
@@ -2807,30 +2775,30 @@ fun WeatherAnimatedOverlay(
     if (!animationsEnabled) return@LaunchedEffect
     // Yield initial tab-transition frames so opening Weather hits solid 60 FPS immediately
     delay(220L)
-    var lastNanos = 0L
-    var lastEmitNanos = 0L
-    val minFrameStepNanos =
+    val stepMs =
       when (effect) {
         WeatherEffectType.CLOUDS, WeatherEffectType.FOG, WeatherEffectType.SUNNY ->
-          if (isTvPerfProfile) 62_000_000L else 48_000_000L // ~16 FPS on TV, ~20 FPS on mobile
+          if (isTvPerfProfile) 75L else 50L
         WeatherEffectType.SNOW, WeatherEffectType.RAIN, WeatherEffectType.THUNDERSTORM ->
-          if (isTvPerfProfile) 45_000_000L else 33_333_333L // ~22 FPS on TV, 30 FPS on mobile
+          if (isTvPerfProfile) 65L else 36L
       }
+    var lastUpdateMs = android.os.SystemClock.uptimeMillis()
     while (isActive) {
-      withFrameNanos { now ->
-        // Yield full 4K GPU/RenderThread frame budget during active D-pad cursor navigation
-        if (UiPerfThrottle.isActivelyNavigating()) {
-          lastNanos = now
-          lastEmitNanos = now
-        } else if (lastNanos > 0L && now - lastEmitNanos >= minFrameStepNanos) {
-          val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.08f)
+      if (UiPerfThrottle.isActivelyNavigating()) {
+        UiPerfThrottle.awaitIdle(minIdleMs = UiPerfThrottle.DEFAULT_COOLDOWN_MS)
+        lastUpdateMs = android.os.SystemClock.uptimeMillis()
+        continue
+      }
+      delay(stepMs)
+      if (!UiPerfThrottle.isActivelyNavigating()) {
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        val dt = ((nowMs - lastUpdateMs) / 1000f).coerceIn(0f, 0.08f)
+        lastUpdateMs = nowMs
+        if (dt > 0f) {
           timeSec += dt
-          lastEmitNanos = now
-          lastNanos = now
-        } else if (lastNanos == 0L) {
-          lastNanos = now
-          lastEmitNanos = now
         }
+      } else {
+        lastUpdateMs = android.os.SystemClock.uptimeMillis()
       }
     }
   }
@@ -2866,7 +2834,7 @@ fun WeatherAnimatedOverlay(
     }
   }
 
-  Canvas(modifier = modifier.graphicsLayer {}) {
+  Canvas(modifier = modifier) {
     val width = size.width
     val height = size.height
     if (width <= 0f || height <= 0f) return@Canvas
@@ -2879,7 +2847,7 @@ fun WeatherAnimatedOverlay(
     when (effect) {
       WeatherEffectType.SNOW -> {
         val windDrift = timeSec * 0.012f
-        val maxFlakes = if (isTvPerfProfile) 18 else particles.snowflakes.size
+        val maxFlakes = if (isTvPerfProfile) 12 else particles.snowflakes.size
         val step = if (isTvPerfProfile) 2 else 1
         var drawn = 0
         var idx = 0

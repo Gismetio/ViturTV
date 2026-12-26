@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -164,12 +163,6 @@ private fun LayoutThemeCard(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "layout_theme_card_focus",
-    )
   val cardShape = RoundedCornerShape(16.dp)
   val baseBg =
     if (isSelected) colors.glowAccent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f)
@@ -181,8 +174,7 @@ private fun LayoutThemeCard(
       modifier
         .zIndex(if (active) 1f else 0f)
         .graphicsLayer {
-          val p = focusProgressState.value
-          val s = 1f + 0.02f * p
+          val s = if (active) 1.02f else 1f
           scaleX = s
           scaleY = s
         }
@@ -275,7 +267,7 @@ private fun LayoutThemeCard(
     }
 
     FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
+      isFocused = active,
       cornerRadius = 16.dp,
       accentColor = colors.glowAccent,
       borderColor = colors.borderFocus,

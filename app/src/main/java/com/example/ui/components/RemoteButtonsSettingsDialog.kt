@@ -2,9 +2,6 @@ package com.example.ui.components
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -502,7 +500,11 @@ fun RemoteButtonsSettingsDialog(
             )
             Text(
               text =
-                "Android 13–14: если переключатель сразу гаснет — откройте «О приложении» → ⋮ → «Разрешить ограниченные настройки».",
+                if (isRestrictedBlocked) {
+                  "Android 13–15 заблокировал спецдоступ после установки APK. Откройте «О приложении» → прокрутите вниз до «Разрешить ограниченные настройки» (или разрешите через ADBTV)."
+                } else {
+                  "Android 13–15: если тумблер сразу гаснет — откройте «О приложении» и внизу выберите «Разрешить ограниченные настройки» (или ADBTV)."
+                },
               color = colors.textPrimary.copy(alpha = 0.92f),
               style = MaterialTheme.typography.bodySmall,
               maxLines = 2,
@@ -1028,12 +1030,7 @@ private fun AccessibilityStatusPill(
   modifier: Modifier = Modifier,
 ) {
   var isFocused by remember { mutableStateOf(false) }
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.04f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "remote_access_pill_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
   val accent = if (isActive) Color(0xFF34D399) else Color(0xFFFBBF24)
   val bg =
     when {
@@ -1054,7 +1051,7 @@ private fun AccessibilityStatusPill(
       modifier
         .heightIn(min = 48.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.04f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1103,12 +1100,7 @@ private fun RemoteButtonGridCard(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.028f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "remote_grid_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
   val learned = RemoteButtonDefaults.hasLearnedKey(binding)
   val isPatchWall = binding.id == "preset_patchwall"
   val slotAccent =
@@ -1142,7 +1134,7 @@ private fun RemoteButtonGridCard(
       modifier
         .height(74.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.028f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1256,12 +1248,7 @@ private fun AddCustomGridCard(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.028f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "remote_add_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   Surface(
     shape = RoundedCornerShape(16.dp),
@@ -1277,7 +1264,7 @@ private fun AddCustomGridCard(
       modifier
         .height(74.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.028f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1391,12 +1378,7 @@ private fun RemoteOptionRow(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.015f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "remote_opt_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -1412,7 +1394,7 @@ private fun RemoteOptionRow(
       modifier
         .fillMaxWidth()
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.015f else 1f
           scaleX = s
           scaleY = s
         }

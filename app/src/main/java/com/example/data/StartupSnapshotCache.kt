@@ -83,9 +83,92 @@ data class StartupSnapshot(
     )
 }
 
+/**
+ * Kicks off StartupSnapshot XML + JSON parsing in Application.onCreate() on a dedicated
+ * high-priority thread so LauncherViewModel can consume the already-parsed snapshot on Frame 0
+ * with zero duplicate disk I/O and minimal main-thread blocking.
+ */
+object BootSnapshotPreloader {
+  private val lock = Any()
+  @Volatile private var started = false
+  @Volatile private var finished = false
+  @Volatile private var preloaded: StartupSnapshot? = null
+  private var thread: Thread? = null
+
+  fun startPreload(context: Context) {
+    synchronized(lock) {
+      if (started) return
+      started = true
+      val appCtx = context.applicationContext
+      val t =
+        Thread(
+          {
+            runCatching {
+              android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            }
+            val result = runCatching { StartupSnapshotCache(appCtx).read() }.getOrNull()
+            synchronized(lock) {
+              preloaded = result
+              finished = true
+            }
+          },
+          "vitur-boot-snapshot",
+        )
+      t.priority = Thread.MAX_PRIORITY - 1
+      thread = t
+      t.start()
+    }
+  }
+
+  fun invalidate() {
+    synchronized(lock) {
+      started = false
+      finished = false
+      preloaded = null
+      thread = null
+    }
+  }
+
+  fun consumeOrRead(context: Context): StartupSnapshot? {
+    val t: Thread?
+    val alreadyStarted: Boolean
+    synchronized(lock) {
+      if (finished) {
+        val snap = preloaded
+        preloaded = null
+        started = false
+        finished = false
+        thread = null
+        return snap
+      }
+      alreadyStarted = started
+      t = thread
+    }
+    if (!alreadyStarted) {
+      return StartupSnapshotCache(context.applicationContext).read()
+    }
+    if (t != null) {
+      runCatching { t.join(800L) }
+    }
+    synchronized(lock) {
+      if (finished) {
+        val snap = preloaded
+        preloaded = null
+        started = false
+        finished = false
+        thread = null
+        return snap
+      }
+    }
+    return StartupSnapshotCache(context.applicationContext).read()
+  }
+}
+
 class StartupSnapshotCache(context: Context) {
-  private val prefs =
-    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  private val appContext = context.applicationContext
+  private val prefs by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  }
   @Volatile private var lastSnapshotJson: String? = null
 
   fun read(): StartupSnapshot? {
@@ -633,6 +716,7 @@ class StartupSnapshotCache(context: Context) {
       val encoded = root.toString()
       if (encoded != lastSnapshotJson) {
         lastSnapshotJson = encoded
+        BootSnapshotPreloader.invalidate()
         prefs.edit().putString(KEY_SNAPSHOT_JSON, encoded).apply()
       }
     }
@@ -640,6 +724,7 @@ class StartupSnapshotCache(context: Context) {
 
   fun clear() {
     lastSnapshotJson = null
+    BootSnapshotPreloader.invalidate()
     prefs.edit().clear().apply()
   }
 

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -13,6 +14,7 @@ import android.os.Looper
 import android.view.Choreographer
 import android.view.Display
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.MotionEvent
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -126,8 +128,10 @@ import com.example.ui.components.LocalNewYearMode
 import com.example.ui.components.LocalOnHomeKey
 import com.example.ui.components.LocalOnNavSound
 import com.example.ui.components.NetworkDiagnosticsDialog
+import com.example.ui.components.ScreensaverActivityTracker
 import com.example.ui.components.ScreensaverOverlay
 import com.example.ui.components.ScreensaverSettingsDialog
+import com.example.ui.components.UiPerfThrottle
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SettingsMenuOverlay
 import com.example.ui.components.SettingsSubmenu
@@ -205,9 +209,15 @@ class MainActivity : ComponentActivity() {
   internal var isBrightnessSliderCurrentlyVisible: Boolean = false
   internal var onAdjustBrightnessRequest: ((deltaPercent: Int) -> Unit)? = null
   internal var onDismissBrightnessSliderRequest: (() -> Unit)? = null
-  internal var lastUserActivityMs: Long = android.os.SystemClock.uptimeMillis()
+  private var pendingStartScreensaverFromIntent: Boolean = false
   private var consumeWakeKeyUpCode: Int? = null
   private var consumeRemoteKeyUpCode: Int? = null
+
+  internal fun consumePendingStartScreensaverFromIntent(): Boolean {
+    val pending = pendingStartScreensaverFromIntent
+    pendingStartScreensaverFromIntent = false
+    return pending
+  }
   private val displayListener =
     object : DisplayManager.DisplayListener {
       override fun onDisplayAdded(displayId: Int) = Unit
@@ -258,7 +268,10 @@ class MainActivity : ComponentActivity() {
       intent.removeExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)
       launcherViewModel?.executeRemoteButtonById(
         bindingId = bindingId,
-        onStartScreensaver = { onStartScreensaverRequest?.invoke() },
+        onStartScreensaver = {
+          val handler = onStartScreensaverRequest
+          if (handler != null) handler.invoke() else pendingStartScreensaverFromIntent = true
+        },
       )
       return
     }
@@ -270,14 +283,37 @@ class MainActivity : ComponentActivity() {
   override fun onUserInteraction() {
     super.onUserInteraction()
     val now = android.os.SystemClock.uptimeMillis()
-    lastUserActivityMs = now
-    com.example.ui.components.UiPerfThrottle.markInteraction(now)
+    ScreensaverActivityTracker.markUserActivity(now)
+    UiPerfThrottle.markInteraction(now)
+  }
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    val now = android.os.SystemClock.uptimeMillis()
+    ScreensaverActivityTracker.markUserActivity(now)
+    UiPerfThrottle.markInteraction(now)
+    if (isScreensaverCurrentlyVisible) {
+      if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+        onDismissScreensaverRequest?.invoke()
+      }
+      return true
+    }
+    return super.dispatchTouchEvent(ev)
+  }
+
+  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+    val now = android.os.SystemClock.uptimeMillis()
+    ScreensaverActivityTracker.markUserActivity(now)
+    UiPerfThrottle.markInteraction(now)
+    if (isScreensaverCurrentlyVisible) {
+      return true
+    }
+    return super.dispatchGenericMotionEvent(ev)
   }
 
   override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
     val now = android.os.SystemClock.uptimeMillis()
-    lastUserActivityMs = now
-    com.example.ui.components.UiPerfThrottle.markInteraction(now)
+    ScreensaverActivityTracker.markUserActivity(now)
+    UiPerfThrottle.markInteraction(now)
     if (isScreensaverCurrentlyVisible) {
       if (event.action == AndroidKeyEvent.ACTION_DOWN) {
         consumeWakeKeyUpCode = event.keyCode
@@ -388,7 +424,6 @@ class MainActivity : ComponentActivity() {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    window.lockRefreshRateTo60Fps(this)
   }
 
   override fun onStart() {
@@ -396,32 +431,34 @@ class MainActivity : ComponentActivity() {
     runCatching {
       displayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
     }
-    window.lockRefreshRateTo60Fps(this)
   }
 
   override fun onResume() {
     super.onResume()
     RemoteKeyAccessibilityService.isLauncherInForeground = true
-    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
-    window.lockRefreshRateTo60Fps(this)
+    ScreensaverActivityTracker.markUserActivity()
     intent?.getStringExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)?.let { bindingId ->
       intent?.removeExtra(RemoteKeyAccessibilityService.EXTRA_REMOTE_BINDING_ID)
       launcherViewModel?.executeRemoteButtonById(
         bindingId = bindingId,
-        onStartScreensaver = { onStartScreensaverRequest?.invoke() },
+        onStartScreensaver = {
+          val handler = onStartScreensaverRequest
+          if (handler != null) handler.invoke() else pendingStartScreensaverFromIntent = true
+        },
       )
     }
   }
 
   override fun onPause() {
     RemoteKeyAccessibilityService.isLauncherInForeground = false
-    lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+    ScreensaverActivityTracker.markUserActivity()
     super.onPause()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) {
+      ScreensaverActivityTracker.markUserActivity()
       window.lockRefreshRateTo60Fps(this)
     }
   }
@@ -491,6 +528,10 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
   val anyDialogOpen = anySettingsDialogOpen || isScreensaverActive || anyPopupDialogOpen
 
+  val isVideoPlaybackActive by ScreensaverActivityTracker.isVideoPlaybackActive.collectAsStateWithLifecycle()
+  val audioManager =
+    remember(context) { context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+
   DisposableEffect(hostActivity, isScreensaverActive, state.isBrightnessSliderOpen) {
     hostActivity?.isScreensaverCurrentlyVisible = isScreensaverActive
     hostActivity?.isBrightnessSliderCurrentlyVisible =
@@ -501,11 +542,19 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     hostActivity?.onDismissBrightnessSliderRequest = {
       viewModel.closeBrightnessSlider()
     }
-    hostActivity?.onStartScreensaverRequest = {
+    val startScreensaver: () -> Unit = {
       isSettingsMenuOpen = false
       isCarouselSourceMenuOpen = false
-      viewModel.closeBrightnessSlider()
+      isScreensaverSettingsOpen = false
+      returnToScreensaverSettingsAfterPreview = false
+      restoreSettingsMenuAfterDialog = false
+      viewModel.dismissTransientDialogsForScreensaver()
+      ScreensaverActivityTracker.markUserActivity()
       isScreensaverActive = true
+    }
+    hostActivity?.onStartScreensaverRequest = startScreensaver
+    if (hostActivity?.consumePendingStartScreensaverFromIntent() == true) {
+      startScreensaver()
     }
     RemoteKeyAccessibilityService.activeActionHandler = { binding ->
       viewModel.executeRemoteButtonFromService(
@@ -515,7 +564,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     }
     hostActivity?.onDismissScreensaverRequest = {
       isScreensaverActive = false
-      hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+      ScreensaverActivityTracker.markUserActivity()
       if (returnToScreensaverSettingsAfterPreview) {
         returnToScreensaverSettingsAfterPreview = false
         isScreensaverSettingsOpen = true
@@ -536,36 +585,62 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
   }
 
+  val isScreensaverSuppressed =
+    ScreensaverActivityTracker.isSuppressed(
+      isLauncherResumed = isLauncherResumed,
+      screensaverEnabled = state.settings.screensaverEnabled,
+      isScreensaverActive = isScreensaverActive,
+      anyDialogOpen = anyDialogOpen,
+      isSettingsMenuOpen = isSettingsMenuOpen,
+      isCarouselSourceMenuOpen = isCarouselSourceMenuOpen,
+      restoreSettingsMenuAfterDialog = restoreSettingsMenuAfterDialog,
+      isCameraFullscreen = state.isCameraFullscreen,
+      isPreviewFullscreen = state.fullscreenPreview != null,
+      isVideoPlaying = isVideoPlaybackActive,
+    )
+
+  var wasScreensaverSuppressed by remember { mutableStateOf(false) }
+
+  // Reset idle countdown whenever returning from a menu, dialog, video, camera, or external app
+  // so pressing Back never immediately pops up the screensaver.
+  LaunchedEffect(isScreensaverSuppressed) {
+    if (wasScreensaverSuppressed && !isScreensaverSuppressed) {
+      ScreensaverActivityTracker.markUserActivity()
+    }
+    wasScreensaverSuppressed = isScreensaverSuppressed
+  }
+
   LaunchedEffect(
-    isLauncherResumed,
-    state.settings.screensaverEnabled,
+    isScreensaverSuppressed,
     state.settings.screensaverTimeoutMinutes,
-    anyDialogOpen,
-    isSettingsMenuOpen,
-    isCarouselSourceMenuOpen,
-    state.isCameraFullscreen,
-    state.fullscreenPreview,
   ) {
-    if (!isLauncherResumed ||
-      !state.settings.screensaverEnabled ||
-      anyDialogOpen ||
-      isSettingsMenuOpen ||
-      isCarouselSourceMenuOpen ||
-      state.isCameraFullscreen ||
-      state.fullscreenPreview != null
-    ) {
+    if (isScreensaverSuppressed) {
       return@LaunchedEffect
     }
-    val timeoutMs = state.settings.screensaverTimeoutMinutes.coerceIn(1, 30) * 60_000L
     while (true) {
       val now = android.os.SystemClock.uptimeMillis()
-      val lastAct = hostActivity?.lastUserActivityMs ?: now
-      val elapsed = now - lastAct
-      if (elapsed >= timeoutMs) {
+      if (audioManager?.isMusicActive == true) {
+        ScreensaverActivityTracker.markUserActivity(now)
+        delay(2_000L)
+        continue
+      }
+      if (UiPerfThrottle.isActivelyNavigating(cooldownMs = 1_500L, nowUptimeMs = now)) {
+        delay(1_500L)
+        continue
+      }
+      if (
+        ScreensaverActivityTracker.shouldLaunchAfterIdle(
+          nowUptimeMs = now,
+          timeoutMinutes = state.settings.screensaverTimeoutMinutes,
+          isSuppressed = false,
+        )
+      ) {
         isScreensaverActive = true
         return@LaunchedEffect
       }
-      delay((timeoutMs - elapsed).coerceIn(1_000L, 15_000L))
+      val timeoutMs = state.settings.screensaverTimeoutMinutes.coerceIn(1, 30) * 60_000L
+      val elapsed = (now - ScreensaverActivityTracker.lastUserActivityUptimeMs).coerceAtLeast(0L)
+      delay((timeoutMs - elapsed).coerceIn(1_000L, 10_000L))
     }
   }
 
@@ -643,7 +718,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_RESUME -> {
-          hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+          ScreensaverActivityTracker.markUserActivity()
           isLauncherResumed = true
           if (firstResumeSkipped) {
             viewModel.onLauncherResumed()
@@ -653,7 +728,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         }
         Lifecycle.Event.ON_PAUSE -> {
           isLauncherResumed = false
-          hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+          ScreensaverActivityTracker.markUserActivity()
         }
         Lifecycle.Event.ON_STOP -> {
           isLauncherResumed = false
@@ -814,17 +889,17 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             randomRefreshTick = state.randomWallpaperRefreshTick,
             controller = ambientBackdropController,
             animateLiveOrbs = animateLiveOrbs,
-            modifier = Modifier.fillMaxSize().graphicsLayer {},
+            modifier = Modifier.fillMaxSize(),
           )
         }
         state.activeTab == LauncherTab.HOME && activeLayoutTheme.isPlayStationStyle -> {
           PlayStatoonHeroBackdrop(
             controller = ambientBackdropController,
-            modifier = Modifier.fillMaxSize().graphicsLayer {},
+            modifier = Modifier.fillMaxSize(),
           )
         }
         else -> {
-          Canvas(modifier = Modifier.fillMaxSize().graphicsLayer {}) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
             drawImage(
               image = bakedBackground,
               dstOffset = IntOffset.Zero,
@@ -843,7 +918,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
 
       if (activeWeatherOverlayEffect != null) {
         val weatherAnimationsEnabled =
-          !isSettingsMenuOpen && !isCarouselSourceMenuOpen && !anyDialogOpen
+          !isSettingsMenuOpen && !isCarouselSourceMenuOpen && !anyDialogOpen && !isScreensaverActive
         WeatherAnimatedOverlay(
           effect = activeWeatherOverlayEffect,
           animationsEnabled = weatherAnimationsEnabled,
@@ -892,7 +967,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             }
             isSettingsMenuOpen = !isSettingsMenuOpen
           },
-          modifier = Modifier.graphicsLayer {},
+          modifier = Modifier,
         )
 
         BackHandler(
@@ -905,7 +980,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           viewModel.resetHomeToFirstFavorite()
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp).graphicsLayer {}) {
+        Box(modifier = Modifier.weight(1f).fillMaxSize().padding(top = 10.dp)) {
           when (state.activeTab) {
             LauncherTab.HOME -> {
               HomeDashboardContent(
@@ -1417,11 +1492,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onStartNow = {
             isScreensaverSettingsOpen = false
             returnToScreensaverSettingsAfterPreview = true
+            ScreensaverActivityTracker.markUserActivity()
             isScreensaverActive = true
           },
           onDismiss = {
             returnToScreensaverSettingsAfterPreview = false
             isScreensaverSettingsOpen = false
+            ScreensaverActivityTracker.markUserActivity()
           },
         )
       }
@@ -1436,7 +1513,7 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           showClockWeather = state.settings.screensaverShowClockWeather,
           onDismiss = {
             isScreensaverActive = false
-            hostActivity?.lastUserActivityMs = android.os.SystemClock.uptimeMillis()
+            ScreensaverActivityTracker.markUserActivity()
             if (returnToScreensaverSettingsAfterPreview) {
               returnToScreensaverSettingsAfterPreview = false
               isScreensaverSettingsOpen = true

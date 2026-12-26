@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -68,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -745,12 +745,7 @@ private fun YandexDeviceCard(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  val focusProgress =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "yandex_dev_focus",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   val stateColor = if (device.isOn) Color(0xFF4ADE80) else colors.textSecondary
   val icon = remember(device.type) { iconForYandexDeviceType(device.type) }
@@ -766,7 +761,7 @@ private fun YandexDeviceCard(
     modifier =
       modifier
         .graphicsLayer {
-          val s = 1f + 0.02f * focusProgress.value
+          val s = if (latestFocused.value) 1.02f else 1f
           scaleX = s
           scaleY = s
         }
@@ -968,12 +963,7 @@ private fun SmartHomePillButton(
 ) {
   var isFocused by remember { mutableStateOf(false) }
   val active = isFocused && enabled
-  val focusProgress =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "yandex_pill_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
 
   val bg =
     when {
@@ -996,7 +986,7 @@ private fun SmartHomePillButton(
         .defaultMinSize(minWidth = 114.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.03f * focusProgress.value
+          val s = if (latestActive.value) 1.03f else 1f
           scaleX = s
           scaleY = s
         }

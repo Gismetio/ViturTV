@@ -23,44 +23,27 @@ class ViturApplication : Application() {
   override fun onCreate() {
     super.onCreate()
     val appCtx = applicationContext
+
+    // Parse StartupSnapshot JSON in parallel on a high-priority worker thread while Activity initializes
+    com.example.data.BootSnapshotPreloader.startPreload(appCtx)
+
     val themeId = AppIconDiskCache.readBootLayoutThemeId(appCtx)
     val usesSquareHomeDock = themeId == "cinema" || themeId == "prism"
+    bootLayoutThemeId = themeId
 
-    // Frame-0 synchronous atlas load (single sequential read, ~216–380 KB, <5 ms on eMMC)
+    // Frame-0 synchronous atlas load ONLY for the active dock (~216–380 KB sequential read, <5 ms on eMMC)
     val loadedFavCount =
       if (usesSquareHomeDock) {
         hydrateSquareIconsFromAtlas(appCtx, AppIconDiskCache.ATLAS_FAV_SQUARE, maxEntries = 12)
       } else {
         hydrateTileArtworksFromAtlas(appCtx, AppIconDiskCache.ATLAS_FAV_TILE, maxEntries = 12)
       }
+    bootFavAtlasCount = loadedFavCount
+  }
 
-    // Hydrate page-1 Apps menu ONLY for the active theme + cached carousel covers off the main thread
-    Thread(
-      {
-        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
-        if (loadedFavCount == 0) {
-          val favPackages = AppIconDiskCache.readBootFavoritePackages(appCtx)
-          if (favPackages.isNotEmpty()) {
-            if (usesSquareHomeDock) {
-              hydrateFavoriteSquareIconsFromDisk(appCtx, favPackages)
-            } else {
-              hydrateFavoriteTileArtworksFromDisk(appCtx, favPackages)
-            }
-          }
-        }
-        // Pre-warm only the active format for Apps menu page 1 (saves ~50% boot atlas RAM on 1 GB TVs)
-        if (usesSquareHomeDock) {
-          hydrateSquareIconsFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_SQUARE, maxEntries = 18)
-        } else {
-          hydrateTileArtworksFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_TILE, maxEntries = 18)
-        }
-        val carouselUrls = AppIconDiskCache.readBootCarouselUrls(appCtx)
-        if (carouselUrls.isNotEmpty()) {
-          ViturImageLoader.preloadFirstPreviewThumbnailsFromDisk(appCtx, carouselUrls)
-        }
-      },
-      "vitur-boot-atlas",
-    ).start()
+  companion object {
+    @Volatile var bootFavAtlasCount: Int = 0
+    @Volatile var bootLayoutThemeId: String = "standard"
   }
 
   override fun onTrimMemory(level: Int) {

@@ -99,6 +99,8 @@ fun Media3VideoBox(
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
   switchDebounceMs: Long = 0L,
+  suppressScreensaverWhilePlaying: Boolean = false,
+  keepScreenOnWhilePlaying: Boolean = false,
   onPlaybackReady: () -> Unit = {},
   onPlaybackError: (String) -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
@@ -111,11 +113,15 @@ fun Media3VideoBox(
   val latestAutoPlay by rememberUpdatedState(autoPlay)
   val latestIsPaused by rememberUpdatedState(isPaused)
   val latestEnableTelemetry by rememberUpdatedState(enableTelemetry)
+  val latestSuppressScreensaver by rememberUpdatedState(suppressScreensaverWhilePlaying)
+  val latestKeepScreenOn by rememberUpdatedState(keepScreenOnWhilePlaying)
   val latestOnPlaybackReady by rememberUpdatedState(onPlaybackReady)
   val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
   val latestOnTelemetryUpdated by rememberUpdatedState(onTelemetryUpdated)
   val latestOnSnapshotCaptured by rememberUpdatedState(onSnapshotCapturedOnDispose)
   var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+  var isPlaybackActiveForGuard by remember { mutableStateOf(false) }
+  val playbackGuardToken = remember { Any() }
 
   // Keep a single ExoPlayer alive across URL changes so switching cameras never tears down
   // MediaCodec / loader threads on the main thread.
@@ -258,6 +264,11 @@ fun Media3VideoBox(
     val listener =
       object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+          val playingNow =
+            !latestIsPaused &&
+              latestAutoPlay &&
+              (exoPlayer.isPlaying || playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+          isPlaybackActiveForGuard = playingNow
           if (playbackState == Player.STATE_READY) {
             pushTelemetry()
             if (exoPlayer.isPlaying) {
@@ -267,6 +278,11 @@ fun Media3VideoBox(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+          val playingNow =
+            !latestIsPaused &&
+              latestAutoPlay &&
+              (isPlaying || exoPlayer.playbackState == Player.STATE_BUFFERING)
+          isPlaybackActiveForGuard = playingNow
           if (isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
             notifyReadyIfCurrent()
             pushTelemetry()
@@ -274,6 +290,7 @@ fun Media3VideoBox(
         }
 
         override fun onRenderedFirstFrame() {
+          isPlaybackActiveForGuard = !latestIsPaused && latestAutoPlay
           notifyReadyIfCurrent()
           pushTelemetry()
         }
@@ -283,6 +300,7 @@ fun Media3VideoBox(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+          isPlaybackActiveForGuard = false
           if (loadTracker.loadedUrl == latestVideoUrl) {
             latestOnPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
           }
@@ -298,6 +316,7 @@ fun Media3VideoBox(
     exoPlayer.addListener(listener)
     lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
     onDispose {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
       runCatching {
         val cb = latestOnSnapshotCaptured
         val activeUrl = loadTracker.loadedUrl
@@ -317,7 +336,10 @@ fun Media3VideoBox(
       runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
       runCatching { exoPlayer.removeListener(listener) }
       // Detach Surface/TextureView before stopping & releasing MediaCodec to prevent TV VDEC hang
-      runCatching { playerViewRef?.player = null }
+      runCatching {
+        playerViewRef?.keepScreenOn = false
+        playerViewRef?.player = null
+      }
       playerViewRef = null
       runCatching {
         exoPlayer.stop()
@@ -325,6 +347,20 @@ fun Media3VideoBox(
         exoPlayer.release()
       }
     }
+  }
+
+  val shouldGuardActiveVideo =
+    !isPaused &&
+      autoPlay &&
+      (isPlaybackActiveForGuard || exoPlayer.isPlaying)
+
+  DisposableEffect(suppressScreensaverWhilePlaying, shouldGuardActiveVideo) {
+    if (suppressScreensaverWhilePlaying && shouldGuardActiveVideo) {
+      ScreensaverActivityTracker.registerVideoPlayback(playbackGuardToken)
+    } else {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
+    }
+    onDispose {}
   }
 
   AndroidView(
@@ -350,6 +386,7 @@ fun Media3VideoBox(
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         clipToOutline = true
         visibility = if (isPaused) View.GONE else View.VISIBLE
+        keepScreenOn = latestKeepScreenOn && !isPaused
         player = exoPlayer
       }
     },
@@ -359,13 +396,20 @@ fun Media3VideoBox(
       if (view.resizeMode != resizeMode) {
         view.resizeMode = resizeMode
       }
+      val wantKeepScreenOn = latestKeepScreenOn && shouldGuardActiveVideo
+      if (view.keepScreenOn != wantKeepScreenOn) {
+        view.keepScreenOn = wantKeepScreenOn
+      }
       val targetVisibility = if (isPaused) View.GONE else View.VISIBLE
       if (view.visibility != targetVisibility) {
         view.visibility = targetVisibility
       }
     },
     onRelease = { view ->
-      runCatching { view.player = null }
+      runCatching {
+        view.keepScreenOn = false
+        view.player = null
+      }
       if (playerViewRef === view) playerViewRef = null
     },
     modifier = modifier,
@@ -377,8 +421,19 @@ fun Media3VideoBox(
 fun YouTubePreviewBox(
   videoId: String,
   modifier: Modifier = Modifier,
+  suppressScreensaverWhilePlaying: Boolean = true,
+  keepScreenOnWhilePlaying: Boolean = true,
   onPlaybackReady: () -> Unit = {},
 ) {
+  val playbackGuardToken = remember { Any() }
+  DisposableEffect(suppressScreensaverWhilePlaying, videoId) {
+    if (suppressScreensaverWhilePlaying && videoId.isNotBlank()) {
+      ScreensaverActivityTracker.registerVideoPlayback(playbackGuardToken)
+    }
+    onDispose {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
+    }
+  }
   val embedHtml =
     remember(videoId) {
       """
@@ -427,6 +482,7 @@ fun YouTubePreviewBox(
           )
         setBackgroundColor(AndroidColor.TRANSPARENT)
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        keepScreenOn = keepScreenOnWhilePlaying
         isFocusable = false
         isFocusableInTouchMode = false
         isClickable = false
@@ -453,6 +509,9 @@ fun YouTubePreviewBox(
       }
     },
     update = { webView ->
+      if (webView.keepScreenOn != keepScreenOnWhilePlaying) {
+        webView.keepScreenOn = keepScreenOnWhilePlaying
+      }
       if (webView.tag != videoId) {
         webView.tag = videoId
         webView.loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
@@ -460,6 +519,7 @@ fun YouTubePreviewBox(
     },
     onRelease = { webView ->
       runCatching {
+        webView.keepScreenOn = false
         webView.webViewClient = WebViewClient()
         webView.webChromeClient = null
         webView.stopLoading()
@@ -483,6 +543,8 @@ fun CameraStreamSurface(
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
   switchDebounceMs: Long = 0L,
+  suppressScreensaverWhilePlaying: Boolean = false,
+  keepScreenOnWhilePlaying: Boolean = false,
   onTokenRefreshNeeded: () -> Unit = {},
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
   onError: (String) -> Unit = {},
@@ -526,6 +588,8 @@ fun CameraStreamSurface(
           isPaused = isPaused,
           enableTelemetry = enableTelemetry,
           switchDebounceMs = switchDebounceMs,
+          suppressScreensaverWhilePlaying = suppressScreensaverWhilePlaying,
+          keepScreenOnWhilePlaying = keepScreenOnWhilePlaying,
           modifier = Modifier.fillMaxSize(),
           onPlaybackReady = {
             ready = true

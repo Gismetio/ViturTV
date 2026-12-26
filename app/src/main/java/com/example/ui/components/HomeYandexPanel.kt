@@ -114,19 +114,13 @@ internal fun HeroPageIndicatorDots(
       val isActive = index == activePage
       val dotColor =
         if (isActive) Color(0xFF22C55E) else Color(0xFF9CA3AF).copy(alpha = 0.45f)
-      val dotScaleState =
-        animateFloatAsState(
-          targetValue = if (isActive) 1f else inactiveScale,
-          animationSpec = androidx.compose.animation.core.snap(),
-          label = "hero_dot_scale_$index",
-        )
+      val dotScale = if (isActive) 1f else inactiveScale
       Box(
         modifier =
           Modifier.size(baseDotSize)
             .graphicsLayer {
-              val s = dotScaleState.value
-              scaleX = s
-              scaleY = s
+              scaleX = dotScale
+              scaleY = dotScale
             }
             .clip(CircleShape)
             .background(dotColor)
@@ -767,12 +761,7 @@ private fun HomeYandexHeaderIconButton(
   val latestOnClick by rememberUpdatedState(onClick)
   val latestEnabled by rememberUpdatedState(enabled)
   val active = isFocused && enabled
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.05f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "hy_hdr_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val bg =
     when {
       !enabled -> Color.White.copy(alpha = 0.05f)
@@ -823,7 +812,7 @@ private fun HomeYandexHeaderIconButton(
       modifier =
         Modifier.height(34.dp)
           .graphicsLayer {
-            val s = scaleState.value
+            val s = if (latestActive.value) 1.05f else 1f
             scaleX = s
             scaleY = s
           },
@@ -879,12 +868,7 @@ private fun HomeYandexDeviceTile(
   val latestOnActivate by rememberUpdatedState(onActivate)
   val latestIsBusy by rememberUpdatedState(isBusy)
 
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.03f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "hy_tile_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   val deviceAccent = remember(device.type, accentColor) { accentColorForYandexDevice(device.type, accentColor) }
   val icon = remember(device.type) { iconForYandexDeviceType(device.type) }
@@ -921,7 +905,7 @@ private fun HomeYandexDeviceTile(
     modifier =
       modifier
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.03f else 1f
           scaleX = s
           scaleY = s
         }

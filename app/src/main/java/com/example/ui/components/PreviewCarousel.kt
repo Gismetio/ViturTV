@@ -743,7 +743,7 @@ fun AppVideoPreviewRow(
                 isVideoActive = isCardVideoActive,
                 canAutoplay = canAutoplay,
                 deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad || isAppSwitchSettling || isLoading,
-                forcePlaceholder = isFastScrolling,
+                forcePlaceholder = false,
                 instantFocus = isFastScrolling || isLoading,
                 focusRequester = slotFocusRequesters[slot],
                 onFocused = cardOnFocused,
@@ -801,12 +801,7 @@ internal fun SingleAppFallbackHeroCard(
   val latestCanOpenSourceMenu by rememberUpdatedState(canOpenSourceMenu)
   val latestOnOpenSourceMenu by rememberUpdatedState(onOpenSourceMenu)
 
-  val focusProgress =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1f else 0f,
-      animationSpec = snap(),
-      label = "single_fallback_focus",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   BackHandler(enabled = isFocused) { latestOnHomeBack() }
 
@@ -863,8 +858,7 @@ internal fun SingleAppFallbackHeroCard(
           .align(if (alignBottom) Alignment.BottomStart else Alignment.CenterStart)
           .padding(horizontal = horizPad, vertical = 4.dp)
           .graphicsLayer {
-            val p = focusProgress.value
-            val s = 1f + 0.014f * p
+            val s = if (latestFocused.value) 1.014f else 1f
             scaleX = s
             scaleY = s
           }
@@ -1074,12 +1068,7 @@ private fun PreviewVideoCard(
   val latestOnClick by rememberUpdatedState(onClick)
   val active = isFocused || isHovered
 
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = snap(),
-      label = "preview_card_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
   val subtleBorder = colors.borderSubtle
   val focusBorder = colors.borderFocus
   val glowAccent = colors.glowAccent
@@ -1097,11 +1086,10 @@ private fun PreviewVideoCard(
           .height(mediaHeight)
           .graphicsLayer {
             if (!forcePlaceholder) {
-              val p = focusProgressState.value
-              val s = 1f + 0.026f * p
+              val s = if (latestActive.value) 1.026f else 1f
               scaleX = s
               scaleY = s
-              translationY = -1.5.dp.toPx() * p
+              translationY = if (latestActive.value) -1.5.dp.toPx() else 0f
             }
           }
           .border(
@@ -1188,6 +1176,8 @@ private fun PreviewVideoCard(
               autoPlay = true,
               loop = true,
               useTextureView = true,
+              suppressScreensaverWhilePlaying = true,
+              keepScreenOnWhilePlaying = true,
               modifier = Modifier.fillMaxSize(),
               onPlaybackReady = { videoReady = true },
               onPlaybackError = {
@@ -1254,9 +1244,8 @@ private fun PreviewVideoCard(
           }
         }
 
-        // Keep FocusHighlightOverlay mounted so focusProgressState.value is read ONLY inside RenderThread graphicsLayer (0 recompositions/frame)
         FocusHighlightOverlay(
-          focusProgressState = focusProgressState,
+          isFocused = active,
           cornerRadius = cardCorner,
           smallCornerRadius = cardSmallCorner,
           accentColor = if (layoutTheme.isPlayStationStyle) Color(0xFFDBEAFE) else glowAccent,
@@ -1821,21 +1810,17 @@ private fun CameraActionPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = enabled && isFocused
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.03f else 1f,
-      animationSpec = snap(),
-      label = "camera_btn_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
+  val latestEnabled = rememberUpdatedState(enabled)
   Surface(
     modifier =
       modifier
         .height(48.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestActive.value) 1.03f else 1f
           scaleX = s
           scaleY = s
-          alpha = if (enabled) 1f else 0.45f
+          alpha = if (latestEnabled.value) 1f else 0.45f
         }
         .focusProperties { canFocus = enabled }
         .onFocusChanged { isFocused = it.isFocused }
@@ -1891,12 +1876,7 @@ private fun SplitCameraMicroPillButton(
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
   val latestOnClick by rememberUpdatedState(onClick)
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.06f else 1f,
-      animationSpec = snap(),
-      label = "split_cam_micro_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   // Keep a full 48.dp touch target while displaying a slim 22.dp pill flush at the bottom edge.
   Box(
@@ -1939,7 +1919,7 @@ private fun SplitCameraMicroPillButton(
         ),
       modifier =
         Modifier.height(22.dp).graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.06f else 1f
           scaleX = s
           scaleY = s
         },

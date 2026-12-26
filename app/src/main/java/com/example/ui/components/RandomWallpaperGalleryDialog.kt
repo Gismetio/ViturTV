@@ -2,11 +2,6 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,6 +50,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -607,20 +603,16 @@ private fun GalleryCategoryPill(
       selected -> Color.White
       else -> colors.textSecondary
     }
-  val scale by
-    animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "wp_cat_pill_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
 
   Box(
     modifier =
       modifier
         .minimumInteractiveComponentSize()
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = if (latestActive.value) 1.04f else 1f
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(label) {
@@ -779,12 +771,7 @@ private fun WallpaperGalleryTile(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scaleState by
-    animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "wp_gallery_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val shape = remember { RoundedCornerShape(14.dp) }
   val thumbUrl = remember(url) { RandomWallpaperCatalog.thumbnailUrl(url) }
 
@@ -833,8 +820,9 @@ private fun WallpaperGalleryTile(
         .aspectRatio(aspectRatio)
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          scaleX = scaleState
-          scaleY = scaleState
+          val s = if (latestActive.value) 1.04f else 1f
+          scaleX = s
+          scaleY = s
         }
         .clip(shape)
         .background(fallbackBrush)

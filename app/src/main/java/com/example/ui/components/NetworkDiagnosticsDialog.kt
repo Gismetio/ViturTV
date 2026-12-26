@@ -1,9 +1,6 @@
 package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -797,12 +795,7 @@ private fun DiagnosticsPageTab(
   modifier: Modifier = Modifier,
 ) {
   var isFocused by remember { mutableStateOf(false) }
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (isFocused) 1.02f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "diag_tab_scale",
-    )
+  val latestFocused = rememberUpdatedState(isFocused)
 
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -827,7 +820,7 @@ private fun DiagnosticsPageTab(
       modifier
         .height(48.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestFocused.value) 1.02f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1130,12 +1123,7 @@ private fun DiagnosticsActionButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = (isFocused || isHovered) && enabled
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "diag_btn_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
 
   val bg =
     when {
@@ -1157,7 +1145,7 @@ private fun DiagnosticsActionButton(
         .defaultMinSize(minWidth = 148.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.035f * focusProgressState.value
+          val s = if (latestActive.value) 1.035f else 1f
           scaleX = s
           scaleY = s
         }

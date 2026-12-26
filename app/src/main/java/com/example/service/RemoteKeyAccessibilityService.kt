@@ -60,11 +60,17 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
     runCatching {
       val existing = serviceInfo
       if (existing != null &&
-        (existing.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) == 0
+        ((existing.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) == 0 ||
+          (existing.flags and AccessibilityServiceInfo.DEFAULT) == 0)
       ) {
-        existing.eventTypes = 0
+        if (existing.eventTypes == 0) {
+          existing.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        }
         existing.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-        existing.flags = existing.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        existing.flags =
+          existing.flags or
+            AccessibilityServiceInfo.DEFAULT or
+            AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
         serviceInfo = existing
       }
     }
@@ -99,9 +105,18 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
               NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - settings.nightDimPercent.coerceIn(0, 80)
             )
           _globalBrightnessPercent.value = brightness
-          runCatching {
-            controller?.applyBrightness(brightness, notifyListener = false)
-          }
+          // Defer initial TYPE_ACCESSIBILITY_OVERLAY window attachment until Android 14+ finishes
+          // attaching the service window token so WindowManager.addView cannot race on connect.
+          mainHandler.postDelayed(
+            {
+              if (activeInstance === this@RemoteKeyAccessibilityService) {
+                runCatching {
+                  controller?.applyBrightness(brightness, notifyListener = false)
+                }
+              }
+            },
+            150L,
+          )
         }
       }
     }
@@ -135,8 +150,9 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   }
 
   private fun teardownOverlay() {
+    mainHandler.removeCallbacksAndMessages(null)
     saveBrightnessJob?.cancel()
-    brightnessOverlay?.destroy()
+    runCatching { brightnessOverlay?.destroy() }
     brightnessOverlay = null
     if (activeInstance === this) {
       activeInstance = null
@@ -472,7 +488,28 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       }
     }
 
+    fun buildAdbUnlockCommand(packageName: String): String =
+      "adb shell appops set $packageName ACCESS_RESTRICTED_SETTINGS allow"
+
+    fun buildAdbEnableServiceCommand(context: Context): String {
+      val component = ComponentName(context, RemoteKeyAccessibilityService::class.java).flattenToString()
+      return "adb shell settings put secure enabled_accessibility_services $component"
+    }
+
     fun isRestrictedSettingsBlocked(context: Context): Boolean {
+      if (Build.VERSION.SDK_INT >= 35) {
+        val ecmBlocked =
+          runCatching {
+            val ecm = context.getSystemService("enhanced_confirmation") ?: return@runCatching false
+            val method =
+              ecm.javaClass.methods.firstOrNull {
+                it.name == "isRestricted" && it.parameterTypes.size == 2
+              } ?: return@runCatching false
+            (method.invoke(ecm, context.packageName, "android:access_restricted_settings") as? Boolean == true) ||
+              (method.invoke(ecm, context.packageName, android.Manifest.permission.BIND_ACCESSIBILITY_SERVICE) as? Boolean == true)
+          }.getOrDefault(false)
+        if (ecmBlocked) return true
+      }
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
       return runCatching {
         val appOps = context.getSystemService(AppOpsManager::class.java) ?: return@runCatching false
@@ -496,7 +533,7 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       if (started) {
         Toast.makeText(
           context,
-          "Нажмите ⋮ → «Разрешить ограниченные настройки»",
+          "Внизу экрана «О приложении» нажмите «Разрешить ограниченные настройки» (или ADBTV)",
           Toast.LENGTH_LONG,
         ).show()
       } else {

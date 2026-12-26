@@ -4,7 +4,9 @@ import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.MotionEvent
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -206,7 +208,9 @@ internal fun ViturDialog(
         val wrapper =
           object : android.view.Window.Callback by originalCallback {
             override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
-              UiPerfThrottle.markInteraction()
+              val now = SystemClock.uptimeMillis()
+              UiPerfThrottle.markInteraction(now)
+              ScreensaverActivityTracker.markUserActivity(now)
               val capture = latestCapture.value
               if (event.action == AndroidKeyEvent.ACTION_UP && consumedUpKeyCode == event.keyCode) {
                 consumedUpKeyCode = null
@@ -236,6 +240,20 @@ internal fun ViturDialog(
                 return true
               }
               return originalCallback.dispatchKeyEvent(event)
+            }
+
+            override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
+              val now = SystemClock.uptimeMillis()
+              UiPerfThrottle.markInteraction(now)
+              ScreensaverActivityTracker.markUserActivity(now)
+              return originalCallback.dispatchTouchEvent(event)
+            }
+
+            override fun dispatchGenericMotionEvent(event: MotionEvent?): Boolean {
+              val now = SystemClock.uptimeMillis()
+              UiPerfThrottle.markInteraction(now)
+              ScreensaverActivityTracker.markUserActivity(now)
+              return originalCallback.dispatchGenericMotionEvent(event)
             }
           }
         dialogWindow.callback = wrapper
@@ -522,12 +540,7 @@ private fun FeedModeChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusScaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.03f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "feed_chip_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val borderColor =
     when {
       active -> Color.White
@@ -547,7 +560,7 @@ private fun FeedModeChip(
       modifier
         .height(48.dp)
         .graphicsLayer {
-          val s = focusScaleState.value
+          val s = if (latestActive.value) 1.03f else 1f
           scaleX = s
           scaleY = s
         }
@@ -776,12 +789,7 @@ private fun ContextMenuActionRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.028f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "ctx_action_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val borderColor =
     when {
       active && destructive -> Color(0xFFFCA5A5)
@@ -815,7 +823,7 @@ private fun ContextMenuActionRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = 52.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestActive.value) 1.028f else 1f
           scaleX = s
           scaleY = s
         }
@@ -965,12 +973,7 @@ private fun AppPickerRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.024f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "picker_row_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val bgBrush =
     if (active) {
       Brush.horizontalGradient(listOf(colors.cardGradientStart, colors.cardGradientEnd))
@@ -983,7 +986,7 @@ private fun AppPickerRow(
       Modifier.fillMaxWidth()
         .defaultMinSize(minHeight = 56.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestActive.value) 1.024f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1071,12 +1074,7 @@ private fun TileActionChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = (isFocused || isHovered) && enabled
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.03f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "tile_action_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val borderColor =
     when {
       !enabled -> colors.borderSubtle.copy(alpha = 0.28f)
@@ -1106,7 +1104,7 @@ private fun TileActionChip(
       modifier
         .height(48.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestActive.value) 1.03f else 1f
           scaleX = s
           scaleY = s
         }
@@ -2002,12 +2000,7 @@ private fun CameraSelectionTile(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scale by
-    animateFloatAsState(
-      targetValue = if (active) 1.022f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "cam_select_tile_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val borderColor =
     when {
       active -> colors.borderFocus
@@ -2019,8 +2012,9 @@ private fun CameraSelectionTile(
     modifier =
       modifier
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = if (latestActive.value) 1.022f else 1f
+          scaleX = s
+          scaleY = s
         }
         .onFocusChanged { isFocused = it.isFocused }
         .pointerInput(camera.id) {
@@ -2597,12 +2591,7 @@ private fun CameraReorderRow(
   val latestOnMoveDown by rememberUpdatedState(onMoveDown)
 
   val active = isFocused || isHovered
-  val scale by
-    animateFloatAsState(
-      targetValue = if (isMoving) 1.015f else if (active) 1.008f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "cam_reorder_row_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
   val borderColor =
     when {
       isMoving -> Color(0xFF4ADE80)
@@ -2620,9 +2609,10 @@ private fun CameraReorderRow(
     modifier =
       modifier
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
-          alpha = if (anyMoving && !isMoving) 0.58f else 1f
+          val s = if (latestIsMoving) 1.015f else if (latestActive.value) 1.008f else 1f
+          scaleX = s
+          scaleY = s
+          alpha = if (latestAnyMoving && !latestIsMoving) 0.58f else 1f
         }
         .onFocusChanged {
           isFocused = it.isFocused
@@ -3052,12 +3042,8 @@ private fun HdmiPresetChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val scaleState =
-    animateFloatAsState(
-      targetValue = if (active) 1.05f else if (selected) 1.02f else 1f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "hdmi_preset_scale",
-    )
+  val latestActive = rememberUpdatedState(active)
+  val latestSelected = rememberUpdatedState(selected)
   val borderColor =
     when {
       active -> colors.borderFocus
@@ -3083,7 +3069,7 @@ private fun HdmiPresetChip(
       modifier
         .defaultMinSize(minHeight = 58.dp)
         .graphicsLayer {
-          val s = scaleState.value
+          val s = if (latestActive.value) 1.05f else if (latestSelected.value) 1.02f else 1f
           scaleX = s
           scaleY = s
         }
@@ -3662,19 +3648,14 @@ private fun SettingClickableItem(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "setting_click_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
 
   Surface(
     modifier =
       modifier
         .fillMaxWidth()
         .graphicsLayer {
-          val s = 1f + 0.022f * focusProgressState.value
+          val s = if (latestActive.value) 1.022f else 1f
           scaleX = s
           scaleY = s
         }
@@ -3702,7 +3683,7 @@ private fun SettingClickableItem(
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 14.dp,
         accentColor = if (isMacOs) Color.White else colors.glowAccent,
         borderColor = if (isMacOs) Color.White else colors.borderFocus,
@@ -3815,12 +3796,7 @@ internal fun PreviewCountChip(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "count_chip_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
   val baseScale = if (selected) 1.015f else 1f
   val bgBrush =
     remember(selected, isMacOs, colors) {
@@ -3842,7 +3818,7 @@ internal fun PreviewCountChip(
       modifier
         .defaultMinSize(minHeight = 48.dp)
         .graphicsLayer {
-          val s = baseScale + (1.05f - baseScale) * focusProgressState.value
+          val s = if (latestActive.value) 1.05f else baseScale
           scaleX = s
           scaleY = s
         }
@@ -3873,7 +3849,7 @@ internal fun PreviewCountChip(
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 12.dp,
         accentColor = if (isMacOs) Color.White else colors.glowAccent,
         borderColor = if (isMacOs) Color.White else colors.borderFocus,
@@ -4031,12 +4007,7 @@ private fun PermissionStatusPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "perm_pill_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
   val accentColor = if (allGranted) Color(0xFF34D399) else Color(0xFFF87171)
   val bgColor =
     if (allGranted) Color(0xFF10B981).copy(alpha = 0.16f)
@@ -4049,7 +4020,7 @@ private fun PermissionStatusPillButton(
         .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.03f * focusProgressState.value
+          val s = if (latestActive.value) 1.03f else 1f
           scaleX = s
           scaleY = s
         }
@@ -4080,7 +4051,7 @@ private fun PermissionStatusPillButton(
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 14.dp,
         accentColor = if (isMacOs) Color.White else accentColor,
         borderColor = if (isMacOs) Color.White else colors.borderFocus,
@@ -4133,12 +4104,8 @@ internal fun DialogPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = enabled && (isFocused || isHovered)
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "dialog_pill_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
+  val latestEnabled = rememberUpdatedState(enabled)
   val baseBorder =
     when {
       primary -> colors.glowAccent.copy(alpha = 0.65f)
@@ -4160,10 +4127,10 @@ internal fun DialogPillButton(
         .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgressState.value
+          val s = if (latestActive.value) 1.04f else 1f
           scaleX = s
           scaleY = s
-          alpha = if (enabled) 1f else 0.45f
+          alpha = if (latestEnabled.value) 1f else 0.45f
         }
         .focusProperties { canFocus = enabled }
         .onFocusChanged { isFocused = it.isFocused }
@@ -4194,7 +4161,7 @@ internal fun DialogPillButton(
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 14.dp,
         accentColor = colors.glowAccent,
         borderColor = colors.borderFocus,
@@ -4347,12 +4314,15 @@ fun FullscreenCameraOverlay(
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
     DisposableEffect(dialogWindow) {
       dialogWindow?.apply {
+        addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
         setDimAmount(0f)
         decorView.setPadding(0, 0, 0, 0)
       }
-      onDispose {}
+      onDispose {
+        runCatching { dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+      }
     }
 
     BackHandler {
@@ -4469,6 +4439,8 @@ fun FullscreenCameraOverlay(
           resolution = resolution,
           isMuted = false,
           reloadNonce = reloadNonce,
+          suppressScreensaverWhilePlaying = true,
+          keepScreenOnWhilePlaying = true,
           onTokenRefreshNeeded = onRetry,
           onTelemetryUpdated = { telemetry = it },
           modifier = Modifier.fillMaxSize(),
@@ -4938,12 +4910,15 @@ fun FullscreenPreviewOverlay(
     val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
     DisposableEffect(dialogWindow) {
       dialogWindow?.apply {
+        addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
         setDimAmount(0f)
         decorView.setPadding(0, 0, 0, 0)
       }
-      onDispose {}
+      onDispose {
+        runCatching { dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+      }
     }
 
     BackHandler(onBack = onClose)
@@ -5022,11 +4997,15 @@ fun FullscreenPreviewOverlay(
             loop = true,
             useTextureView = false,
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            suppressScreensaverWhilePlaying = true,
+            keepScreenOnWhilePlaying = true,
             modifier = Modifier.fillMaxSize(),
           )
         } else if (!preview.youtubeVideoId.isNullOrBlank()) {
           YouTubePreviewBox(
             videoId = preview.youtubeVideoId,
+            suppressScreensaverWhilePlaying = true,
+            keepScreenOnWhilePlaying = true,
             modifier = Modifier.fillMaxSize(),
           )
         } else {
@@ -5127,12 +5106,7 @@ internal fun IconPillButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "icon_pill_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
   val bgBrush =
     remember(colors) {
       Brush.horizontalGradient(
@@ -5149,7 +5123,7 @@ internal fun IconPillButton(
         .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.045f * focusProgressState.value
+          val s = if (latestActive.value) 1.045f else 1f
           scaleX = s
           scaleY = s
         }
@@ -5180,7 +5154,7 @@ internal fun IconPillButton(
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 14.dp,
         accentColor = colors.glowAccent,
         borderColor = colors.borderFocus,
@@ -5232,19 +5206,14 @@ internal fun SettingToggleRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "setting_toggle_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
 
   Surface(
     modifier =
       modifier
         .fillMaxWidth()
         .graphicsLayer {
-          val s = 1f + 0.022f * focusProgressState.value
+          val s = if (latestActive.value) 1.022f else 1f
           scaleX = s
           scaleY = s
         }
@@ -5272,7 +5241,7 @@ internal fun SettingToggleRow(
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 14.dp,
         accentColor = if (isMacOs) Color.White else colors.glowAccent,
         borderColor = if (isMacOs) Color.White else colors.borderFocus,
@@ -5444,12 +5413,7 @@ private fun AppearanceThemeRow(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = androidx.compose.animation.core.snap(),
-      label = "theme_row_focus",
-    )
+  val latestActive = rememberUpdatedState(active)
   val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle
   val bgBrush =
     remember(selected, themeInfo, colors) {
@@ -5466,7 +5430,7 @@ private fun AppearanceThemeRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = 64.dp)
         .graphicsLayer {
-          val s = 1f + 0.02f * focusProgressState.value
+          val s = if (latestActive.value) 1.02f else 1f
           scaleX = s
           scaleY = s
         }
@@ -5495,7 +5459,7 @@ private fun AppearanceThemeRow(
   ) {
     Box(modifier = Modifier.fillMaxWidth().background(bgBrush)) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = 16.dp,
         accentColor = themeInfo.accentColor,
         borderColor = colors.borderFocus,

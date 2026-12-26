@@ -5,8 +5,6 @@ import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -81,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -516,7 +515,6 @@ fun SettingsMenuOverlay(
         Modifier.align(Alignment.TopEnd)
           .padding(top = 56.dp, end = 28.dp)
           .width(if (isMacOs) 256.dp else 276.dp)
-          .graphicsLayer {}
           .background(panelBg, panelShape)
           .border(1.dp, panelBorder, panelShape)
           .padding(6.dp)
@@ -672,7 +670,7 @@ fun SettingsMenuOverlay(
             SettingsMenuRow(
               index = idx,
               entry = entry,
-              active = idx == selectedIndex,
+              selectedIndexProvider = { selectedIndex },
               highlightBg = highlightBg,
               focusStrokeColor = focusStrokeColor,
               activeText = activeText,
@@ -693,7 +691,7 @@ fun SettingsMenuOverlay(
 private fun SettingsMenuRow(
   index: Int,
   entry: SettingsMenuEntry,
-  active: Boolean,
+  selectedIndexProvider: () -> Int,
   highlightBg: Color,
   focusStrokeColor: Color,
   activeText: Color,
@@ -703,6 +701,9 @@ private fun SettingsMenuRow(
   isMacOs: Boolean,
   onSelectRow: (Int, SettingsMenuEntry) -> Unit,
 ) {
+  val active by remember(index, selectedIndexProvider) {
+    derivedStateOf { selectedIndexProvider() == index }
+  }
   Row(
     modifier =
       Modifier.fillMaxWidth()
@@ -926,57 +927,84 @@ fun CarouselSourceMenuOverlay(
         color = Color.White.copy(alpha = 0.10f),
       )
       sources.forEachIndexed { idx, source ->
-        val isCursor = idx == selectedIndex
-        val isCurrentSource = source.id == activeSourceId
-        Row(
-          modifier =
-            Modifier.fillMaxWidth()
-              .defaultMinSize(minHeight = 48.dp)
-              .clip(rowShape)
-              .background(if (isCursor) highlightBg else Color.Transparent, rowShape)
-              .border(
-                width = if (isCursor) 1.5.dp else 0.dp,
-                color =
-                  when {
-                    isCursor && isMacOs -> Color.White
-                    isCursor -> colors.borderFocus
-                    else -> Color.Transparent
-                  },
-                shape = rowShape,
-              )
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {
-                  selectedIndex = idx
-                  latestOnSelectSource(source)
-                  latestOnDismiss()
-                },
-              )
-              .padding(horizontal = 12.dp, vertical = 10.dp)
-              .testTag("carousel_source_item_${source.id}"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text(
-            text = source.label,
-            color = if (isCursor) activeText else idleText,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (isCursor || isCurrentSource) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          if (isCurrentSource) {
-            Icon(
-              imageVector = Icons.Rounded.Check,
-              contentDescription = "Выбранный источник",
-              tint = if (isCursor && isMacOs) Color(0xFF0284C7) else accentTint,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
+        CarouselSourceMenuRow(
+          index = idx,
+          source = source,
+          isCurrentSource = source.id == activeSourceId,
+          selectedIndexProvider = { selectedIndex },
+          rowShape = rowShape,
+          highlightBg = highlightBg,
+          focusBorderColor = if (isMacOs) Color.White else colors.borderFocus,
+          activeText = activeText,
+          idleText = idleText,
+          accentTint = accentTint,
+          isMacOs = isMacOs,
+          onSelect = {
+            selectedIndex = idx
+            latestOnSelectSource(source)
+            latestOnDismiss()
+          },
+        )
       }
+    }
+  }
+}
+
+@Composable
+private fun CarouselSourceMenuRow(
+  index: Int,
+  source: PreviewSourceOption,
+  isCurrentSource: Boolean,
+  selectedIndexProvider: () -> Int,
+  rowShape: RoundedCornerShape,
+  highlightBg: Color,
+  focusBorderColor: Color,
+  activeText: Color,
+  idleText: Color,
+  accentTint: Color,
+  isMacOs: Boolean,
+  onSelect: () -> Unit,
+) {
+  val isCursor by remember(index, selectedIndexProvider) {
+    derivedStateOf { selectedIndexProvider() == index }
+  }
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .defaultMinSize(minHeight = 48.dp)
+        .clip(rowShape)
+        .background(if (isCursor) highlightBg else Color.Transparent, rowShape)
+        .border(
+          width = if (isCursor) 1.5.dp else 0.dp,
+          color = if (isCursor) focusBorderColor else Color.Transparent,
+          shape = rowShape,
+        )
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+          onClick = onSelect,
+        )
+        .padding(horizontal = 12.dp, vertical = 10.dp)
+        .testTag("carousel_source_item_${source.id}"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      text = source.label,
+      color = if (isCursor) activeText else idleText,
+      style = MaterialTheme.typography.bodyMedium,
+      fontWeight = if (isCursor || isCurrentSource) FontWeight.SemiBold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (isCurrentSource) {
+      Icon(
+        imageVector = Icons.Rounded.Check,
+        contentDescription = "Выбранный источник",
+        tint = if (isCursor && isMacOs) Color(0xFF0284C7) else accentTint,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }
@@ -993,12 +1021,6 @@ private fun TopPillTab(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = snap(),
-      label = "top_pill_focus",
-    )
   val isPsStyle = layoutTheme.isPlayStationStyle
   val isMacOsStyle = layoutTheme.isMacOsStyle
   val idleBg =
@@ -1024,7 +1046,7 @@ private fun TopPillTab(
     modifier =
       modifier
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgressState.value
+          val s = if (active) 1.04f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1050,7 +1072,7 @@ private fun TopPillTab(
     contentAlignment = Alignment.Center,
   ) {
     FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
+      isFocused = active,
       cornerRadius = cornerLarge,
       smallCornerRadius = cornerSmall,
       accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
@@ -1082,12 +1104,6 @@ private fun TopActionTextButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = snap(),
-      label = "top_action_focus",
-    )
   val btnShape = layoutTheme.topTabShape
   val cornerLarge = layoutTheme.topTabCornerRadius
   val cornerSmall = if (layoutTheme.asymmetricShapes) 5.dp else cornerLarge
@@ -1107,7 +1123,7 @@ private fun TopActionTextButton(
     modifier =
       modifier
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgressState.value
+          val s = if (active) 1.04f else 1f
           scaleX = s
           scaleY = s
         }
@@ -1133,9 +1149,8 @@ private fun TopActionTextButton(
         ),
     contentAlignment = Alignment.Center,
   ) {
-    val isPsStyle = layoutTheme.isPlayStationStyle
     FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
+      isFocused = active,
       cornerRadius = cornerLarge,
       smallCornerRadius = cornerSmall,
       accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
@@ -1246,8 +1261,8 @@ fun HomeDashboardContent(
         zone = HomeFocusZone.DOCK,
       )
     }
-  var isDockZoneActive by remember { mutableStateOf(true) }
-  var localBrowsingApp by remember { mutableStateOf<AppItem?>(state.settledApp ?: state.favoriteApps.firstOrNull()) }
+  val isDockZoneActiveState = remember { mutableStateOf(true) }
+  val localBrowsingAppState = remember { mutableStateOf<AppItem?>(state.settledApp ?: state.favoriteApps.firstOrNull()) }
 
   val isOverlayOpen =
     isExternalOverlayOpen ||
@@ -1351,7 +1366,7 @@ fun HomeDashboardContent(
       holdingGroupBridgeFocus = true
       heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
-      isDockZoneActive = false
+      isDockZoneActiveState.value = false
       rightCardFocusTick++
     }
   }
@@ -1367,7 +1382,7 @@ fun HomeDashboardContent(
         currentPage = 0
         rightHeroPage = if (latestHasPinnedYandexHero) 0 else 1
         dockFocusRef.zone = HomeFocusZone.CAROUSEL
-        isDockZoneActive = false
+        isDockZoneActiveState.value = false
         allowCarouselBridgeFocus = false
         pendingCarouselFocusAfterLoad = false
         if (latestHasPinnedCameraHero) {
@@ -1422,7 +1437,7 @@ fun HomeDashboardContent(
           }
         } else {
           dockFocusRef.zone = HomeFocusZone.DOCK
-          isDockZoneActive = true
+          isDockZoneActiveState.value = true
           allowDockBridgeFocus = true
           runCatching { dockBridgeFocusRequester.requestFocus() }
           pendingDockFocusIndex = 0
@@ -1475,8 +1490,8 @@ fun HomeDashboardContent(
         }
       } else {
         dockFocusRef.zone = HomeFocusZone.DOCK
-        isDockZoneActive = true
-        localBrowsingApp = state.favoriteApps.firstOrNull() ?: state.settledApp
+        isDockZoneActiveState.value = true
+        localBrowsingAppState.value = state.favoriteApps.firstOrNull() ?: state.settledApp
         dockFocusRef.appId = state.favoriteApps.firstOrNull()?.id
         allowDockBridgeFocus = true
         runCatching { dockBridgeFocusRequester.requestFocus() }
@@ -1558,7 +1573,7 @@ fun HomeDashboardContent(
       allowCarouselBridgeFocus = false
       pendingCarouselFocusAfterLoad = false
       dockFocusRef.zone = HomeFocusZone.TOP_BAR
-      isDockZoneActive = false
+      isDockZoneActiveState.value = false
       runCatching { appsTabFocusRequester.requestFocus() }
       Unit
     }
@@ -1567,7 +1582,7 @@ fun HomeDashboardContent(
   val onReturnToDockFromCarousel = remember {
     {
       dockFocusRef.zone = HomeFocusZone.DOCK
-      isDockZoneActive = true
+      isDockZoneActiveState.value = true
       returnToSelectedDockTile()
     }
   }
@@ -1576,7 +1591,7 @@ fun HomeDashboardContent(
     { hasFocus: Boolean ->
       if (hasFocus) {
         dockFocusRef.zone = HomeFocusZone.CAROUSEL
-        isDockZoneActive = false
+        isDockZoneActiveState.value = false
       }
     }
   }
@@ -1584,7 +1599,7 @@ fun HomeDashboardContent(
   val onDockPageChange = remember {
     { newPage: Int, focusIndex: Int ->
       dockFocusRef.zone = HomeFocusZone.DOCK
-      isDockZoneActive = true
+      isDockZoneActiveState.value = true
       val target = newPage.coerceIn(0, currentTotalPages - 1)
       // Temporarily enable bridge node only during cross-page transition so focus never escapes
       allowDockBridgeFocus = true
@@ -1606,7 +1621,7 @@ fun HomeDashboardContent(
     {
       val willSwitchApp = dockFocusRef.appId != null && dockFocusRef.appId != currentSettledAppId
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
-      isDockZoneActive = false
+      isDockZoneActiveState.value = false
       if (willSwitchApp || currentIsCarouselLoading) {
         allowCarouselBridgeFocus = true
         pendingCarouselFocusAfterLoad = true
@@ -1620,7 +1635,7 @@ fun HomeDashboardContent(
   val onFocusQuickInputsFromDock = remember {
     { dockSlot: Int ->
       dockFocusRef.zone = HomeFocusZone.DOCK
-      isDockZoneActive = true
+      isDockZoneActiveState.value = true
       lastFocusedDockSlot = dockSlot.coerceIn(0, pageSize - 1)
       val targetQuickIdx = mapDockSlotToQuickIndex(lastFocusedDockSlot, currentQuickInputCount)
       runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
@@ -1631,7 +1646,7 @@ fun HomeDashboardContent(
   val onFocusFirstQuickInput = remember {
     {
       dockFocusRef.zone = HomeFocusZone.DOCK
-      isDockZoneActive = true
+      isDockZoneActiveState.value = true
       val targetQuickIdx = mapDockSlotToQuickIndex(lastFocusedDockSlot, currentQuickInputCount)
       runCatching { quickInputFocusRequesters[targetQuickIdx].requestFocus() }
       Unit
@@ -1641,10 +1656,10 @@ fun HomeDashboardContent(
   val onDockAppFocused = remember {
     { app: AppItem ->
       dockFocusRef.appId = app.id
-      localBrowsingApp = app
+      localBrowsingAppState.value = app
       if (!latestHoldingGroupBridge && !latestAllowCarouselBridge) {
         dockFocusRef.zone = HomeFocusZone.DOCK
-        isDockZoneActive = true
+        isDockZoneActiveState.value = true
         if (latestHasPinnedSpecialHero && currentLayoutId == LayoutThemeId.STANDARD) {
           heroGroupState = HeroGroupState.APP_PREVIEW
         }
@@ -1663,7 +1678,7 @@ fun HomeDashboardContent(
       currentPage = next
       currentFavoritePages[next].firstOrNull()?.let {
         dockFocusRef.appId = it.id
-        localBrowsingApp = it
+        localBrowsingAppState.value = it
         currentOnAppFocused(it)
       }
       Unit
@@ -1694,7 +1709,7 @@ fun HomeDashboardContent(
         }
         LayoutThemeId.CINEMA, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
-          isDockZoneActive = true
+          isDockZoneActiveState.value = true
           returnToSelectedDockTile()
         }
         LayoutThemeId.HORIZON -> onFocusFirstQuickInput()
@@ -1787,43 +1802,43 @@ fun HomeDashboardContent(
           if (latestHasPinnedSpecialHero && latestHeroGroupState == HeroGroupState.APP_PREVIEW) {
             if (latestCanEnterPreviewCarousel) {
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
-              isDockZoneActive = false
+              isDockZoneActiveState.value = false
               restoreCarouselTick++
             } else {
               dockFocusRef.zone = HomeFocusZone.DOCK
-              isDockZoneActive = true
+              isDockZoneActiveState.value = true
               returnToSelectedDockTile()
             }
           } else if (latestHasPinnedSpecialHero) {
             if (latestHeroGroupState == HeroGroupState.RIGHT_CARD_OUTLINE) {
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
-              isDockZoneActive = false
+              isDockZoneActiveState.value = false
               requestRightCardOutlineFocus()
             } else if (latestHasPinnedCameraHero) {
               heroGroupState = HeroGroupState.CAMERA_FOCUSED
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
-              isDockZoneActive = false
+              isDockZoneActiveState.value = false
               restoreCarouselTick++
             } else {
               heroGroupState = HeroGroupState.RIGHT_CARD_OUTLINE
               dockFocusRef.zone = HomeFocusZone.CAROUSEL
-              isDockZoneActive = false
+              isDockZoneActiveState.value = false
               requestRightCardOutlineFocus()
             }
           } else if (forceYandexHero || isCameraMode || state.activePreviews.isNotEmpty()) {
             dockFocusRef.zone = HomeFocusZone.CAROUSEL
-            isDockZoneActive = false
+            isDockZoneActiveState.value = false
             if (forceYandexHero && !isCameraMode) restoreYandexTick++
             else restoreCarouselTick++
           } else {
             dockFocusRef.zone = HomeFocusZone.DOCK
-            isDockZoneActive = true
+            isDockZoneActiveState.value = true
             returnToSelectedDockTile()
           }
         }
         LayoutThemeId.CINEMA, LayoutThemeId.HORIZON, LayoutThemeId.PRISM -> {
           dockFocusRef.zone = HomeFocusZone.DOCK
-          isDockZoneActive = true
+          isDockZoneActiveState.value = true
           returnToSelectedDockTile()
         }
       }
@@ -2046,7 +2061,7 @@ fun HomeDashboardContent(
         pendingCarouselFocusAfterLoad = false
         pendingSourceMenuFocus = false
         dockFocusRef.zone = HomeFocusZone.DOCK
-        isDockZoneActive = true
+        isDockZoneActiveState.value = true
         returnToSelectedDockTile()
       }
     } else {
@@ -2067,7 +2082,7 @@ fun HomeDashboardContent(
         heroGroupState = HeroGroupState.APP_PREVIEW
       }
       dockFocusRef.zone = HomeFocusZone.CAROUSEL
-      isDockZoneActive = false
+      isDockZoneActiveState.value = false
       pendingSourceMenuFocus = true
       pendingCarouselFocusAfterLoad = false
       allowCarouselBridgeFocus = true
@@ -2187,18 +2202,30 @@ fun HomeDashboardContent(
   val showSpecialHeroNow =
     hasPinnedSpecialHeroInit &&
       (layoutTheme.layoutId != LayoutThemeId.STANDARD || heroGroupState != HeroGroupState.APP_PREVIEW)
-  val browsingApp = localBrowsingApp ?: state.focusedApp
-  val showDockBrowsingPlaceholder =
-    shouldShowDockBrowsingPlaceholder(
-      showSpecialHeroNow = showSpecialHeroNow,
-      isDockZoneActive = isDockZoneActive,
-      browsingApp = browsingApp,
-      settledApp = state.settledApp,
-      isCarouselLoading = state.isCarouselLoading,
-      forceCameraHero = forceCameraHero,
-      forceYandexHero = forceYandexHero,
-      activePreviews = state.activePreviews,
-    )
+  val showDockPlaceholderState =
+    remember(
+      showSpecialHeroNow,
+      state.settledApp,
+      state.focusedApp,
+      state.isCarouselLoading,
+      forceCameraHero,
+      forceYandexHero,
+      state.activePreviews,
+    ) {
+      derivedStateOf {
+        val browsingApp = localBrowsingAppState.value ?: state.focusedApp
+        shouldShowDockBrowsingPlaceholder(
+          showSpecialHeroNow = showSpecialHeroNow,
+          isDockZoneActive = isDockZoneActiveState.value,
+          browsingApp = browsingApp,
+          settledApp = state.settledApp,
+          isCarouselLoading = state.isCarouselLoading,
+          forceCameraHero = forceCameraHero,
+          forceYandexHero = forceYandexHero,
+          activePreviews = state.activePreviews,
+        )
+      }
+    }
 
   val activeAmbientPreview =
     remember(state.activePreviews, state.focusedPreviewId) {
@@ -2209,9 +2236,9 @@ fun HomeDashboardContent(
     activeAmbientPreview?.imageUrl?.takeIf { it.isNotBlank() }
       ?: activeAmbientPreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
   val hasAmbientPreviews = state.activePreviews.isNotEmpty()
-  LaunchedEffect(activeAmbientUrl, previewApp?.id, hasAmbientPreviews, showDockBrowsingPlaceholder) {
-    if (showDockBrowsingPlaceholder) return@LaunchedEffect
-    delay(150L)
+  LaunchedEffect(activeAmbientUrl, previewApp?.id, hasAmbientPreviews) {
+    delay(200L)
+    if (showDockPlaceholderState.value) return@LaunchedEffect
     onAmbientArtworkChanged(activeAmbientUrl, previewApp, hasAmbientPreviews)
   }
 
@@ -2238,21 +2265,19 @@ fun HomeDashboardContent(
           holdingGroupBridgeFocus)
 
     val headerSlot: @Composable () -> Unit = {
-      Box(modifier = Modifier.graphicsLayer {}) {
-        HeaderClockWeatherRow(
-          focusedApp = previewApp,
-          isCameraMode =
-            if (showSpecialHeroNow) isCameraMode
-            else !state.settings.disableCamera && previewApp?.isCamera == true,
-          isYandexMode = showSpecialHeroNow && forceYandexHero,
-          activeCameraTitle = state.activeCameraEntry?.title,
-          activePreviewSources = state.activePreviewSources,
-          activePreviewSourceId = state.activePreviewSourceId,
-          weather = state.weather,
-          isWifiConnected = state.isWifiConnected,
-          isCompact = isCompact || layoutTheme.useCompactHeader,
-        )
-      }
+      HeaderClockWeatherRow(
+        focusedApp = previewApp,
+        isCameraMode =
+          if (showSpecialHeroNow) isCameraMode
+          else !state.settings.disableCamera && previewApp?.isCamera == true,
+        isYandexMode = showSpecialHeroNow && forceYandexHero,
+        activeCameraTitle = state.activeCameraEntry?.title,
+        activePreviewSources = state.activePreviewSources,
+        activePreviewSourceId = state.activePreviewSourceId,
+        weather = state.weather,
+        isWifiConnected = state.isWifiConnected,
+        isCompact = isCompact || layoutTheme.useCompactHeader,
+      )
     }
     val heroSlot: @Composable (Modifier) -> Unit = { heroModifier ->
       Box(
@@ -2440,7 +2465,7 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen ||
                           state.fullscreenPreview != null,
-                      pauseStream = !showSpecialHeroNow,
+                      pauseStream = !showSpecialHeroNow || isOverlayOpen,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) restoreCarouselTick else 0,
@@ -2506,7 +2531,7 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen ||
                           state.fullscreenPreview != null,
-                      pauseStream = !showSpecialHeroNow,
+                      pauseStream = !showSpecialHeroNow || isOverlayOpen,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) enterCarouselTick else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) restoreCarouselTick else 0,
@@ -2548,18 +2573,14 @@ fun HomeDashboardContent(
         }
 
         if (!showSpecialHeroNow) {
-          Box(
-            modifier = Modifier.fillMaxSize().zIndex(2f),
-            contentAlignment = Alignment.Center,
+          IsolatedDockHeroFrame(
+            showPlaceholderState = showDockPlaceholderState,
+            localBrowsingAppState = localBrowsingAppState,
+            fallbackApp = state.focusedApp,
+            isCompact = isCompact,
+            alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
           ) {
             when {
-              showDockBrowsingPlaceholder && browsingApp != null -> {
-                DockBrowsingCompactPlaceholder(
-                  app = browsingApp,
-                  isCompact = isCompact,
-                  alignBottom = layoutTheme.layoutId == LayoutThemeId.STANDARD,
-                )
-              }
               !state.settings.disableCamera && previewApp?.isCamera == true -> {
                 Row(
                   modifier =
@@ -2572,7 +2593,7 @@ fun HomeDashboardContent(
                   Box(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                   ) {
-                    CameraPreviewHero(
+                    DockSettledCameraHero(
                       cameraResolution = state.cameraResolution,
                       activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
                       activeCameraIndex = state.activeCameraIndex,
@@ -2583,6 +2604,8 @@ fun HomeDashboardContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen ||
                           state.fullscreenPreview != null,
+                      isOverlayOpen = isOverlayOpen,
+                      showPlaceholderState = showDockPlaceholderState,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = enterCarouselTick,
                       restoreCarouselTick = restoreCarouselTick,
@@ -2675,7 +2698,7 @@ fun HomeDashboardContent(
         onDockFocusChanged = { focused ->
           if (focused) {
             dockFocusRef.zone = HomeFocusZone.DOCK
-            isDockZoneActive = true
+            isDockZoneActiveState.value = true
           }
         },
         onAppFocused = onDockAppFocused,
@@ -2686,24 +2709,22 @@ fun HomeDashboardContent(
       )
     }
     val quickInputsSlot: @Composable () -> Unit = {
-      Box(modifier = Modifier.graphicsLayer {}) {
-        QuickInputsBar(
-          hdmiInputs = visibleHdmiInputs,
-          volumePercent = state.systemVolumePercent,
-          isWifiConnected = state.isWifiConnected,
-          wifiNetworkName = state.wifiNetworkName,
-          quickInputFocusRequesters = quickInputFocusRequesters,
-          canFocusInputs = !lockDockAndQuickInputs,
-          onNavigateUp = onQuickUpAction,
-          onNavigateDown = onQuickDownAction,
-          onHdmiClick = onHdmiClick,
-          onOpenHdmiConfig = onOpenHdmiConfig,
-          onAdjustVolume = onAdjustVolume,
-          onStopVolumeAdjust = onStopVolumeAdjust,
-          onOpenWifiSettings = onOpenWifiSettings,
-          isCompact = isCompact,
-        )
-      }
+      QuickInputsBar(
+        hdmiInputs = visibleHdmiInputs,
+        volumePercent = state.systemVolumePercent,
+        isWifiConnected = state.isWifiConnected,
+        wifiNetworkName = state.wifiNetworkName,
+        quickInputFocusRequesters = quickInputFocusRequesters,
+        canFocusInputs = !lockDockAndQuickInputs,
+        onNavigateUp = onQuickUpAction,
+        onNavigateDown = onQuickDownAction,
+        onHdmiClick = onHdmiClick,
+        onOpenHdmiConfig = onOpenHdmiConfig,
+        onAdjustVolume = onAdjustVolume,
+        onStopVolumeAdjust = onStopVolumeAdjust,
+        onOpenWifiSettings = onOpenWifiSettings,
+        isCompact = isCompact,
+      )
     }
 
     Column(
@@ -2714,7 +2735,7 @@ fun HomeDashboardContent(
         LayoutThemeId.STANDARD -> {
           headerSlot()
           Spacer(modifier = Modifier.height(10.dp))
-          heroSlot(Modifier.weight(1f).graphicsLayer {})
+          heroSlot(Modifier.weight(1f))
           Spacer(modifier = Modifier.height(10.dp))
           dockSlot()
           Spacer(modifier = Modifier.height(6.dp))
@@ -2725,7 +2746,7 @@ fun HomeDashboardContent(
           Spacer(modifier = Modifier.height(8.dp))
           headerSlot()
           Spacer(modifier = Modifier.height(4.dp))
-          heroSlot(Modifier.weight(1f).graphicsLayer {})
+          heroSlot(Modifier.weight(1f))
           Spacer(modifier = Modifier.height(8.dp))
           quickInputsSlot()
         }
@@ -2734,7 +2755,7 @@ fun HomeDashboardContent(
           Spacer(modifier = Modifier.height(10.dp))
           headerSlot()
           Spacer(modifier = Modifier.height(6.dp))
-          heroSlot(Modifier.weight(1f).graphicsLayer {})
+          heroSlot(Modifier.weight(1f))
           Spacer(modifier = Modifier.height(10.dp))
           quickInputsSlot()
         }
@@ -2745,7 +2766,7 @@ fun HomeDashboardContent(
           Spacer(modifier = Modifier.height(6.dp))
           quickInputsSlot()
           Spacer(modifier = Modifier.height(8.dp))
-          heroSlot(Modifier.weight(1f).graphicsLayer {})
+          heroSlot(Modifier.weight(1f))
         }
       }
 
@@ -2828,12 +2849,6 @@ internal fun RightHeroPagerCard(
         .border(width = borderWidth, color = borderColor, shape = cardShape)
         .testTag("home_right_hero_pager_card"),
   ) {
-    val pageProgressState =
-      animateFloatAsState(
-        targetValue = pageToShow.toFloat(),
-        animationSpec = snap(),
-        label = "right_hero_page_slide",
-      )
     Box(
       modifier =
         Modifier.fillMaxSize()
@@ -2849,13 +2864,13 @@ internal fun RightHeroPagerCard(
       if (!hasYandexPage) {
         statsContent()
       } else {
+        val pageOffset = pageToShow.toFloat()
         Box(
           modifier =
             Modifier.fillMaxSize()
               .graphicsLayer {
-                val p = pageProgressState.value
-                translationX = -p * size.width
-                alpha = if (p >= 0.999f) 0f else 1f
+                translationX = -pageOffset * size.width
+                alpha = if (pageToShow == 0) 1f else 0f
               }
               .focusGroup()
               .focusProperties {
@@ -2872,9 +2887,8 @@ internal fun RightHeroPagerCard(
           modifier =
             Modifier.fillMaxSize()
               .graphicsLayer {
-                val p = pageProgressState.value
-                translationX = (1f - p) * size.width
-                alpha = if (p <= 0.001f) 0f else 1f
+                translationX = (1f - pageOffset) * size.width
+                alpha = if (pageToShow == 1) 1f else 0f
               }
               .focusGroup()
               .focusProperties {
@@ -3006,7 +3020,7 @@ private fun HeaderClockWeatherRow(
   val isPsStyle = layoutTheme.isPlayStationStyle
   val textShadow =
     remember(isRandomBg) {
-      if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 3f)
+      if (isRandomBg) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 0f)
       else null
     }
   val tempSign = if (weather.temperatureCelsius > 0) "+" else ""
@@ -3153,7 +3167,7 @@ private fun LiveClockAndWeather(
   val dateText = remember(nowMillis) { dateFormatter.format(Date(nowMillis)).lowercase(ruLocale) }
   val textShadow =
     remember(isRandomBackdrop) {
-      if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 3f)
+      if (isRandomBackdrop) Shadow(color = Color(0xF0000000), offset = Offset(0f, 2f), blurRadius = 0f)
       else null
     }
 
@@ -3385,42 +3399,21 @@ private fun FavoritesDockBar(
   var dockHasFocus by remember { mutableStateOf(false) }
   val dockFocusGainedMs = remember { longArrayOf(0L) }
   val focusedSlotIndexRef = remember { intArrayOf(0) }
-  var isFastScrolling by remember { mutableStateOf(false) }
-  var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
   val dockPageShiftPx = remember { Animatable(0f) }
   var prevDockPage by remember { mutableIntStateOf(currentPage) }
 
-  fun markHorizontalScroll(isRepeat: Boolean) {
-    if (isRepeat) {
-      isFastScrolling = true
-      fastScrollResetJob?.cancel()
-      fastScrollResetJob =
-        coroutineScope.launch {
-          delay(150L)
-          isFastScrolling = false
-        }
-    } else {
-      fastScrollResetJob?.cancel()
-      isFastScrolling = false
-    }
-  }
-
-  LaunchedEffect(currentPage, isFastScrolling) {
+  LaunchedEffect(currentPage) {
     val delta = currentPage - prevDockPage
     prevDockPage = currentPage
     if (delta != 0) {
-      if (isFastScrolling) {
-        dockPageShiftPx.snapTo(0f)
-      } else {
-        val startOffset = with(density) { (if (delta > 0) 24.dp else -24.dp).toPx() }
-        dockPageShiftPx.snapTo(startOffset)
-        dockPageShiftPx.animateTo(0f, tween(durationMillis = 105, easing = FastOutSlowInEasing))
-      }
+      val startOffset = with(density) { (if (delta > 0) 24.dp else -24.dp).toPx() }
+      dockPageShiftPx.snapTo(startOffset)
+      dockPageShiftPx.animateTo(0f, tween(durationMillis = 105, easing = FastOutSlowInEasing))
     }
   }
 
   Surface(
-    modifier = Modifier.fillMaxWidth().graphicsLayer {}.testTag("favorites_dock"),
+    modifier = Modifier.fillMaxWidth().testTag("favorites_dock"),
     shape = layoutTheme.dockShape,
     color =
       if (layoutTheme.dockShowContainer) colors.surfaceGlass.copy(alpha = layoutTheme.dockContainerAlpha)
@@ -3465,20 +3458,9 @@ private fun FavoritesDockBar(
                 dockFocusGainedMs[0] = SystemClock.uptimeMillis()
               }
               onDockFocusChanged(it.hasFocus)
-              if (!it.hasFocus) {
-                fastScrollResetJob?.cancel()
-                isFastScrolling = false
-              }
             }
             .onPreviewKeyEvent { keyEvent ->
               val k = keyEvent.key
-              if (k == Key.DirectionLeft || k == Key.DirectionRight) {
-                if (keyEvent.type == KeyEventType.KeyUp) {
-                  markHorizontalScroll(false)
-                } else if (keyEvent.type == KeyEventType.KeyDown) {
-                  markHorizontalScroll(keyEvent.nativeKeyEvent.repeatCount > 0)
-                }
-              }
               if (keyEvent.type == KeyEventType.KeyDown) {
                 when (k) {
                   Key.DirectionUp -> {
@@ -3536,7 +3518,6 @@ private fun FavoritesDockBar(
               FavoriteAppTile(
                 app = app,
                 isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
-                instantFocus = isFastScrolling,
                 onFocused = tileOnFocused,
                 onClick = tileOnClick,
                 onLongClick = tileOnLongClick,
@@ -3569,7 +3550,6 @@ private fun FavoritesDockBar(
                   val addDownRequester =
                     quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
                   AddFavoriteTile(
-                    instantFocus = isFastScrolling,
                     onFocusedChanged = { focused ->
                       isAddTileFocused = focused
                       if (focused) {
@@ -3624,7 +3604,6 @@ private fun FavoritesDockBar(
                   FavoriteAppTile(
                     app = app,
                     isSelected = !dockHasFocus && (app.id == settledAppId) && !isAddTileFocused,
-                    instantFocus = isFastScrolling,
                     onFocused = tileOnFocused,
                     onClick = tileOnClick,
                     onLongClick = tileOnLongClick,
@@ -3670,7 +3649,6 @@ private fun FavoritesDockBar(
                 val addDownRequester =
                   quickInputFocusRequesters[mapDockSlotToQuickIndex(addSlot, quickInputCount)]
                 AddFavoriteTile(
-                  instantFocus = isFastScrolling,
                   onFocusedChanged = { focused ->
                     isAddTileFocused = focused
                     if (focused) {
@@ -3764,7 +3742,6 @@ private fun DockPageArrow(
 private fun FavoriteAppTile(
   app: AppItem,
   isSelected: Boolean,
-  instantFocus: Boolean = false,
   onFocused: () -> Unit,
   onClick: () -> Unit,
   onLongClick: () -> Unit,
@@ -3782,12 +3759,6 @@ private fun FavoriteAppTile(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val directlyFocused = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (directlyFocused) 1f else 0f,
-      animationSpec = snap(),
-      label = "dock_tile_focus",
-    )
   val isPsStyle = layoutTheme.isPlayStationStyle
   val isLightArtwork = rememberIsAppArtworkLight(app)
   val baseBorderColor =
@@ -3823,11 +3794,10 @@ private fun FavoriteAppTile(
       modifier
         .zIndex(if (directlyFocused) 1f else 0f)
         .graphicsLayer {
-          val p = focusProgressState.value
-          val s = 1f + focusScaleDelta * p
+          val s = if (directlyFocused) 1f + focusScaleDelta else 1f
           scaleX = s
           scaleY = s
-          translationY = -3.dp.toPx() * p
+          translationY = if (directlyFocused) -3.dp.toPx() else 0f
         }
         .onFocusChanged {
           isFocused = it.isFocused
@@ -3910,7 +3880,7 @@ private fun FavoriteAppTile(
       )
     }
     FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
+      isFocused = directlyFocused,
       cornerRadius = tileCorner,
       smallCornerRadius = tileSmallCorner,
       accentColor = sheenAccent,
@@ -3934,7 +3904,6 @@ private fun FavoriteAppTile(
 
 @Composable
 private fun AddFavoriteTile(
-  instantFocus: Boolean = false,
   onFocusedChanged: (Boolean) -> Unit,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -3947,12 +3916,6 @@ private fun AddFavoriteTile(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = snap(),
-      label = "add_tile_focus",
-    )
   val idleBg = colors.surfaceGlass.copy(alpha = 0.55f)
   val activeBg = colors.surfaceGlassStrong
   val idleBorder = colors.borderSubtle
@@ -3962,7 +3925,7 @@ private fun AddFavoriteTile(
     modifier =
       modifier
         .graphicsLayer {
-          val s = 1f + 0.04f * focusProgressState.value
+          val s = if (active) 1.04f else 1f
           scaleX = s
           scaleY = s
         }
@@ -3990,7 +3953,7 @@ private fun AddFavoriteTile(
     contentAlignment = Alignment.Center,
   ) {
     FocusHighlightOverlay(
-      focusProgressState = focusProgressState,
+      isFocused = active,
       cornerRadius = tileCorner,
       smallCornerRadius = tileSmallCorner,
       accentColor = colors.glowAccent,
@@ -4056,37 +4019,8 @@ private fun QuickInputsBar(
       else -> "Подключено"
     }
 
-  val scrollScope = rememberCoroutineScope()
-  var isFastScrolling by remember { mutableStateOf(false) }
-  var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
-
-  fun markHorizontalScroll(isRepeat: Boolean) {
-    if (isRepeat) {
-      isFastScrolling = true
-      fastScrollResetJob?.cancel()
-      fastScrollResetJob =
-        scrollScope.launch {
-          delay(140L)
-          isFastScrolling = false
-        }
-    } else {
-      fastScrollResetJob?.cancel()
-      isFastScrolling = false
-    }
-  }
-
   val keyUpBubbleModifier =
-    Modifier.onPreviewKeyEvent { keyEvent ->
-      val k = keyEvent.key
-      if (k == Key.DirectionLeft || k == Key.DirectionRight) {
-        if (keyEvent.type == KeyEventType.KeyUp) {
-          markHorizontalScroll(false)
-        } else if (keyEvent.type == KeyEventType.KeyDown) {
-          markHorizontalScroll(keyEvent.nativeKeyEvent.repeatCount > 0)
-        }
-      }
-      false
-    }.onKeyEvent { keyEvent ->
+    Modifier.onKeyEvent { keyEvent ->
       if (keyEvent.type == KeyEventType.KeyDown) {
         when (keyEvent.key) {
           Key.DirectionUp -> {
@@ -4123,7 +4057,6 @@ private fun QuickInputsBar(
           hideSubtitle = isTvHdmi,
           isHdmiInput = isTvHdmi,
           isConnected = input.isConnected,
-          instantFocus = isFastScrolling,
           onClick = { onHdmiClick(input) },
           onLongClick =
             if (isTvHdmi) {
@@ -4145,7 +4078,6 @@ private fun QuickInputsBar(
         val volIdx = inputs.size
         VolumeQuickPillItem(
           volumePercent = volumePercent,
-          instantFocus = isFastScrolling,
           onAdjustVolume = onAdjustVolume,
           onStopVolumeAdjust = onStopVolumeAdjust,
           modifier =
@@ -4165,7 +4097,6 @@ private fun QuickInputsBar(
           title = "Wi-Fi",
           subtitle = wifiSubtitle,
           isConnected = isWifiConnected,
-          instantFocus = isFastScrolling,
           onClick = onOpenWifiSettings,
           modifier =
             Modifier.width(142.dp)
@@ -4193,7 +4124,6 @@ private fun QuickInputsBar(
           hideSubtitle = isTvHdmi,
           isHdmiInput = isTvHdmi,
           isConnected = input.isConnected,
-          instantFocus = isFastScrolling,
           onClick = { onHdmiClick(input) },
           onLongClick =
             if (isTvHdmi) {
@@ -4218,7 +4148,6 @@ private fun QuickInputsBar(
       val volIdx = inputs.size
       VolumeQuickPillItem(
         volumePercent = volumePercent,
-        instantFocus = isFastScrolling,
         onAdjustVolume = onAdjustVolume,
         onStopVolumeAdjust = onStopVolumeAdjust,
         isMacOsSlim = isMacOsSlim,
@@ -4239,7 +4168,6 @@ private fun QuickInputsBar(
         title = "Wi-Fi",
         subtitle = wifiSubtitle,
         isConnected = isWifiConnected,
-        instantFocus = isFastScrolling,
         onClick = onOpenWifiSettings,
         isMacOsSlim = isMacOsSlim,
         isPsTallCard = isPsTallCard,
@@ -4261,7 +4189,6 @@ private fun QuickInputsBar(
 @Composable
 private fun VolumeQuickPillItem(
   volumePercent: Int,
-  instantFocus: Boolean = false,
   onAdjustVolume: (Int, Boolean) -> Unit,
   onStopVolumeAdjust: () -> Unit = {},
   isMacOsSlim: Boolean = false,
@@ -4290,19 +4217,8 @@ private fun VolumeQuickPillItem(
   var holdRepeatJob by remember { mutableStateOf<Job?>(null) }
   var heldDirection by remember { mutableIntStateOf(0) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active || isVolumeEditMode) 1f else 0f,
-      animationSpec = snap(),
-      label = "volume_pill_focus",
-    )
-
-  val fillFractionState =
-    animateFloatAsState(
-      targetValue = (volumePercent.coerceIn(0, 100) / 100f),
-      animationSpec = snap(),
-      label = "volume_fill_fraction",
-    )
+  val isHighlighted = active || isVolumeEditMode
+  val fillFraction = (volumePercent.coerceIn(0, 100) / 100f)
 
   // Static cached fill brush so focus movement never reallocates gradients or redraws the fill bar.
   val fillBrush =
@@ -4497,7 +4413,7 @@ private fun VolumeQuickPillItem(
         Modifier.fillMaxWidth()
           .height(visualHeight)
           .graphicsLayer {
-            val s = 1f + (if (isVolumeEditMode) 0.04f else 0.02f) * focusProgressState.value
+            val s = if (isHighlighted) (if (isVolumeEditMode) 1.04f else 1.02f) else 1f
             scaleX = s
             scaleY = s
           }
@@ -4517,7 +4433,7 @@ private fun VolumeQuickPillItem(
           modifier =
             Modifier.fillMaxSize()
               .graphicsLayer {
-                scaleX = fillFractionState.value.coerceIn(0f, 1f)
+                scaleX = fillFraction.coerceIn(0f, 1f)
                 transformOrigin = TransformOrigin(0f, 0.5f)
               }
               .background(fillBrush)
@@ -4525,7 +4441,7 @@ private fun VolumeQuickPillItem(
       }
 
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = isHighlighted,
         cornerRadius = pillCorner,
         smallCornerRadius = pillSmallCorner,
         accentColor = if (isPsStyle) Color(0xFFDBEAFE) else colors.glowAccent,
@@ -4589,7 +4505,6 @@ private fun QuickPillItem(
   hideSubtitle: Boolean = false,
   isHdmiInput: Boolean = false,
   isConnected: Boolean,
-  instantFocus: Boolean = false,
   onClick: () -> Unit,
   onLongClick: (() -> Unit)? = null,
   isMacOsSlim: Boolean = false,
@@ -4612,12 +4527,6 @@ private fun QuickPillItem(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectKeyDown by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusProgressState =
-    animateFloatAsState(
-      targetValue = if (active) 1f else 0f,
-      animationSpec = snap(),
-      label = "quick_pill_focus",
-    )
   val pillShape =
     when {
       isPsTallCard -> RoundedCornerShape(16.dp)
@@ -4739,7 +4648,7 @@ private fun QuickPillItem(
         Modifier.fillMaxWidth()
           .height(visualHeight)
           .graphicsLayer {
-            val s = 1f + 0.02f * focusProgressState.value
+            val s = if (active) 1.02f else 1f
             scaleX = s
             scaleY = s
           }
@@ -4747,7 +4656,7 @@ private fun QuickPillItem(
           .border(width = subtleBorderWidth, color = subtleBorder, shape = pillShape),
     ) {
       FocusHighlightOverlay(
-        focusProgressState = focusProgressState,
+        isFocused = active,
         cornerRadius = pillCorner,
         smallCornerRadius = pillSmallCorner,
         accentColor =
@@ -4948,4 +4857,114 @@ private fun FooterKeyHint(keyLabel: String, description: String) {
       style = MaterialTheme.typography.labelSmall,
     )
   }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun IsolatedDockHeroFrame(
+  showPlaceholderState: State<Boolean>,
+  localBrowsingAppState: State<AppItem?>,
+  fallbackApp: AppItem?,
+  isCompact: Boolean,
+  alignBottom: Boolean,
+  fillContainer: Boolean = true,
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  Box(
+    modifier = modifier.then(if (fillContainer) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).zIndex(2f),
+    contentAlignment = if (fillContainer) Alignment.Center else Alignment.CenterStart,
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .then(if (fillContainer) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+          .graphicsLayer { alpha = if (showPlaceholderState.value) 0f else 1f }
+          .focusProperties {
+            enter = {
+              if (showPlaceholderState.value) FocusRequester.Cancel else FocusRequester.Default
+            }
+          },
+      contentAlignment = if (fillContainer) Alignment.Center else Alignment.CenterStart,
+    ) {
+      content()
+    }
+    DockBrowsingPlaceholderOverlay(
+      showPlaceholderState = showPlaceholderState,
+      localBrowsingAppState = localBrowsingAppState,
+      fallbackApp = fallbackApp,
+      isCompact = isCompact,
+      alignBottom = alignBottom,
+    )
+  }
+}
+
+@Composable
+internal fun DockBrowsingPlaceholderOverlay(
+  showPlaceholderState: State<Boolean>,
+  localBrowsingAppState: State<AppItem?>,
+  fallbackApp: AppItem?,
+  isCompact: Boolean,
+  alignBottom: Boolean,
+) {
+  val app = localBrowsingAppState.value ?: fallbackApp
+  if (showPlaceholderState.value && app != null) {
+    DockBrowsingCompactPlaceholder(
+      app = app,
+      isCompact = isCompact,
+      alignBottom = alignBottom,
+    )
+  }
+}
+
+@Composable
+internal fun DockSettledCameraHero(
+  cameraResolution: com.example.model.StreamResolution,
+  activeCameraTitle: String,
+  activeCameraIndex: Int,
+  selectedCameraCount: Int,
+  hasCustomCameraSelection: Boolean,
+  suppressStream: Boolean,
+  isOverlayOpen: Boolean,
+  showPlaceholderState: State<Boolean>,
+  isStreamDeferred: Boolean,
+  enterCarouselTick: Int,
+  restoreCarouselTick: Int,
+  onOpenFullscreen: () -> Unit,
+  onRetry: () -> Unit,
+  onPrevCamera: () -> Unit,
+  onNextCamera: () -> Unit,
+  onNavigateUpToTopBar: () -> Unit,
+  onReturnToDock: () -> Unit,
+  onHomeBack: () -> Unit,
+  onCarouselFocusChanged: (Boolean) -> Unit,
+  isCompact: Boolean,
+  isSplitCompact: Boolean,
+  onNavigateRight: (() -> Unit)? = null,
+  modifier: Modifier = Modifier,
+) {
+  CameraPreviewHero(
+    cameraResolution = cameraResolution,
+    activeCameraTitle = activeCameraTitle,
+    activeCameraIndex = activeCameraIndex,
+    selectedCameraCount = selectedCameraCount,
+    hasCustomCameraSelection = hasCustomCameraSelection,
+    suppressStream = suppressStream,
+    pauseStream = isOverlayOpen || showPlaceholderState.value,
+    isStreamDeferred = isStreamDeferred,
+    enterCarouselTick = enterCarouselTick,
+    restoreCarouselTick = restoreCarouselTick,
+    onOpenFullscreen = onOpenFullscreen,
+    onRetry = onRetry,
+    onPrevCamera = onPrevCamera,
+    onNextCamera = onNextCamera,
+    onNavigateUpToTopBar = onNavigateUpToTopBar,
+    onReturnToDock = onReturnToDock,
+    onHomeBack = onHomeBack,
+    onCarouselFocusChanged = onCarouselFocusChanged,
+    isCompact = isCompact,
+    isSplitCompact = isSplitCompact,
+    onNavigateRight = onNavigateRight,
+    modifier = modifier,
+  )
 }

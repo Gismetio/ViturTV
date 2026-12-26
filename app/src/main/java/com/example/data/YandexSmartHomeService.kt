@@ -78,8 +78,9 @@ data class YandexSmartHomeSnapshot(
 class YandexSmartHomeService(context: Context) {
 
   private val appContext = context.applicationContext
-  private val prefs =
+  private val prefs by lazy(LazyThreadSafetyMode.PUBLICATION) {
     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  }
 
   private val httpClient: OkHttpClient by lazy {
     SharedHttpClient.base.newBuilder()

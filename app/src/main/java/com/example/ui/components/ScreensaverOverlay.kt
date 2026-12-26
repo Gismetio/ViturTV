@@ -71,6 +71,9 @@ import com.example.model.WeatherInfo
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.os.SystemClock
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -216,7 +219,22 @@ fun ScreensaverOverlay(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(enabled = true, onBack = onDismiss)
+  val openedAtUptimeMs = remember { SystemClock.uptimeMillis() }
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+  val safeDismiss: () -> Unit = remember {
+    {
+      if (SystemClock.uptimeMillis() - openedAtUptimeMs >= 320L) {
+        ScreensaverActivityTracker.markUserActivity()
+        latestOnDismiss()
+      }
+    }
+  }
+  BackHandler(enabled = true, onBack = safeDismiss)
+  DisposableEffect(Unit) {
+    onDispose {
+      ScreensaverActivityTracker.markUserActivity()
+    }
+  }
   val context = LocalContext.current
 
   val (warmedSsUrl, warmedSsBitmap) = remember { ScreensaverImageCache.peek() }
@@ -395,7 +413,13 @@ fun ScreensaverOverlay(
           }
         }
       }
-      fetchWallpaperBitmap(activeUrl)?.let { loadedBitmaps[activeUrl] = it }
+      val fetched = fetchWallpaperBitmap(activeUrl)
+      if (fetched != null) {
+        loadedBitmaps[activeUrl] = fetched
+      } else if (photoPool.size > 1 && instantBitmap == null && !loadedBitmaps.containsKey(activeUrl)) {
+        delay(600L)
+        currentIndex = (currentIndex + 1) % photoPool.size
+      }
     }
     if (nextUrl != null && !loadedBitmaps.containsKey(nextUrl)) {
       fetchWallpaperBitmap(nextUrl)?.let { loadedBitmaps[nextUrl] = it }
@@ -467,7 +491,7 @@ fun ScreensaverOverlay(
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
-          onClick = onDismiss,
+          onClick = safeDismiss,
         )
         .testTag("screensaver_overlay"),
   ) {

@@ -3,8 +3,6 @@ package com.example.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -2115,16 +2114,14 @@ fun PreviewCardBackdrop(
 }
 
 /**
- * Zero-redraw GPU-layer focus highlight, luminous top rim, and diagonal glass sheen sweep.
+ * Zero-FBO, zero-redraw GPU focus highlight and luminous top rim.
  *
- * All brushes and strokes are allocated and recorded ONCE inside `drawWithCache`.
- * During focus/sheen animations, Compose mutates ONLY RenderNode `alpha` and `translationX`
- * inside `graphicsLayer`, keeping parent card artwork 100% static and maintaining a locked 60 FPS
- * even on low-end Android TV GPUs.
+ * Brushes and paths are cached inside `drawWithCache`, and `isFocused` is observed strictly
+ * during draw via `rememberUpdatedState` (no offscreen `ModulateAlpha` saveLayer allocation).
  */
 @Composable
 internal fun FocusHighlightOverlay(
-  focusProgressState: State<Float>,
+  isFocused: Boolean,
   cornerRadius: Dp,
   accentColor: Color,
   borderColor: Color,
@@ -2134,13 +2131,10 @@ internal fun FocusHighlightOverlay(
   smallCornerRadius: Dp = cornerRadius,
   modifier: Modifier = Modifier.fillMaxSize(),
 ) {
+  val latestFocused = rememberUpdatedState(isFocused)
   Spacer(
     modifier =
       modifier
-        .graphicsLayer {
-          alpha = focusProgressState.value
-          compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-        }
         .drawWithCache {
           val cornerPx = cornerRadius.toPx()
           val smallPx = smallCornerRadius.toPx()
@@ -2179,6 +2173,7 @@ internal fun FocusHighlightOverlay(
                 )
             )
           onDrawBehind {
+            if (!latestFocused.value) return@onDrawBehind
             if (asymPath != null) {
               if (focusFillColor.alpha > 0.001f) {
                 drawPath(path = asymPath, color = focusFillColor)

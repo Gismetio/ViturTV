@@ -177,7 +177,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val diagnosticsService = NetworkDiagnosticsService(application)
   private val systemMonitorService = SystemMonitorService(application, diagnosticsService)
   private val yandexSmartHomeService = YandexSmartHomeService(application)
-  private val initialSnapshot: StartupSnapshot? = startupCache.read()
+  private val initialSnapshot: StartupSnapshot? =
+    com.example.data.BootSnapshotPreloader.consumeOrRead(application)
 
   private val initialSettings: LauncherSettings =
     initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings()
@@ -349,15 +350,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val yandexPollingStarted = AtomicBoolean(false)
   private var phasedBootJob: Job? = null
 
-  private val tvInputManager: TvInputManager? =
+  private val tvInputManager: TvInputManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
     runCatching {
       application.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager
     }.getOrNull()
+  }
 
-  private val audioManager: AudioManager? =
+  private val audioManager: AudioManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
     runCatching {
       application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }.getOrNull()
+  }
 
   private val systemVolume = MutableStateFlow(70)
   private var volumeReceiver: BroadcastReceiver? = null
@@ -377,10 +380,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   @Volatile private var cachedHdmiAudioOutput: Boolean = false
   @Volatile private var lastAudioRouteCheckMs: Long = 0L
 
-  private val connectivityManager: ConnectivityManager? =
+  private val connectivityManager: ConnectivityManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
     runCatching {
       application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     }.getOrNull()
+  }
 
   private val wifiNetworkCallback =
     object : ConnectivityManager.NetworkCallback() {
@@ -732,19 +736,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       )
 
   init {
-    // Hydrate cached carousel previews & Frame-0 favorite icon disk fallback quietly off the main thread
+    // Hydrate cached carousel previews & Frame-0 favorite icon fallback only when the atlas didn't already load them
     hydrateCarouselFromDiskCache()
-    if (initialFavoriteApps.isNotEmpty()) {
+    if (initialFavoriteApps.isNotEmpty() && com.example.ViturApplication.bootFavAtlasCount == 0) {
       val usesSquareDock =
         initialSettings.layoutThemeId == "cinema" || initialSettings.layoutThemeId == "prism"
       viewModelScope.launch(Dispatchers.IO) {
         val appCtx = getApplication<Application>()
         val favPkgs = initialFavoriteApps.mapNotNull { it.packageName }
-        AppIconDiskCache.saveBootIndex(
-          context = appCtx,
-          favoritePackages = favPkgs,
-          layoutThemeId = initialSettings.layoutThemeId,
-        )
         if (usesSquareDock) {
           hydrateFavoriteSquareIconsFromDisk(appCtx, favPkgs)
         } else {
@@ -757,7 +756,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     observeYandexPreferences()
     observeSnapshotUpdates()
     if (initialSnapshot == null) {
-      // Fresh install (no cached snapshot): load apps immediately so the dock isn't empty for 4s
+      // Fresh install (no cached snapshot): load apps immediately so the dock isn't empty
       refreshAppsAndInputs(deferHeavyScan = false)
     }
     // Safety fallback if Activity frame callback never fires (e.g., headless tests)
@@ -768,9 +767,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   /**
-   * 4-stage phased cold-start orchestrator triggered right after Frame 0 is drawn.
-   * Spreads Binder registrations, Camera ExoPlayer/probe, Yandex Smart Home, Weather,
-   * APK scan, and screensaver pre-warming apart so neither a 4K TV nor a budget TV stalls at boot.
+   * Idle-aware 5-stage phased cold-start orchestrator triggered right after Frame 0 is drawn.
+   * Every stage yields via UiPerfThrottle.awaitIdle() whenever the user presses a remote key,
+   * so cold-start background tasks never steal CPU/IO/GPU from user interaction on 4K TVs.
    */
   fun onFirstFrameRendered() {
     if (!phasedBootStarted.compareAndSet(false, true)) return
@@ -779,18 +778,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       viewModelScope.launch {
         val appCtx = getApplication<Application>()
         val lowRam = AppIconDiskCache.isLowRamDevice(appCtx)
-        val stage1Ms = if (lowRam) 400L else 250L
-        val stage2GapMs = if (lowRam) 800L else 600L
-        val stage3GapMs = if (lowRam) 1_000L else 750L
-        val stage4GapMs = if (lowRam) 1_800L else 1_600L
 
-        // Stage 1: Binder listeners, audio warm-up, Keystore token decrypt, and immediate first-app previews if uncached
-        delay(stage1Ms)
+        // Stage 1: Lightweight listeners + active-theme-only nav sounds + first-app previews (if uncached)
+        delay(if (lowRam) 350L else 250L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 300L, maxWaitMs = 2_000L)
+        val s1 = settingsFlow.value
         registerTvInputCallback()
         registerWifiMonitor()
         registerVolumeMonitor()
-        navSoundManager.warmUpAsync()
-        val s1 = settingsFlow.value
+        navSoundManager.warmUpAsync(priorityThemeId = s1.layoutThemeId)
+
         val earlyApp = initialResolvedSettledApp
         if (earlyApp != null &&
           !earlyApp.isCamera &&
@@ -800,13 +797,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         ) {
           loadFocusedAppContent(earlyApp, immediate = true)
         }
-        val hasYandexToken = runCatching { yandexSmartHomeService.readTokenAsync() != null }.getOrDefault(false)
-        if (yandexSmartHomeState.value.hasToken != hasYandexToken) {
-          yandexSmartHomeState.value = yandexSmartHomeState.value.copy(hasToken = hasYandexToken)
+
+        // Pre-warm ONLY the active theme's Apps menu page-1 atlas quietly after Frame 0
+        launch(Dispatchers.IO) {
+          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
+          val usesSquareDock = s1.layoutThemeId == "cinema" || s1.layoutThemeId == "prism"
+          if (usesSquareDock) {
+            com.example.ui.components.hydrateSquareIconsFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_SQUARE, maxEntries = 18)
+          } else {
+            com.example.ui.components.hydrateTileArtworksFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_TILE, maxEntries = 18)
+          }
         }
 
         // Stage 2: Enable Camera ExoPlayer surface + single deduplicated playlist probe
-        delay(stage2GapMs)
+        delay(if (lowRam) 900L else 650L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
         isCameraStreamReady.value = true
         val s2 = settingsFlow.value
         val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
@@ -814,9 +819,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           probeCameraStream(force = false)
         }
 
-        // Stage 3: Quiet Yandex Smart Home refresh (cached cards remain visible) + non-blocking Weather refresh + polling
-        delay(stage3GapMs)
+        // Stage 3: Keystore Yandex token decrypt (only after Frame 0 + idle) + Weather + polling
+        delay(if (lowRam) 1_400L else 1_000L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 500L, maxWaitMs = 4_000L)
         val s3 = settingsFlow.value
+        val hasYandexToken = runCatching { yandexSmartHomeService.readTokenAsync() != null }.getOrDefault(false)
+        if (yandexSmartHomeState.value.hasToken != hasYandexToken) {
+          yandexSmartHomeState.value = yandexSmartHomeState.value.copy(hasToken = hasYandexToken)
+        }
         if (s3.yandexInsteadOfCarousel && hasYandexToken) {
           refreshYandexSmartHome(silent = true)
         }
@@ -842,40 +852,39 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         startYandexAutoPolling()
 
-        // Stage 4: Deferred heavy APK/HDMI scan, icon preloads, screensaver pre-warm & maintenance
-        delay(stage4GapMs)
-        val s4 = settingsFlow.value
-        val usesSquareDock = s4.layoutThemeId == "cinema" || s4.layoutThemeId == "prism"
+        // Stage 4: Deferred APK/HDMI scan + frozen-package enforcement + cache cleanup (yields to input)
+        delay(if (lowRam) 2_400L else 1_800L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 650L, maxWaitMs = 5_000L)
         launch(Dispatchers.IO) {
-          val favApps = initialFavoriteApps
-          if (favApps.isNotEmpty()) {
-            if (usesSquareDock) {
-              preloadFavoriteSquareIcons(appCtx, favApps)
-            } else {
-              preloadAppArtworks(appCtx, favApps)
-            }
-          }
           SystemMonitorService.enforceFrozenPackages(appCtx)
           appRepo.purgeExpiredCarouselCache()
-          ScreensaverImageCache.warmFirstPhoto(
-            context = appCtx,
-            randomCategoryId = s4.macOsRandomWallpaperCategory,
-            selectedUrlsByCategory = s4.macOsRandomWallpaperSelectedUrls,
-            customPoolsByCategory = s4.macOsRandomWallpaperPools,
-          )
         }
         if (initialSnapshot != null) {
           refreshAppsAndInputs(deferHeavyScan = false)
         }
-        // Gently pre-warm already disk-cached top-3 covers for Favorite apps into RAM
-        // so switching Favorites renders Frame 0 thumbnails with zero decode stutter.
+
+        // Stage 5: Calm low-priority background maintenance (update check, cover warm-up, screensaver)
+        delay(if (lowRam) 4_200L else 3_200L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
+        checkGithubUpdateOnStartup()
         launch(Dispatchers.IO) {
-          delay(1_400L)
+          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
           warmCachedFavoriteCoversInBackground(appCtx)
+          val s5 = settingsFlow.value
+          if (s5.screensaverEnabled) {
+            com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
+            ScreensaverImageCache.warmFirstPhoto(
+              context = appCtx,
+              randomCategoryId = s5.macOsRandomWallpaperCategory,
+              selectedUrlsByCategory = s5.macOsRandomWallpaperSelectedUrls,
+              customPoolsByCategory = s5.macOsRandomWallpaperPools,
+            )
+          }
         }
         // If a cold-booted TV app (like IVI) published TvContract channels after initial launch, retry once quietly.
         launch {
-          delay(4_500L)
+          delay(2_000L)
+          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 600L, maxWaitMs = 4_000L)
           val settled = allApps.value.find { it.id == settledAppId.value }
           if (settled != null &&
             !settled.isCamera &&
@@ -885,8 +894,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             refreshSettledPreviewsQuietly(settled)
           }
         }
-        delay(1_200L)
-        checkGithubUpdateOnStartup()
       }
   }
 
@@ -897,6 +904,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (favApps.isEmpty()) return
     for (fav in favApps) {
       if (fav.isCamera || fav.id == settledAppId.value) continue
+      com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 700L, maxWaitMs = 5_000L)
       while (focusLoadJob?.isActive == true) {
         delay(350L)
       }
@@ -909,11 +917,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           randomVideos = false,
         ) ?: continue
       for (preview in cached.third.take(3)) {
-        if (focusLoadJob?.isActive == true) break
+        if (focusLoadJob?.isActive == true || com.example.ui.components.UiPerfThrottle.isActivelyNavigating(cooldownMs = 500L)) break
         val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: continue
         if (ViturImageLoader.getCachedPreviewImageBitmap(appCtx, url) != null) continue
         ViturImageLoader.loadPreviewImageBitmap(appCtx, url, diskCacheOnly = true)
-        delay(160L)
+        delay(220L)
       }
     }
   }
@@ -938,36 +946,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   @Suppress("DEPRECATION")
   private fun updateWifiStatus() {
     val cm = connectivityManager ?: return
-    val (connected, ssid) =
-      runCatching {
-          val active = cm.activeNetwork
-          val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
-          val wifiCaps =
-            if (activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-              activeCaps
-            } else {
-              cm.allNetworks
-                .mapNotNull { net -> cm.getNetworkCapabilities(net) }
-                .firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }
-            }
-          val isWifi = wifiCaps != null
-          val resolvedName =
-            if (isWifi) {
-              resolveWifiSsid(wifiCaps)
-            } else if (activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-              "Кабель Ethernet"
-            } else {
-              null
-            }
-          isWifi to resolvedName
-        }
-        .getOrDefault(true to null)
+    viewModelScope.launch(Dispatchers.IO) {
+      val (connected, ssid) =
+        runCatching {
+            val active = cm.activeNetwork
+            val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+            val wifiCaps =
+              if (activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                activeCaps
+              } else {
+                cm.allNetworks
+                  .mapNotNull { net -> cm.getNetworkCapabilities(net) }
+                  .firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }
+              }
+            val isWifi = wifiCaps != null
+            val resolvedName =
+              if (isWifi) {
+                resolveWifiSsid(wifiCaps)
+              } else if (activeCaps != null && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                "Кабель Ethernet"
+              } else {
+                null
+              }
+            isWifi to resolvedName
+          }
+          .getOrDefault(true to null)
 
-    val wasConnected = isWifiConnected.value
-    isWifiConnected.value = connected
-    wifiNetworkName.value = ssid
-    if (!wasConnected && connected) {
-      viewModelScope.launch {
+      val wasConnected = isWifiConnected.value
+      isWifiConnected.value = connected
+      wifiNetworkName.value = ssid
+      if (!wasConnected && connected) {
         val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
         if (fetched.isLive || !weather.value.isLive) {
           weather.value = fetched
@@ -1472,7 +1480,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
     viewModelScope.launch {
+      var skipInitial = true
       settingsFlow.collect {
+        if (skipInitial) {
+          skipInitial = false
+          return@collect
+        }
         if (allApps.value.isNotEmpty() || rawHdmiInputs.value.isNotEmpty()) {
           scheduleSnapshotPersist()
         }
@@ -1504,21 +1517,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           validStoredFavorites
         }
 
-      // Prioritize page-1 dock icons (disk-first), then rebuild packed binary atlases lazily if hash changed
-      val favSet = effectiveFavorites.toSet()
+      // Preload ONLY the active theme's favorite dock icons first; rebuild ONLY the active theme's 2 atlases when idle.
       val favApps = effectiveFavorites.mapNotNull { id -> visibleApps.find { it.id == id } }
       val page1Apps = visibleApps.take(18)
-      val artworkOrder = visibleApps.sortedByDescending { favSet.contains(it.id) }
+      val usesSquareDock =
+        currentSettings.layoutThemeId == "cinema" || currentSettings.layoutThemeId == "prism"
       launch(Dispatchers.IO) {
         val appCtx = getApplication<Application>()
-        preloadFavoriteSquareIcons(appCtx, favApps)
-        preloadAppArtworks(appCtx, artworkOrder)
-        delay(1_800L)
-        refreshStaleAppIconsInBackground(appCtx, artworkOrder)
-        rebuildSquareIconAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_SQUARE)
-        rebuildTileArtworkAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_TILE)
-        rebuildSquareIconAtlasIfNeeded(appCtx, page1Apps, AppIconDiskCache.ATLAS_APPS_SQUARE)
-        rebuildTileArtworkAtlasIfNeeded(appCtx, page1Apps, AppIconDiskCache.ATLAS_APPS_TILE)
+        if (usesSquareDock) {
+          preloadFavoriteSquareIcons(appCtx, favApps)
+        } else {
+          preloadAppArtworks(appCtx, favApps)
+        }
+        delay(2_200L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 700L, maxWaitMs = 5_000L)
+        refreshStaleAppIconsInBackground(appCtx, favApps + page1Apps.filter { f -> favApps.none { it.id == f.id } })
+        if (usesSquareDock) {
+          rebuildSquareIconAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_SQUARE)
+          rebuildSquareIconAtlasIfNeeded(appCtx, page1Apps, AppIconDiskCache.ATLAS_APPS_SQUARE)
+        } else {
+          rebuildTileArtworkAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_TILE)
+          rebuildTileArtworkAtlasIfNeeded(appCtx, page1Apps, AppIconDiskCache.ATLAS_APPS_TILE)
+        }
       }
 
       val initialFocusId =
@@ -1877,6 +1897,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (tab != LauncherTab.WEATHER && weatherDemoActive.value) {
       stopWeatherDemo()
     }
+  }
+
+  fun dismissTransientDialogsForScreensaver() {
+    isCameraFullscreen.value = false
+    fullscreenPreview.value = null
+    configuringTileApp.value = null
+    configuringHdmiInput.value = null
+    contextMenuApp.value = null
+    isSettingsOpen.value = false
+    isWeatherSettingsOpen.value = false
+    isCarouselSettingsOpen.value = false
+    isRemoteButtonsSettingsOpen.value = false
+    RemoteKeyAccessibilityService.isRemapDialogOpen = false
+    isBrightnessSliderOpen.value = false
+    isCameraSettingsOpen.value = false
+    isCameraSelectionOpen.value = false
+    isCameraReorderOpen.value = false
+    isAboutOpen.value = false
+    isAppearanceOpen.value = false
+    isThemesOpen.value = false
+    isWallpaperOpen.value = false
+    isAddTileDialogOpen.value = false
+    closeNetworkDiagnostics()
   }
 
   fun returnToHomeScreen() {

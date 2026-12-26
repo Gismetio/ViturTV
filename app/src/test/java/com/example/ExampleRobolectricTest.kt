@@ -1860,4 +1860,119 @@ class ExampleRobolectricTest {
     assertFalse(com.example.ui.components.UiPerfThrottle.isActivelyNavigating(cooldownMs = 450L, nowUptimeMs = 1_450L))
     assertFalse(com.example.ui.components.UiPerfThrottle.isActivelyNavigating(cooldownMs = 450L, nowUptimeMs = 2_000L))
   }
+
+  @Test
+  fun `screensaver tracker suppresses during menus or video and resets idle timer cleanly on exit`() {
+    val tracker = com.example.ui.components.ScreensaverActivityTracker
+    tracker.resetForTest(initialUptimeMs = 10_000L)
+
+    // Still suppressed while any menu, dialog, or video playback is active even past timeout
+    assertTrue(
+      tracker.isSuppressed(
+        isLauncherResumed = true,
+        screensaverEnabled = true,
+        isScreensaverActive = false,
+        anyDialogOpen = false,
+        isSettingsMenuOpen = true,
+        isCarouselSourceMenuOpen = false,
+        restoreSettingsMenuAfterDialog = false,
+        isCameraFullscreen = false,
+        isPreviewFullscreen = false,
+        isVideoPlaying = false,
+      )
+    )
+    assertFalse(
+      tracker.shouldLaunchAfterIdle(
+        nowUptimeMs = 130_000L,
+        timeoutMinutes = 1,
+        isSuppressed = true,
+      )
+    )
+
+    // Registering video playback blocks launch and marks activity automatically when playback ends
+    val playbackToken = Any()
+    tracker.registerVideoPlayback(playbackToken)
+    assertTrue(tracker.isVideoPlaybackActive.value)
+    assertTrue(
+      tracker.isSuppressed(
+        isLauncherResumed = true,
+        screensaverEnabled = true,
+        isScreensaverActive = false,
+        anyDialogOpen = false,
+        isSettingsMenuOpen = false,
+        isCarouselSourceMenuOpen = false,
+        restoreSettingsMenuAfterDialog = false,
+        isCameraFullscreen = false,
+        isPreviewFullscreen = false,
+        isVideoPlaying = tracker.isVideoPlaybackActive.value,
+      )
+    )
+    tracker.unregisterVideoPlayback(playbackToken, nowUptimeMs = 130_000L)
+    assertFalse(tracker.isVideoPlaybackActive.value)
+    assertEquals(130_000L, tracker.lastUserActivityUptimeMs)
+
+    // Immediately after exiting video or menu via Back, screensaver MUST NOT launch right away
+    assertFalse(
+      tracker.shouldLaunchAfterIdle(
+        nowUptimeMs = 130_050L,
+        timeoutMinutes = 1,
+        isSuppressed = false,
+      )
+    )
+    // Launches only after a fresh idle window has elapsed
+    assertTrue(
+      tracker.shouldLaunchAfterIdle(
+        nowUptimeMs = 190_000L,
+        timeoutMinutes = 1,
+        isSuppressed = false,
+      )
+    )
+  }
+
+  @Test
+  fun `remote accessibility xml and adb helpers expose valid Android 14 metadata`() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val unlockCmd = com.example.service.RemoteKeyAccessibilityService.buildAdbUnlockCommand(context.packageName)
+    assertTrue(unlockCmd.contains("ACCESS_RESTRICTED_SETTINGS allow"))
+    assertTrue(unlockCmd.contains(context.packageName))
+
+    val enableCmd = com.example.service.RemoteKeyAccessibilityService.buildAdbEnableServiceCommand(context)
+    assertTrue(enableCmd.contains("enabled_accessibility_services"))
+    assertTrue(enableCmd.contains("RemoteKeyAccessibilityService"))
+
+    val parser = context.resources.getXml(R.xml.remote_key_accessibility_service)
+    var eventType = parser.eventType
+    var hasWindowStateEvent = false
+    var hasFlagDefault = false
+    var hasFilterKeys = false
+    while (eventType != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+      if (eventType == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "accessibility-service") {
+        for (i in 0 until parser.attributeCount) {
+          val attrName = parser.getAttributeName(i)
+          val attrVal = parser.getAttributeValue(i).orEmpty()
+          val decodedInt = runCatching { Integer.decode(attrVal) }.getOrNull()
+          if (attrName == "accessibilityEventTypes") {
+            hasWindowStateEvent =
+              (decodedInt != null &&
+                (decodedInt and android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) != 0) ||
+                attrVal.contains("typeWindowStateChanged")
+          }
+          if (attrName == "accessibilityFlags") {
+            hasFlagDefault =
+              (decodedInt != null &&
+                (decodedInt and android.accessibilityservice.AccessibilityServiceInfo.DEFAULT) != 0) ||
+                attrVal.contains("flagDefault")
+            hasFilterKeys =
+              (decodedInt != null &&
+                (decodedInt and android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0) ||
+                attrVal.contains("flagRequestFilterKeyEvents")
+          }
+        }
+      }
+      eventType = parser.next()
+    }
+    assertTrue(hasWindowStateEvent)
+    assertTrue(hasFlagDefault)
+    assertTrue(hasFilterKeys)
+  }
 }

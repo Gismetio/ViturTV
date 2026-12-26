@@ -88,8 +88,9 @@ class SystemMonitorService(
   private val networkDiagnostics: NetworkDiagnosticsService,
 ) {
   private val appContext = context.applicationContext
-  private val frozenPrefs =
+  private val frozenPrefs by lazy(LazyThreadSafetyMode.PUBLICATION) {
     appContext.getSharedPreferences(FROZEN_PREFS_NAME, Context.MODE_PRIVATE)
+  }
 
   @Volatile private var lastCpuTotal: Long = 0L
   @Volatile private var lastCpuIdle: Long = 0L

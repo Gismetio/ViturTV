@@ -35,19 +35,12 @@ class NavSoundManager(context: Context) {
 
   private val appContext = context.applicationContext
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val soundPool: SoundPool =
-    SoundPool.Builder()
-      .setMaxStreams(4)
-      .setAudioAttributes(
-        AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-          .build()
-      )
-      .build()
+  private val poolLock = Any()
+  @Volatile private var soundPool: SoundPool? = null
 
   private val loadedIds = ConcurrentHashMap<String, Int>()
   private val readySet = ConcurrentHashMap.newKeySet<Int>()
+  private val warmedThemes = ConcurrentHashMap.newKeySet<String>()
   private val playThreadLock = Any()
   @Volatile private var playThread: HandlerThread? = null
   @Volatile private var playHandler: Handler? = null
@@ -56,6 +49,34 @@ class NavSoundManager(context: Context) {
   @Volatile private var released = false
   @Volatile private var lastMoveMs = 0L
   @Volatile private var lastActionMs = 0L
+
+  private fun ensureSoundPool(): SoundPool? {
+    if (released) return null
+    soundPool?.let { return it }
+    return synchronized(poolLock) {
+      if (released) return null
+      soundPool?.let { return it }
+      runCatching {
+        SoundPool.Builder()
+          .setMaxStreams(4)
+          .setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+              .build()
+          )
+          .build()
+          .also { pool ->
+            pool.setOnLoadCompleteListener { _, sampleId, status ->
+              if (status == 0) {
+                readySet.add(sampleId)
+              }
+            }
+            soundPool = pool
+          }
+      }.getOrNull()
+    }
+  }
 
   private fun ensurePlayHandler(): Handler? {
     if (released) return null
@@ -70,41 +91,35 @@ class NavSoundManager(context: Context) {
     }
   }
 
-  init {
-    soundPool.setOnLoadCompleteListener { _, sampleId, status ->
-      if (status == 0) {
-        readySet.add(sampleId)
-      }
-    }
-  }
-
   /**
-   * Generates cached WAV samples and loads them asynchronously after cold start.
-   * Safe to call multiple times.
+   * Generates cached WAV samples and loads them asynchronously off the main thread.
+   * Warms up only the active theme first (3 tiny cues instead of 12) for fast cold start.
    */
-  fun warmUpAsync() {
-    if (initialized || released) return
+  fun warmUpAsync(priorityThemeId: String? = null) {
+    if (released) return
+    val targetTheme = themeIdEnum(priorityThemeId ?: LayoutThemeId.STANDARD.id)
+    if (initialized && warmedThemes.contains(targetTheme.id)) return
     initialized = true
+    if (!warmedThemes.add(targetTheme.id)) return
     scope.launch {
+      val pool = ensureSoundPool() ?: return@launch
       val dir = File(appContext.cacheDir, CACHE_DIR_NAME)
       if (!dir.exists()) {
         dir.mkdirs()
       }
-      for (theme in LayoutThemeId.entries) {
-        for (event in NavSoundEvent.entries) {
-          if (released) return@launch
-          val key = soundKey(theme, event)
-          val file = File(dir, "${key}.wav")
-          runCatching {
-            if (!file.exists() || file.length() < 128L) {
-              val pcm = synthesizePcm(theme, event)
-              writeWavFile(file, pcm, SAMPLE_RATE)
-            }
-            if (!released) {
-              val sampleId = soundPool.load(file.absolutePath, 1)
-              if (sampleId != 0) {
-                loadedIds[key] = sampleId
-              }
+      for (event in NavSoundEvent.entries) {
+        if (released) return@launch
+        val key = soundKey(targetTheme, event)
+        val file = File(dir, "${key}.wav")
+        runCatching {
+          if (!file.exists() || file.length() < 128L) {
+            val pcm = synthesizePcm(targetTheme, event)
+            writeWavFile(file, pcm, SAMPLE_RATE)
+          }
+          if (!released) {
+            val sampleId = pool.load(file.absolutePath, 1)
+            if (sampleId != 0) {
+              loadedIds[key] = sampleId
             }
           }
         }
@@ -135,12 +150,13 @@ class NavSoundManager(context: Context) {
       }
     }
 
-    if (!initialized) {
-      warmUpAsync()
+    val theme = themeIdEnum(layoutThemeId)
+    if (!initialized || !warmedThemes.contains(theme.id)) {
+      warmUpAsync(theme.id)
       return
     }
 
-    val theme = themeIdEnum(layoutThemeId)
+    val pool = soundPool ?: return
     val sampleId = loadedIds[soundKey(theme, event)] ?: return
     if (!readySet.contains(sampleId)) return
 
@@ -158,7 +174,7 @@ class NavSoundManager(context: Context) {
     handler.post {
       if (!released) {
         runCatching {
-          soundPool.play(sampleId, volume, volume, 1, 0, 1f)
+          pool.play(sampleId, volume, volume, 1, 0, 1f)
         }
       }
     }
@@ -174,9 +190,13 @@ class NavSoundManager(context: Context) {
       playThread?.quitSafely()
       playThread = null
     }
-    runCatching { soundPool.release() }
+    synchronized(poolLock) {
+      runCatching { soundPool?.release() }
+      soundPool = null
+    }
     loadedIds.clear()
     readySet.clear()
+    warmedThemes.clear()
   }
 
   private fun themeIdEnum(id: String): LayoutThemeId =

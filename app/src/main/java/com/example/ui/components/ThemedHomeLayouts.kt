@@ -17,14 +17,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -798,7 +790,7 @@ fun MacOsWallpaperBackdrop(
               StaticWallpaperBitmapCache.cache.put(preset.id, it)
             }
         }
-      Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+      Canvas(modifier = modifier.fillMaxSize()) {
         drawImage(
           image = staticBmp,
           dstOffset = IntOffset.Zero,
@@ -850,26 +842,21 @@ fun MacOsWallpaperBackdrop(
       LaunchedEffect(animateLiveOrbs, isTvPerfProfile) {
         if (!animateLiveOrbs) return@LaunchedEffect
         delay(220L)
-        var lastNanos = 0L
-        var lastEmitNanos = 0L
-        // Gentle 22s nebula orbit: ~16 FPS on TV/large screens (Xiaomi 4K reports 1920x1080 logical),
-        // ~24 FPS on compact screens, and fully paused during D-pad navigation
-        val minStepNanos = if (isTvPerfProfile) 62_000_000L else 41_666_666L
+        // Gentle 22s nebula orbit: ~15 FPS on TV/large screens, ~24 FPS on compact screens,
+        // and fully suspended via awaitIdle during D-pad navigation (no 60Hz Choreographer wakeups)
+        val stepMs = if (isTvPerfProfile) 65L else 42L
+        var lastTickMs = SystemClock.uptimeMillis()
         while (true) {
-          withFrameNanos { now ->
-            if (UiPerfThrottle.isActivelyNavigating()) {
-              lastNanos = now
-              lastEmitNanos = now
-            } else if (lastNanos > 0L && now - lastEmitNanos >= minStepNanos) {
-              val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.1f)
-              livePhaseState.floatValue = (livePhaseState.floatValue + dtSec / 22f) % 1f
-              lastNanos = now
-              lastEmitNanos = now
-            } else if (lastNanos == 0L) {
-              lastNanos = now
-              lastEmitNanos = now
-            }
+          UiPerfThrottle.awaitIdle(minIdleMs = UiPerfThrottle.DEFAULT_COOLDOWN_MS)
+          delay(stepMs)
+          val nowMs = SystemClock.uptimeMillis()
+          if (UiPerfThrottle.isActivelyNavigating(cooldownMs = UiPerfThrottle.DEFAULT_COOLDOWN_MS)) {
+            lastTickMs = nowMs
+            continue
           }
+          val dtSec = ((nowMs - lastTickMs) / 1000f).coerceIn(0.01f, 0.1f)
+          livePhaseState.floatValue = (livePhaseState.floatValue + dtSec / 22f) % 1f
+          lastTickMs = nowMs
         }
       }
       val phaseState: androidx.compose.runtime.State<Float>? = if (animateLiveOrbs) livePhaseState else null
@@ -1083,7 +1070,7 @@ private fun RandomWallpaperBackdrop(
   }
 
   if (currentBitmap != null) {
-    Canvas(modifier = modifier.fillMaxSize().graphicsLayer {}) {
+    Canvas(modifier = modifier.fillMaxSize()) {
       val dstSize =
         IntSize(
           size.width.roundToInt().coerceAtLeast(1),
@@ -1115,7 +1102,6 @@ private fun RandomWallpaperBackdrop(
       modifier =
         modifier
           .fillMaxSize()
-          .graphicsLayer {}
           .background(Color(0xFF0A0F1A))
           .background(fallbackBrush)
     )
@@ -1468,7 +1454,7 @@ fun MacOsHomeContent(
     val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
-    var localBrowsingApp by remember { mutableStateOf<AppItem?>(settledApp) }
+    val localBrowsingAppState = remember { mutableStateOf<AppItem?>(settledApp) }
     val hasPinnedCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
     val hasPinnedYandexHero = state.settings.yandexInsteadOfCarousel
     val hasPinnedSpecialHeroInit = hasPinnedCameraHero || hasPinnedYandexHero
@@ -1755,29 +1741,40 @@ fun MacOsHomeContent(
       Unit
     }
 
-    val browsingApp = localBrowsingApp ?: state.focusedApp
-    val showDockBrowsingPlaceholder =
-      shouldShowDockBrowsingPlaceholder(
-        showSpecialHeroNow = showSpecialHeroNow,
-        isDockZoneActive = focusedZone == ThemedZone.DOCK,
-        browsingApp = browsingApp,
-        settledApp = settledApp,
-        isCarouselLoading = state.isCarouselLoading,
-        forceCameraHero = forceCameraHero,
-        forceYandexHero = forceYandexHero,
-        activePreviews = previews,
-      )
+    val showDockPlaceholderState =
+      remember(
+        showSpecialHeroNow,
+        settledApp?.id,
+        state.isCarouselLoading,
+        forceCameraHero,
+        forceYandexHero,
+        previews,
+      ) {
+        derivedStateOf {
+          shouldShowDockBrowsingPlaceholder(
+            showSpecialHeroNow = showSpecialHeroNow,
+            isDockZoneActive = focusedZone == ThemedZone.DOCK,
+            browsingApp = localBrowsingAppState.value ?: state.focusedApp,
+            settledApp = settledApp,
+            isCarouselLoading = state.isCarouselLoading,
+            forceCameraHero = forceCameraHero,
+            forceYandexHero = forceYandexHero,
+            activePreviews = previews,
+          )
+        }
+      }
 
     // Ambient wallpaper update ONLY when user explicitly selects AMBIENT mode
     val ambientEnabled =
       remember(state.settings.macOsWallpaperMode) {
         MacOsWallpaperMode.fromId(state.settings.macOsWallpaperMode) == MacOsWallpaperMode.AMBIENT
       }
-    LaunchedEffect(ambientEnabled, isCameraMode, settledApp?.id, previews.firstOrNull()?.id, focusedZone, showDockBrowsingPlaceholder) {
-      if (!ambientEnabled || isCameraMode || focusedZone == ThemedZone.PREVIEW || showDockBrowsingPlaceholder) {
+    LaunchedEffect(ambientEnabled, isCameraMode, settledApp?.id, previews.firstOrNull()?.id, focusedZone) {
+      if (!ambientEnabled || isCameraMode || focusedZone == ThemedZone.PREVIEW) {
         return@LaunchedEffect
       }
       delay(320L)
+      if (showDockPlaceholderState.value) return@LaunchedEffect
       val firstPreview = previews.firstOrNull()
       val url =
         firstPreview?.imageUrl?.takeIf { it.isNotBlank() }
@@ -2041,12 +2038,12 @@ fun MacOsHomeContent(
       val isRandomBg = LocalIsRandomWallpaperActive.current
       val randomShadow =
         remember(isRandomBg) {
-          if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 3f)
+          if (isRandomBg) Shadow(color = Color(0xEB000000), offset = Offset(0f, 2f), blurRadius = 0f)
           else null
         }
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.graphicsLayer {}.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
+        modifier = Modifier.padding(top = if (compactHeroHeader) 2.dp else 10.dp),
       ) {
         Text(
           text = dateText,
@@ -2088,7 +2085,7 @@ fun MacOsHomeContent(
 
       // 2. Isolated Spotlight Carousel Row (or Pinned Camera / RightHeroPagerCard with Smart Home & System Stats)
       Box(
-        modifier = Modifier.fillMaxWidth().weight(1f).graphicsLayer {},
+        modifier = Modifier.fillMaxWidth().weight(1f),
         contentAlignment = Alignment.Center,
       ) {
         Box(
@@ -2279,7 +2276,7 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen ||
                           state.fullscreenPreview != null,
-                      pauseStream = !showSpecialHeroNow,
+                      pauseStream = !showSpecialHeroNow || isOverlayOpen,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) cameraRestoreTick.intValue else 0,
@@ -2341,7 +2338,7 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen ||
                           state.fullscreenPreview != null,
-                      pauseStream = !showSpecialHeroNow,
+                      pauseStream = !showSpecialHeroNow || isOverlayOpen,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = if (showSpecialHeroNow) cameraEnterTick.intValue else 0,
                       restoreCarouselTick = if (showSpecialHeroNow) cameraRestoreTick.intValue else 0,
@@ -2381,18 +2378,14 @@ fun MacOsHomeContent(
         }
 
         if (!showSpecialHeroNow) {
-          Box(
-            modifier = Modifier.fillMaxSize().zIndex(2f),
-            contentAlignment = Alignment.Center,
+          IsolatedDockHeroFrame(
+            showPlaceholderState = showDockPlaceholderState,
+            localBrowsingAppState = localBrowsingAppState,
+            fallbackApp = state.focusedApp,
+            isCompact = isCompact,
+            alignBottom = false,
           ) {
             when {
-              showDockBrowsingPlaceholder && browsingApp != null -> {
-                DockBrowsingCompactPlaceholder(
-                  app = browsingApp,
-                  isCompact = isCompact,
-                  alignBottom = false,
-                )
-              }
               !state.settings.disableCamera && settledApp?.isCamera == true -> {
                 Row(
                   modifier =
@@ -2403,7 +2396,7 @@ fun MacOsHomeContent(
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    CameraPreviewHero(
+                    DockSettledCameraHero(
                       cameraResolution = state.cameraResolution,
                       activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
                       activeCameraIndex = state.activeCameraIndex,
@@ -2414,6 +2407,8 @@ fun MacOsHomeContent(
                           state.isCameraReorderOpen ||
                           state.isCameraFullscreen ||
                           state.fullscreenPreview != null,
+                      isOverlayOpen = isOverlayOpen,
+                      showPlaceholderState = showDockPlaceholderState,
                       isStreamDeferred = !state.isCameraStreamReady,
                       enterCarouselTick = cameraEnterTick.intValue,
                       restoreCarouselTick = cameraRestoreTick.intValue,
@@ -2530,55 +2525,51 @@ fun MacOsHomeContent(
       }
 
       // 3. Isolated Opaque MacOS Dock Capsule (single focusable node, decoupled from Spotlight)
-      Box(modifier = Modifier.graphicsLayer {}) {
-        MacOsDockCapsule(
-          pageItems = pageItems,
-          currentPage = currentPage,
-          totalPages = totalPages,
-          maxDockPerPage = maxDockPerPage,
-          activeAppId = settledApp?.id,
-          canFocusDock = !lockDockAndQuickInputs && !allowSpotlightBridgeFocus,
-          isCompact = isCompact,
-          focusRequester = dockFocusRequester,
-          resetTick = dockResetTick,
-          onPageChange = { targetPage -> currentPage = targetPage.coerceIn(0, totalPages - 1) },
-          onAppFocused = { slot, app ->
-            localBrowsingApp = app
-            if (!latestHoldingGroupBridge && !latestAllowSpotlightBridge && !latestPendingSpotlight) {
-              focusedZone = ThemedZone.DOCK
-              if (latestHasPinnedSpecialHero) {
-                heroGroupState = HeroGroupState.APP_PREVIEW
-              }
-              lastDockAppIdRef[0] = app.id
-              lastDockSlotRef[0] = slot
+      MacOsDockCapsule(
+        pageItems = pageItems,
+        currentPage = currentPage,
+        totalPages = totalPages,
+        maxDockPerPage = maxDockPerPage,
+        activeAppId = settledApp?.id,
+        canFocusDock = !lockDockAndQuickInputs && !allowSpotlightBridgeFocus,
+        isCompact = isCompact,
+        focusRequester = dockFocusRequester,
+        resetTick = dockResetTick,
+        onPageChange = { targetPage -> currentPage = targetPage.coerceIn(0, totalPages - 1) },
+        onAppFocused = { slot, app ->
+          localBrowsingAppState.value = app
+          if (!latestHoldingGroupBridge && !latestAllowSpotlightBridge && !latestPendingSpotlight) {
+            focusedZone = ThemedZone.DOCK
+            if (latestHasPinnedSpecialHero) {
+              heroGroupState = HeroGroupState.APP_PREVIEW
             }
-            onAppFocused(app)
-          },
-          onAppActivated = onAppActivated,
-          onOpenTileConfig = onOpenTileConfig,
-          onOpenAddTile = onOpenAddTile,
-          onNavigateUp = {
-            when {
-              latestHasPinnedSpecialHero &&
-                latestHeroGroupState == HeroGroupState.APP_PREVIEW &&
-                latestCanEnterAppPreview -> {
-                focusAppPreviewFromDock()
-              }
-              latestHasPinnedSpecialHero -> {
-                focusInitialPinnedHero()
-              }
-              hasPreviewArea -> focusPreviewArea()
-              else -> runCatching { appsTabFocusRequester.requestFocus() }
+            lastDockAppIdRef[0] = app.id
+            lastDockSlotRef[0] = slot
+          }
+          onAppFocused(app)
+        },
+        onAppActivated = onAppActivated,
+        onOpenTileConfig = onOpenTileConfig,
+        onOpenAddTile = onOpenAddTile,
+        onNavigateUp = {
+          when {
+            latestHasPinnedSpecialHero &&
+              latestHeroGroupState == HeroGroupState.APP_PREVIEW &&
+              latestCanEnterAppPreview -> {
+              focusAppPreviewFromDock()
             }
-          },
-          onNavigateDown = focusQuickInputsFromDock,
-        )
-      }
+            latestHasPinnedSpecialHero -> {
+              focusInitialPinnedHero()
+            }
+            hasPreviewArea -> focusPreviewArea()
+            else -> runCatching { appsTabFocusRequester.requestFocus() }
+          }
+        },
+        onNavigateDown = focusQuickInputsFromDock,
+      )
 
       // 4. Slim Bottom Control Bar (real HDMI/Volume/Wi-Fi quick inputs)
-      Box(modifier = Modifier.graphicsLayer {}) {
-        quickInputsSlot(focusDock, dockRequesterList, lastDockSlotRef[0], !lockDockAndQuickInputs)
-      }
+      quickInputsSlot(focusDock, dockRequesterList, lastDockSlotRef[0], !lockDockAndQuickInputs)
     }
   }
 }
@@ -3167,12 +3158,7 @@ private fun MacOsDockCapsule(
       val ringPad = 4.dp
       val density = androidx.compose.ui.platform.LocalDensity.current
       val stepPx = with(density) { (dockIconSize + dockSpacing).toPx() }
-      val indicatorSlotState =
-        animateFloatAsState(
-          targetValue = selectedSlot.coerceIn(0, (totalSlots - 1).coerceAtLeast(0)).toFloat(),
-          animationSpec = snap(),
-          label = "macos_dock_ring_slot",
-        )
+      val targetSlot = selectedSlot.coerceIn(0, (totalSlots - 1).coerceAtLeast(0))
       Box(contentAlignment = Alignment.TopStart) {
         if (dockFocused && totalSlots > 0) {
           Box(
@@ -3180,7 +3166,7 @@ private fun MacOsDockCapsule(
               Modifier.offset(x = -ringPad, y = -ringPad)
                 .size(dockIconSize + ringPad * 2)
                 .graphicsLayer {
-                  translationX = indicatorSlotState.value * stepPx
+                  translationX = targetSlot * stepPx
                 }
                 .border(
                   width = 2.5.dp,
@@ -3414,7 +3400,7 @@ fun PlayStatoonHomeContent(
     val pageItems = favoritePages.getOrElse(currentPage) { emptyList() }
 
     val settledApp = state.settledApp ?: state.favoriteApps.firstOrNull()
-    var localBrowsingApp by remember { mutableStateOf<AppItem?>(settledApp) }
+    val localBrowsingAppState = remember { mutableStateOf<AppItem?>(settledApp) }
     val forceCameraHero = !state.settings.disableCamera && state.settings.cameraInsteadOfCarousel
     val forceYandexHero = state.settings.yandexInsteadOfCarousel
     val isCameraMode = !state.settings.disableCamera && (forceCameraHero || settledApp?.isCamera == true)
@@ -3457,25 +3443,34 @@ fun PlayStatoonHomeContent(
         null
       }
 
-    val browsingApp = localBrowsingApp ?: state.focusedApp
-    val showDockBrowsingPlaceholder =
-      shouldShowDockBrowsingPlaceholder(
-        showSpecialHeroNow = forceCameraHero || forceYandexHero,
-        isDockZoneActive = focusedZone == ThemedZone.DOCK,
-        browsingApp = browsingApp,
-        settledApp = settledApp,
-        isCarouselLoading = state.isCarouselLoading,
-        forceCameraHero = forceCameraHero,
-        forceYandexHero = forceYandexHero,
-        activePreviews = previews,
-      )
+    val showDockPlaceholderState =
+      remember(
+        forceCameraHero,
+        forceYandexHero,
+        settledApp?.id,
+        state.isCarouselLoading,
+        previews,
+      ) {
+        derivedStateOf {
+          shouldShowDockBrowsingPlaceholder(
+            showSpecialHeroNow = forceCameraHero || forceYandexHero,
+            isDockZoneActive = focusedZone == ThemedZone.DOCK,
+            browsingApp = localBrowsingAppState.value ?: state.focusedApp,
+            settledApp = settledApp,
+            isCarouselLoading = state.isCarouselLoading,
+            forceCameraHero = forceCameraHero,
+            forceYandexHero = forceYandexHero,
+            activePreviews = previews,
+          )
+        }
+      }
 
     // Update full-screen PlayStatoon right-side poster backdrop
     val activeBackdropUrl =
       activePreview?.imageUrl?.takeIf { it.isNotBlank() }
         ?: activePreview?.fallbackImageUrl?.takeIf { it.isNotBlank() }
-    LaunchedEffect(activeBackdropUrl, settledApp?.id, hasPreviews, showDockBrowsingPlaceholder) {
-      if (showDockBrowsingPlaceholder) return@LaunchedEffect
+    LaunchedEffect(activeBackdropUrl, settledApp?.id, hasPreviews, showDockPlaceholderState.value) {
+      if (showDockPlaceholderState.value) return@LaunchedEffect
       onAmbientArtworkChanged(activeBackdropUrl, settledApp, hasPreviews)
     }
 
@@ -3643,7 +3638,7 @@ fun PlayStatoonHomeContent(
     ) {
       // 1. Top row: Bare PS5 square app strip on left + crisp clock & weather on right
       Row(
-        modifier = Modifier.fillMaxWidth().graphicsLayer {}.padding(top = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top,
       ) {
@@ -3659,7 +3654,7 @@ fun PlayStatoonHomeContent(
                 iconSize = iconSize,
                 isSettled = app.id == settledApp?.id,
                 onFocused = {
-                  localBrowsingApp = app
+                  localBrowsingAppState.value = app
                   focusedZone = ThemedZone.DOCK
                   lastDockAppId = app.id
                   lastDockSlot = slot
@@ -3856,6 +3851,7 @@ fun PlayStatoonHomeContent(
                 state.isCameraReorderOpen ||
                 state.isCameraFullscreen ||
                 state.fullscreenPreview != null,
+            pauseStream = isOverlayOpen,
             isStreamDeferred = !state.isCameraStreamReady,
             enterCarouselTick = cameraEnterTick.intValue,
             restoreCarouselTick = cameraRestoreTick.intValue,
@@ -3911,142 +3907,147 @@ fun PlayStatoonHomeContent(
           onPanelFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
           modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
         )
-      } else if (showDockBrowsingPlaceholder && browsingApp != null) {
-        Box(
-          modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp).graphicsLayer {},
-          contentAlignment = Alignment.CenterStart,
-        ) {
-          DockBrowsingCompactPlaceholder(
-            app = browsingApp,
-            isCompact = isCompact,
-            alignBottom = false,
-          )
-        }
-      } else if (isCameraMode) {
-        CameraPreviewHero(
-          cameraResolution = state.cameraResolution,
-          activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
-          activeCameraIndex = state.activeCameraIndex,
-          selectedCameraCount = state.selectedCameras.size,
-          hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
-          suppressStream =
-            state.isCameraSelectionOpen ||
-              state.isCameraReorderOpen ||
-              state.isCameraFullscreen ||
-              state.fullscreenPreview != null,
-          isStreamDeferred = !state.isCameraStreamReady,
-          enterCarouselTick = cameraEnterTick.intValue,
-          restoreCarouselTick = cameraRestoreTick.intValue,
-          onOpenFullscreen = onOpenCameraFullscreen,
-          onRetry = onRetryCamera,
-          onPrevCamera = onPrevCamera,
-          onNextCamera = onNextCamera,
-          onNavigateUpToTopBar = { focusDockByAppId() },
-          onReturnToDock = { focusQuickInputs(lastDockSlot) },
-          onHomeBack = onHomeBack,
-          onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
+      } else if (hasPreviews) {
+        IsolatedDockHeroFrame(
+          showPlaceholderState = showDockPlaceholderState,
+          localBrowsingAppState = localBrowsingAppState,
+          fallbackApp = state.focusedApp,
           isCompact = isCompact,
-        )
-      } else if (state.isCarouselLoading) {
-        Row(
-          modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp),
-          horizontalArrangement = Arrangement.spacedBy(14.dp),
+          alignBottom = false,
+          fillContainer = false,
         ) {
-          repeat(visibleCardCount) {
-            Box(
-              modifier =
-                Modifier.weight(1f)
-                  .fillMaxHeight()
-                  .background(Color(0x55121B2E), RoundedCornerShape(14.dp))
-                  .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-            )
-          }
-        }
-      } else if (previews.isNotEmpty()) {
-        val windowSlice = previews.drop(previewWindowStart).take(visibleCardCount)
-        Row(
-          modifier = Modifier.fillMaxWidth().graphicsLayer {}.focusGroup(),
-          horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-          windowSlice.forEachIndexed { slot, preview ->
-            val globalIndex = previewWindowStart + slot
-            key(slot) {
-              PlayStatoonPreviewCard(
-                preview = preview,
+          when {
+            isCameraMode -> {
+              DockSettledCameraHero(
+                cameraResolution = state.cameraResolution,
+                activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
+                activeCameraIndex = state.activeCameraIndex,
+                selectedCameraCount = state.selectedCameras.size,
+                hasCustomCameraSelection = state.settings.hasCustomCameraSelection,
+                suppressStream =
+                  state.isCameraSelectionOpen ||
+                    state.isCameraReorderOpen ||
+                    state.isCameraFullscreen ||
+                    state.fullscreenPreview != null,
+                isOverlayOpen = isOverlayOpen,
+                showPlaceholderState = showDockPlaceholderState,
+                isStreamDeferred = !state.isCameraStreamReady,
+                enterCarouselTick = cameraEnterTick.intValue,
+                restoreCarouselTick = cameraRestoreTick.intValue,
+                onOpenFullscreen = onOpenCameraFullscreen,
+                onRetry = onRetryCamera,
+                onPrevCamera = onPrevCamera,
+                onNextCamera = onNextCamera,
+                onNavigateUpToTopBar = { focusDockByAppId() },
+                onReturnToDock = { focusQuickInputs(lastDockSlot) },
+                onHomeBack = onHomeBack,
+                onCarouselFocusChanged = { if (it) focusedZone = ThemedZone.PREVIEW },
                 isCompact = isCompact,
-                onFocused = {
-                  focusedZone = ThemedZone.PREVIEW
-                  previewFocusedIndex = globalIndex
-                  onPreviewFocused(preview.id)
-                },
-                onClick = { onPreviewActivated(preview) },
-                modifier =
-                  Modifier.weight(1f)
-                    .focusRequester(previewRequesters[slot])
-                    .onPreviewKeyEvent { keyEvent ->
-                      if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                      when (keyEvent.key) {
-                        Key.DirectionUp -> {
-                          focusDockByAppId()
-                          true
-                        }
-                        Key.DirectionDown -> {
-                          focusQuickInputs(slot)
-                          true
-                        }
-                        Key.DirectionRight -> {
-                          if (globalIndex < previews.lastIndex) {
-                            previewFocusedIndex = globalIndex + 1
-                            if (slot == visibleCardCount - 1 && previewWindowStart + visibleCardCount < previews.size) {
-                              previewWindowStart++
-                              pendingPreviewFocusSlot = slot
-                              previewFocusTick++
-                            } else {
-                              pendingPreviewFocusSlot = (slot + 1).coerceAtMost(windowSlice.lastIndex)
-                              previewFocusTick++
-                            }
-                          }
-                          true
-                        }
-                        Key.DirectionLeft -> {
-                          if (globalIndex == 0 && keyEvent.nativeKeyEvent.repeatCount == 0 && canOpenSourceMenu) {
-                            onOpenSourceMenu()
-                          } else if (globalIndex > 0) {
-                            previewFocusedIndex = globalIndex - 1
-                            if (slot == 0 && previewWindowStart > 0) {
-                              previewWindowStart--
-                              pendingPreviewFocusSlot = 0
-                              previewFocusTick++
-                            } else {
-                              pendingPreviewFocusSlot = (slot - 1).coerceAtLeast(0)
-                              previewFocusTick++
-                            }
-                          }
-                          true
-                        }
-                        else -> false
-                      }
-                    }
-                    .testTag("ps_preview_card_$slot"),
+                isSplitCompact = false,
               )
             }
-          }
-          repeat((visibleCardCount - windowSlice.size).coerceAtLeast(0)) {
-            Spacer(modifier = Modifier.weight(1f))
+            state.isCarouselLoading -> {
+              Row(
+                modifier = Modifier.fillMaxWidth().height(if (isCompact) 98.dp else 132.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+              ) {
+                repeat(visibleCardCount) {
+                  Box(
+                    modifier =
+                      Modifier.weight(1f)
+                        .fillMaxHeight()
+                        .background(Color(0x55121B2E), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                  )
+                }
+              }
+            }
+            previews.isNotEmpty() -> {
+              val windowSlice = previews.drop(previewWindowStart).take(visibleCardCount)
+              Row(
+                modifier = Modifier.fillMaxWidth().focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+              ) {
+                windowSlice.forEachIndexed { slot, preview ->
+                  val globalIndex = previewWindowStart + slot
+                  key(slot) {
+                    PlayStatoonPreviewCard(
+                      preview = preview,
+                      isCompact = isCompact,
+                      onFocused = {
+                        focusedZone = ThemedZone.PREVIEW
+                        previewFocusedIndex = globalIndex
+                        onPreviewFocused(preview.id)
+                      },
+                      onClick = { onPreviewActivated(preview) },
+                      modifier =
+                        Modifier.weight(1f)
+                          .focusRequester(previewRequesters[slot])
+                          .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (keyEvent.key) {
+                              Key.DirectionUp -> {
+                                focusDockByAppId()
+                                true
+                              }
+                              Key.DirectionDown -> {
+                                focusQuickInputs(slot)
+                                true
+                              }
+                              Key.DirectionRight -> {
+                                if (globalIndex < previews.lastIndex) {
+                                  previewFocusedIndex = globalIndex + 1
+                                  if (slot == visibleCardCount - 1 && previewWindowStart + visibleCardCount < previews.size) {
+                                    previewWindowStart++
+                                    pendingPreviewFocusSlot = slot
+                                    previewFocusTick++
+                                  } else {
+                                    pendingPreviewFocusSlot = (slot + 1).coerceAtMost(windowSlice.lastIndex)
+                                    previewFocusTick++
+                                  }
+                                }
+                                true
+                              }
+                              Key.DirectionLeft -> {
+                                if (globalIndex == 0 && keyEvent.nativeKeyEvent.repeatCount == 0 && canOpenSourceMenu) {
+                                  onOpenSourceMenu()
+                                } else if (globalIndex > 0) {
+                                  previewFocusedIndex = globalIndex - 1
+                                  if (slot == 0 && previewWindowStart > 0) {
+                                    previewWindowStart--
+                                    pendingPreviewFocusSlot = 0
+                                    previewFocusTick++
+                                  } else {
+                                    pendingPreviewFocusSlot = (slot - 1).coerceAtLeast(0)
+                                    previewFocusTick++
+                                  }
+                                }
+                                true
+                              }
+                              else -> false
+                            }
+                          }
+                          .testTag("ps_preview_card_$slot"),
+                    )
+                  }
+                }
+                repeat((visibleCardCount - windowSlice.size).coerceAtLeast(0)) {
+                  Spacer(modifier = Modifier.weight(1f))
+                }
+              }
+            }
           }
         }
       }
 
       // 4. Bottom PS5 Control Center Pills (expanded tall cards when app has no previews!)
-      Box(modifier = Modifier.graphicsLayer {}) {
-        quickInputsSlot(
-          {
-            if (hasPreviews) focusPreviewArea()
-            else focusDockByAppId()
-          },
-          !hasPreviews,
-        )
-      }
+      quickInputsSlot(
+        {
+          if (hasPreviews) focusPreviewArea()
+          else focusDockByAppId()
+        },
+        !hasPreviews,
+      )
     }
   }
 }
@@ -4069,11 +4070,6 @@ private fun PlayStatoonAppIconTile(
   var longPressTriggered by remember { mutableStateOf(false) }
   var sawSelectDown by remember { mutableStateOf(false) }
 
-  val focusProgress = animateFloatAsState(
-    targetValue = if (active) 1f else 0f,
-    animationSpec = snap(),
-    label = "ps_icon_halo",
-  )
   val tileShape = remember { RoundedCornerShape(14.dp) }
 
   Column(
@@ -4084,7 +4080,7 @@ private fun PlayStatoonAppIconTile(
       modifier =
         Modifier.size(iconSize)
           .graphicsLayer {
-            val s = 1f + 0.18f * focusProgress.value
+            val s = if (active) 1.18f else 1f
             scaleX = s
             scaleY = s
           }
@@ -4156,7 +4152,7 @@ private fun PlayStatoonAppIconTile(
     ) {
       SquareAppIconArtwork(app = app, cornerRadius = 14.dp, modifier = Modifier.fillMaxSize())
       FocusHighlightOverlay(
-        focusProgressState = focusProgress,
+        isFocused = active,
         cornerRadius = 14.dp,
         accentColor = Color(0xFFDBEAFE),
         borderColor = Color.White,
@@ -4192,11 +4188,6 @@ private fun PlayStatoonPreviewCard(
 ) {
   var isFocused by remember { mutableStateOf(false) }
   val active = isFocused
-  val focusProgress = animateFloatAsState(
-    targetValue = if (active) 1f else 0f,
-    animationSpec = snap(),
-    label = "ps_card_focus",
-  )
   val shape = remember { RoundedCornerShape(14.dp) }
   val cardHeight = if (isCompact) 96.dp else 132.dp
   val scrim = remember {
@@ -4213,7 +4204,7 @@ private fun PlayStatoonPreviewCard(
         .height(cardHeight)
         .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
-          val s = 1f + 0.045f * focusProgress.value
+          val s = if (active) 1.045f else 1f
           scaleX = s
           scaleY = s
         }
@@ -4259,7 +4250,7 @@ private fun PlayStatoonPreviewCard(
       )
     }
     FocusHighlightOverlay(
-      focusProgressState = focusProgress,
+      isFocused = active,
       cornerRadius = 14.dp,
       accentColor = Color(0xFFDBEAFE),
       borderColor = Color.White,

@@ -3,10 +3,6 @@ package com.example.ui.components
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -85,7 +81,6 @@ import kotlinx.coroutines.launch
 private val AppCardShape = RoundedCornerShape(14.dp)
 private val AppArtShape = RoundedCornerShape(10.dp)
 private val MacOsAppCardShape = RoundedCornerShape(20.dp)
-private val StaticFullFocusState = androidx.compose.runtime.mutableFloatStateOf(1f)
 
 internal fun computeTargetSlotWhenMovingDownToNextPage(
   colIndex: Int,
@@ -144,67 +139,63 @@ fun AppsLibraryScreen(
       currentPage = (totalPages - 1).coerceAtLeast(0)
     }
 
-    // Use a monotonic tick so clearing pendingFocusIndex NEVER cancels the active focus handoff coroutine
-    var pendingFocusIndex by remember { mutableIntStateOf(-1) }
-    var pageTransitionTick by remember { mutableIntStateOf(0) }
     var initialFocusDone by remember { mutableStateOf(false) }
-
-    // Transient focus bridge prevents Compose from evicting focus to AeroTopBar while pages swap
-    val gridBridgeFocusRequester = remember { FocusRequester() }
-    var allowGridBridgeFocus by remember { mutableStateOf(false) }
-
-    // Fixed per-slot FocusRequesters stay mounted across page flips for instant block redraw
-    val pageRequesters = remember(pageSize) { List(pageSize) { FocusRequester() } }
 
     val latestPages by rememberUpdatedState(pages)
     val latestPage by rememberUpdatedState(currentPage)
     val latestTotalPages by rememberUpdatedState(totalPages)
-    val latestPageRequesters by rememberUpdatedState(pageRequesters)
-
-    LaunchedEffect(isMacOs, apps.isNotEmpty()) {
-      if (!isMacOs && apps.isNotEmpty() && !initialFocusDone) {
-        initialFocusDone = true
-        withFrameNanos {}
-        runCatching { latestPageRequesters[0].requestFocus() }
-      }
-    }
-
-    LaunchedEffect(pageTransitionTick) {
-      if (pageTransitionTick > 0 && pendingFocusIndex >= 0) {
-        val requestedSlot = pendingFocusIndex
-        pendingFocusIndex = -1
-        // Wait for the new page composition & layout pass to attach all FocusRequesters
-        withFrameNanos {}
-        val currentList = latestPages.getOrElse(latestPage) { emptyList() }
-        if (currentList.isNotEmpty()) {
-          val targetIdx = requestedSlot.coerceIn(0, currentList.lastIndex)
-          val focused = runCatching { latestPageRequesters[targetIdx].requestFocus() }.isSuccess
-          if (!focused) {
-            withFrameNanos {}
-            runCatching { latestPageRequesters[targetIdx].requestFocus() }
-          }
-        }
-        allowGridBridgeFocus = false
-      } else if (allowGridBridgeFocus) {
-        allowGridBridgeFocus = false
-      }
-    }
-
     val coroutineScope = rememberCoroutineScope()
-    var isPageRedraw by remember { mutableStateOf(false) }
+
+    val pageApps = pages.getOrElse(currentPage) { emptyList() }
+    val rowChunks = remember(pageApps, columns) { pageApps.chunked(columns) }
+
+    // Single-index cursor state for BOTH MacOS Launchpad and Standard grids (zero 18-node FocusOwner search!)
+    var macSelectedSlot by remember { mutableIntStateOf(0) }
+    var macGridFocused by remember { mutableStateOf(false) }
+    var macSawSelectDown by remember { mutableStateOf(false) }
+    var macLongPressTriggered by remember { mutableStateOf(false) }
+    var macLongPressJob by remember { mutableStateOf<Job?>(null) }
+    val macGridFocusRequester = remember { FocusRequester() }
+
+    var gridSelectedSlot by remember { mutableIntStateOf(0) }
+    var gridFocused by remember { mutableStateOf(false) }
+    var gridSawSelectDown by remember { mutableStateOf(false) }
+    var gridLongPressTriggered by remember { mutableStateOf(false) }
+    var gridLongPressJob by remember { mutableStateOf<Job?>(null) }
+    val gridFocusRequester = remember { FocusRequester() }
+
+    val latestOnAppClick by rememberUpdatedState(onAppClick)
+    val latestOnOpenAppMenu by rememberUpdatedState(onOpenAppMenu)
+
+    if (pageApps.isNotEmpty() && macSelectedSlot > pageApps.lastIndex) {
+      macSelectedSlot = pageApps.lastIndex
+    }
+    if (pageApps.isNotEmpty() && gridSelectedSlot > pageApps.lastIndex) {
+      gridSelectedSlot = pageApps.lastIndex
+    }
 
     fun switchPage(targetPage: Int, targetSlotInPage: Int) {
       val clampedPage = targetPage.coerceIn(0, totalPages - 1)
-      if (clampedPage == currentPage) return
-      // Hold focus on the transient bridge BEFORE swapping the page so FocusOwner never flashes row 0
-      isPageRedraw = true
-      allowGridBridgeFocus = true
-      pendingFocusIndex = targetSlotInPage
-      coroutineScope.launch {
-        withFrameNanos {}
-        runCatching { gridBridgeFocusRequester.requestFocus() }
+      val targetList = pages.getOrElse(clampedPage) { emptyList() }
+      val clampedSlot = if (targetList.isEmpty()) 0 else targetSlotInPage.coerceIn(0, targetList.lastIndex)
+      macSelectedSlot = clampedSlot
+      gridSelectedSlot = clampedSlot
+      if (clampedPage != currentPage) {
         currentPage = clampedPage
-        pageTransitionTick++
+      }
+    }
+
+    LaunchedEffect(isMacOs, apps.isNotEmpty()) {
+      if (apps.isNotEmpty() && !initialFocusDone) {
+        initialFocusDone = true
+        withFrameNanos {}
+        val requester = if (isMacOs) macGridFocusRequester else gridFocusRequester
+        runCatching { requester.requestFocus() }
+        delay(60L)
+        val alreadyFocused = if (isMacOs) macGridFocused else gridFocused
+        if (!alreadyFocused) {
+          runCatching { requester.requestFocus() }
+        }
       }
     }
 
@@ -215,72 +206,6 @@ fun AppsLibraryScreen(
     val verticalPad = 12.dp
     val availableGridHeight = (maxHeight - headerHeight - footerHeight - verticalPad).coerceAtLeast(220.dp)
     val cardHeight = ((availableGridHeight - rowSpacing * (rows - 1)) / rows).coerceAtLeast(72.dp)
-
-    var isFastScrolling by remember { mutableStateOf(false) }
-    var fastScrollResetJob by remember { mutableStateOf<Job?>(null) }
-    var lastStepTimeMs by remember { mutableStateOf(0L) }
-
-    fun markRepeatActivity(isRepeat: Boolean) {
-      if (isMacOs) return
-      val nowMs = SystemClock.uptimeMillis()
-      val isRapidTap = (nowMs - lastStepTimeMs) in 1L..280L
-      lastStepTimeMs = nowMs
-      if (isRepeat || isRapidTap) {
-        if (!isFastScrolling) {
-          isFastScrolling = true
-        }
-        fastScrollResetJob?.cancel()
-        fastScrollResetJob =
-          coroutineScope.launch {
-            delay(180L)
-            isFastScrolling = false
-          }
-      } else {
-        fastScrollResetJob?.cancel()
-        if (isFastScrolling) {
-          isFastScrolling = false
-        }
-      }
-    }
-
-    LaunchedEffect(pageTransitionTick) {
-      if (pageTransitionTick > 0) {
-        isPageRedraw = true
-        withFrameNanos {}
-        withFrameNanos {}
-        isPageRedraw = false
-      }
-    }
-
-    val pageApps = pages.getOrElse(currentPage) { emptyList() }
-    val rowChunks = remember(pageApps, columns) { pageApps.chunked(columns) }
-    val snapFocus = isMacOs || isFastScrolling || isPageRedraw
-
-    // Single-index MacOS Launchpad state (zero 18-node FocusOwner search on key hold!)
-    var macSelectedSlot by remember { mutableIntStateOf(0) }
-    var macGridFocused by remember { mutableStateOf(false) }
-    var macSawSelectDown by remember { mutableStateOf(false) }
-    var macLongPressTriggered by remember { mutableStateOf(false) }
-    var macLongPressJob by remember { mutableStateOf<Job?>(null) }
-    val macGridFocusRequester = remember { FocusRequester() }
-    val latestOnAppClick by rememberUpdatedState(onAppClick)
-    val latestOnOpenAppMenu by rememberUpdatedState(onOpenAppMenu)
-
-    if (pageApps.isNotEmpty() && macSelectedSlot > pageApps.lastIndex) {
-      macSelectedSlot = pageApps.lastIndex
-    }
-
-    LaunchedEffect(isMacOs, apps.isNotEmpty()) {
-      if (isMacOs && apps.isNotEmpty() && !initialFocusDone) {
-        initialFocusDone = true
-        withFrameNanos {}
-        runCatching { macGridFocusRequester.requestFocus() }
-        delay(60L)
-        if (!macGridFocused) {
-          runCatching { macGridFocusRequester.requestFocus() }
-        }
-      }
-    }
 
     Column(modifier = Modifier.fillMaxSize()) {
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -293,32 +218,6 @@ fun AppsLibraryScreen(
           val cellStepYPx = with(density) { (cardHeight + rowSpacing).toPx() }
           val selRow = (macSelectedSlot / columns).coerceIn(0, rows - 1)
           val selCol = (macSelectedSlot % columns).coerceIn(0, columns - 1)
-          var snapMacPillNextFrame by remember { mutableStateOf(false) }
-          var lastMacPage by remember { mutableIntStateOf(currentPage) }
-          val isMacPageFlipFrame = lastMacPage != currentPage
-          if (isMacPageFlipFrame) {
-            snapMacPillNextFrame = true
-            lastMacPage = currentPage
-          }
-          LaunchedEffect(currentPage, snapMacPillNextFrame) {
-            if (snapMacPillNextFrame) {
-              withFrameNanos {}
-              snapMacPillNextFrame = false
-            }
-          }
-          val macAnimSpec = snap<Float>()
-          val macPillXState =
-            animateFloatAsState(
-              targetValue = selCol.toFloat(),
-              animationSpec = macAnimSpec,
-              label = "mac_lp_pill_x",
-            )
-          val macPillYState =
-            animateFloatAsState(
-              targetValue = selRow.toFloat(),
-              animationSpec = macAnimSpec,
-              label = "mac_lp_pill_y",
-            )
 
           Box(
             modifier =
@@ -410,7 +309,6 @@ fun AppsLibraryScreen(
                             macSelectedSlot = cur - columns
                           } else if (activePage > 0) {
                             val prevList = activePages.getOrElse(activePage - 1) { emptyList() }
-                            snapMacPillNextFrame = true
                             macSelectedSlot =
                               computeTargetSlotWhenMovingUpToPreviousPage(
                                 colIndex = curCol,
@@ -429,7 +327,6 @@ fun AppsLibraryScreen(
                             macSelectedSlot = below
                           } else if (activePage < activeTotal - 1) {
                             val nextList = activePages.getOrElse(activePage + 1) { emptyList() }
-                            snapMacPillNextFrame = true
                             macSelectedSlot =
                               computeTargetSlotWhenMovingDownToNextPage(
                                 colIndex = curCol,
@@ -452,8 +349,8 @@ fun AppsLibraryScreen(
                 modifier =
                   Modifier.size(width = cellWidth, height = cardHeight)
                     .graphicsLayer {
-                      translationX = macPillXState.value * cellStepXPx
-                      translationY = macPillYState.value * cellStepYPx
+                      translationX = selCol * cellStepXPx
+                      translationY = selRow * cellStepYPx
                     }
                     .background(Color(0xFFEEF2F7), MacOsAppCardShape)
               )
@@ -502,20 +399,129 @@ fun AppsLibraryScreen(
             }
           }
         } else {
-          // Transient 1dp bridge node active ONLY during page transitions so focus never escapes to top bar
-          Box(
-            modifier =
-              Modifier.size(1.dp)
-                .focusProperties { canFocus = allowGridBridgeFocus }
-                .focusRequester(gridBridgeFocusRequester)
-                .focusable()
-          )
-
           Column(
             modifier =
               Modifier.fillMaxSize()
                 .padding(horizontal = 6.dp, vertical = 6.dp)
-                .focusGroup()
+                .focusRequester(gridFocusRequester)
+                .onFocusChanged {
+                  gridFocused = it.isFocused
+                  if (!it.isFocused) {
+                    gridLongPressJob?.cancel()
+                    gridSawSelectDown = false
+                    gridLongPressTriggered = false
+                  }
+                }
+                .focusable()
+                .onPreviewKeyEvent { keyEvent ->
+                  val activePage = latestPage
+                  val activePages = latestPages
+                  val activeApps = activePages.getOrElse(activePage) { emptyList() }
+                  if (activeApps.isEmpty()) return@onPreviewKeyEvent false
+                  val activeTotal = latestTotalPages
+                  val k = keyEvent.key
+                  val isSelect =
+                    k == Key.DirectionCenter ||
+                      k == Key.Enter ||
+                      k == Key.NumPadEnter ||
+                      keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
+
+                  when {
+                    isSelect && keyEvent.type == KeyEventType.KeyDown -> {
+                      val item = activeApps.getOrNull(gridSelectedSlot.coerceIn(0, activeApps.lastIndex))
+                      if (item != null) {
+                        if (!gridSawSelectDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                          gridSawSelectDown = true
+                          gridLongPressTriggered = false
+                          gridLongPressJob?.cancel()
+                          gridLongPressJob =
+                            coroutineScope.launch {
+                              delay(480L)
+                              if (!gridLongPressTriggered) {
+                                gridLongPressTriggered = true
+                                latestOnOpenAppMenu(item)
+                              }
+                            }
+                        } else if (keyEvent.nativeKeyEvent.repeatCount >= 4 && !gridLongPressTriggered) {
+                          gridLongPressJob?.cancel()
+                          gridLongPressTriggered = true
+                          latestOnOpenAppMenu(item)
+                        }
+                      }
+                      true
+                    }
+                    isSelect && keyEvent.type == KeyEventType.KeyUp -> {
+                      gridLongPressJob?.cancel()
+                      val wasDown = gridSawSelectDown
+                      gridSawSelectDown = false
+                      val item = activeApps.getOrNull(gridSelectedSlot.coerceIn(0, activeApps.lastIndex))
+                      if (gridLongPressTriggered) {
+                        gridLongPressTriggered = false
+                      } else if (wasDown && item != null) {
+                        latestOnAppClick(item)
+                      }
+                      true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown &&
+                      keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU -> {
+                      activeApps.getOrNull(gridSelectedSlot.coerceIn(0, activeApps.lastIndex))?.let {
+                        latestOnOpenAppMenu(it)
+                      }
+                      true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown -> {
+                      val cur = gridSelectedSlot.coerceIn(0, activeApps.lastIndex)
+                      val curRow = cur / columns
+                      val curCol = cur % columns
+                      when (k) {
+                        Key.DirectionLeft -> {
+                          if (curCol > 0) gridSelectedSlot = cur - 1
+                          true
+                        }
+                        Key.DirectionRight -> {
+                          if (curCol < columns - 1 && cur + 1 < activeApps.size) {
+                            gridSelectedSlot = cur + 1
+                          }
+                          true
+                        }
+                        Key.DirectionUp -> {
+                          if (curRow > 0) {
+                            gridSelectedSlot = cur - columns
+                          } else if (activePage > 0) {
+                            val prevList = activePages.getOrElse(activePage - 1) { emptyList() }
+                            gridSelectedSlot =
+                              computeTargetSlotWhenMovingUpToPreviousPage(
+                                colIndex = curCol,
+                                columns = columns,
+                                prevPageSize = prevList.size,
+                              )
+                            currentPage = activePage - 1
+                          } else {
+                            runCatching { homeTabFocusRequester.requestFocus() }
+                          }
+                          true
+                        }
+                        Key.DirectionDown -> {
+                          val below = cur + columns
+                          if (below < activeApps.size) {
+                            gridSelectedSlot = below
+                          } else if (activePage < activeTotal - 1) {
+                            val nextList = activePages.getOrElse(activePage + 1) { emptyList() }
+                            gridSelectedSlot =
+                              computeTargetSlotWhenMovingDownToNextPage(
+                                colIndex = curCol,
+                                nextPageSize = nextList.size,
+                              )
+                            currentPage = activePage + 1
+                          }
+                          true
+                        }
+                        else -> false
+                      }
+                    }
+                    else -> false
+                  }
+                }
                 .testTag("apps_library_grid"),
             verticalArrangement = Arrangement.spacedBy(rowSpacing),
           ) {
@@ -530,110 +536,27 @@ fun AppsLibraryScreen(
                   val item = rowItems.getOrNull(colIndex)
                   val slotIndex = rowIndex * columns + colIndex
                   if (item != null) {
-                    val aboveSlotIndex = (rowIndex - 1) * columns + colIndex
-                    val belowSlotIndex = (rowIndex + 1) * columns + colIndex
-
-                    val cardOnOpen = remember(item.id, onAppClick) { { onAppClick(item) } }
-                    val cardOnLongPress = remember(item.id, onOpenAppMenu) { { onOpenAppMenu(item) } }
+                    val cardOnOpen =
+                      remember(item.id, slotIndex) {
+                        {
+                          gridSelectedSlot = slotIndex
+                          latestOnAppClick(item)
+                        }
+                      }
+                    val cardOnLongPress =
+                      remember(item.id, slotIndex) {
+                        {
+                          gridSelectedSlot = slotIndex
+                          latestOnOpenAppMenu(item)
+                        }
+                      }
 
                     AppLibraryCard(
                       app = item,
-                      slotIndex = slotIndex,
-                      instantFocus = snapFocus,
-                      suppressFocusVisual = allowGridBridgeFocus || isPageRedraw,
+                      selected = gridFocused && gridSelectedSlot == slotIndex,
                       onOpen = cardOnOpen,
                       onLongPressMenu = cardOnLongPress,
-                      modifier =
-                        Modifier.weight(1f)
-                          .height(cardHeight)
-                          .focusRequester(pageRequesters[slotIndex])
-                          .focusProperties {
-                            up =
-                              when {
-                                rowIndex > 0 -> pageRequesters[aboveSlotIndex]
-                                latestPage == 0 -> homeTabFocusRequester
-                                else -> FocusRequester.Cancel
-                              }
-                            down =
-                              if (belowSlotIndex < (latestPages.getOrElse(latestPage) { emptyList() }).size) {
-                                pageRequesters[belowSlotIndex]
-                              } else {
-                                FocusRequester.Cancel
-                              }
-                          }
-                          .onPreviewKeyEvent { keyEvent ->
-                            val k = keyEvent.key
-                            val isDirectional =
-                              k == Key.DirectionLeft ||
-                                k == Key.DirectionRight ||
-                                k == Key.DirectionUp ||
-                                k == Key.DirectionDown
-                            if (isDirectional && keyEvent.type == KeyEventType.KeyUp) {
-                              if (isFastScrolling) {
-                                fastScrollResetJob?.cancel()
-                                fastScrollResetJob =
-                                  coroutineScope.launch {
-                                    delay(180L)
-                                    isFastScrolling = false
-                                  }
-                              }
-                              return@onPreviewKeyEvent false
-                            }
-                            if (keyEvent.type == KeyEventType.KeyDown) {
-                              if (isDirectional) {
-                                markRepeatActivity(keyEvent.nativeKeyEvent.repeatCount > 0)
-                              }
-                              val activePage = latestPage
-                              val activePages = latestPages
-                              val activePageApps = activePages.getOrElse(activePage) { emptyList() }
-                              val activeTotalPages = latestTotalPages
-                              val isBottomInCol = belowSlotIndex >= activePageApps.size
-                              when (k) {
-                                Key.DirectionUp -> {
-                                  if (rowIndex == 0) {
-                                    if (activePage > 0) {
-                                      val prevList = activePages.getOrElse(activePage - 1) { emptyList() }
-                                      val targetSlot =
-                                        computeTargetSlotWhenMovingUpToPreviousPage(
-                                          colIndex = colIndex,
-                                          columns = columns,
-                                          prevPageSize = prevList.size,
-                                        )
-                                      switchPage(activePage - 1, targetSlot)
-                                    } else {
-                                      runCatching { homeTabFocusRequester.requestFocus() }
-                                    }
-                                    true
-                                  } else {
-                                    false
-                                  }
-                                }
-                                Key.DirectionDown -> {
-                                  if (isBottomInCol) {
-                                    if (activePage < activeTotalPages - 1) {
-                                      val nextList = activePages.getOrElse(activePage + 1) { emptyList() }
-                                      val targetSlot =
-                                        computeTargetSlotWhenMovingDownToNextPage(
-                                          colIndex = colIndex,
-                                          nextPageSize = nextList.size,
-                                        )
-                                      switchPage(activePage + 1, targetSlot)
-                                    }
-                                    // Always consume on bottom row so focus never jumps sideways on last page
-                                    true
-                                  } else {
-                                    false
-                                  }
-                                }
-                                Key.DirectionLeft -> colIndex == 0
-                                Key.DirectionRight ->
-                                  colIndex == columns - 1 || slotIndex == activePageApps.lastIndex
-                                else -> false
-                              }
-                            } else {
-                              false
-                            }
-                          },
+                      modifier = Modifier.weight(1f).height(cardHeight),
                     )
                   } else {
                     Spacer(modifier = Modifier.weight(1f))
@@ -740,23 +663,15 @@ private fun PageNavChip(
 @Composable
 private fun AppLibraryCard(
   app: AppItem,
-  slotIndex: Int,
-  instantFocus: Boolean,
-  suppressFocusVisual: Boolean = false,
+  selected: Boolean,
   onOpen: () -> Unit,
   onLongPressMenu: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
-  var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
-  val coroutineScope = rememberCoroutineScope()
-  var longPressJob by remember { mutableStateOf<Job?>(null) }
-  var longPressTriggered by remember { mutableStateOf(false) }
-  var sawSelectKeyDown by remember { mutableStateOf(false) }
   val latestOnOpen by rememberUpdatedState(onOpen)
   val latestOnLongPressMenu by rememberUpdatedState(onLongPressMenu)
-  val active = (isFocused || isHovered) && !suppressFocusVisual
+  val active = selected
   val layoutTheme = com.example.ui.theme.LocalViturLayoutTheme.current
   val isMacOs = layoutTheme.isMacOsStyle
   val glassBg = colors.surfaceGlass
@@ -785,62 +700,7 @@ private fun AppLibraryCard(
               )
           }
         )
-        .onFocusChanged {
-          isFocused = it.isFocused
-          if (!it.isFocused) {
-            longPressJob?.cancel()
-            longPressTriggered = false
-            sawSelectKeyDown = false
-          }
-        }
-        .onPreviewKeyEvent { keyEvent ->
-          val key = keyEvent.key
-          val isSelectKey =
-            key == Key.DirectionCenter ||
-              key == Key.Enter ||
-              key == Key.NumPadEnter ||
-              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER
-          when {
-            isSelectKey && keyEvent.type == KeyEventType.KeyDown -> {
-              if (!sawSelectKeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                sawSelectKeyDown = true
-                longPressTriggered = false
-                longPressJob?.cancel()
-                longPressJob =
-                  coroutineScope.launch {
-                    delay(480L)
-                    if (!longPressTriggered) {
-                      longPressTriggered = true
-                      latestOnLongPressMenu()
-                    }
-                  }
-              } else if (keyEvent.nativeKeyEvent.repeatCount >= 4 && !longPressTriggered) {
-                longPressJob?.cancel()
-                longPressTriggered = true
-                latestOnLongPressMenu()
-              }
-              true
-            }
-            isSelectKey && keyEvent.type == KeyEventType.KeyUp -> {
-              longPressJob?.cancel()
-              val wasDown = sawSelectKeyDown
-              sawSelectKeyDown = false
-              if (longPressTriggered) {
-                longPressTriggered = false
-              } else if (wasDown) {
-                latestOnOpen()
-              }
-              true
-            }
-            keyEvent.type == KeyEventType.KeyDown &&
-              keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU -> {
-              longPressJob?.cancel()
-              latestOnLongPressMenu()
-              true
-            }
-            else -> false
-          }
-        }
+        .focusProperties { canFocus = false }
         .combinedClickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
@@ -903,7 +763,7 @@ private fun AppLibraryCard(
       val themeCardCorner = layoutTheme.cardCornerRadius
       val themeCardSmallCorner = if (layoutTheme.asymmetricShapes) 6.dp else themeCardCorner
 
-      if (active) {
+      if (active && LocalNewYearMode.current) {
         NewYearSnowCap(
           cornerRadius = themeCardCorner,
           seed = app.id.hashCode(),
@@ -912,17 +772,15 @@ private fun AppLibraryCard(
         )
       }
 
-      if (active) {
-        FocusHighlightOverlay(
-          focusProgressState = StaticFullFocusState,
-          cornerRadius = themeCardCorner,
-          smallCornerRadius = themeCardSmallCorner,
-          accentColor = glowAccent,
-          borderColor = focusBorder,
-          borderWidth = layoutTheme.focusBorderWidth,
-          focusFillColor = glassStrongBg.copy(alpha = 0.28f),
-        )
-      }
+      FocusHighlightOverlay(
+        isFocused = active,
+        cornerRadius = themeCardCorner,
+        smallCornerRadius = themeCardSmallCorner,
+        accentColor = glowAccent,
+        borderColor = focusBorder,
+        borderWidth = layoutTheme.focusBorderWidth,
+        focusFillColor = glassStrongBg.copy(alpha = 0.28f),
+      )
     }
   }
 }
