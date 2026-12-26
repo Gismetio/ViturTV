@@ -415,13 +415,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       }
     }
 
+  private var lastSyncedNightDimPercent: Int? = null
+
   private val settingsFlow =
     prefsRepo.settingsFlow
       .onEach { settings ->
         RemoteKeyAccessibilityService.cachedBindings = settings.remoteButtonBindings
-        val persistedBrightness =
-          NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - settings.nightDimPercent.coerceIn(0, 80)
-        RemoteKeyAccessibilityService.applyBrightnessFromApp(persistedBrightness)
+        val dim = settings.nightDimPercent.coerceIn(0, 80)
+        if (lastSyncedNightDimPercent != dim) {
+          lastSyncedNightDimPercent = dim
+          val persistedBrightness = NightBrightnessDefaults.MAX_BRIGHTNESS_PERCENT - dim
+          RemoteKeyAccessibilityService.applyBrightnessFromSettingsSync(persistedBrightness)
+        }
       }
       .stateIn(
         viewModelScope,

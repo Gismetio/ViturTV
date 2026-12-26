@@ -8,6 +8,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -47,6 +48,8 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   private var consumedKeyUpScanCode: Int? = null
   private var brightnessOverlay: GlobalBrightnessOverlayController? = null
   private var saveBrightnessJob: Job? = null
+  @Volatile private var lastUserAdjustUptimeMs: Long = 0L
+  private val prefsRepo by lazy { LauncherPreferencesRepository(applicationContext) }
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -61,6 +64,7 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
       GlobalBrightnessOverlayController(
         serviceContext = this,
         onBrightnessChanged = { newPercent ->
+          lastUserAdjustUptimeMs = SystemClock.uptimeMillis()
           _globalBrightnessPercent.value = newPercent
           schedulePersistBrightness(newPercent)
         },
@@ -95,9 +99,9 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
     saveBrightnessJob?.cancel()
     saveBrightnessJob =
       serviceScope.launch {
-        delay(240L)
+        delay(450L)
         runCatching {
-          LauncherPreferencesRepository(applicationContext).updateNightDimPercent(dimPercent)
+          prefsRepo.updateNightDimPercent(dimPercent)
         }
       }
   }
@@ -364,8 +368,29 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
 
     fun applyBrightnessFromApp(percent: Int) {
       val clamped = NightBrightnessDefaults.clampBrightnessPercent(percent)
+      activeInstance?.lastUserAdjustUptimeMs = SystemClock.uptimeMillis()
       _globalBrightnessPercent.value = clamped
       activeInstance?.brightnessOverlay?.applyBrightness(clamped, notifyListener = false)
+    }
+
+    /**
+     * Passive sync from DataStore emissions. Never overrides the live global HUD or an
+     * in-flight debounced save, preventing the slider from bouncing back (e.g. 50% -> 40% -> 50% -> 40%).
+     */
+    fun applyBrightnessFromSettingsSync(percent: Int) {
+      val service = activeInstance ?: run {
+        _globalBrightnessPercent.value = NightBrightnessDefaults.clampBrightnessPercent(percent)
+        return
+      }
+      val overlay = service.brightnessOverlay
+      if (overlay?.isHudVisible == true) return
+      if (service.saveBrightnessJob?.isActive == true) return
+      val lastAdjust = service.lastUserAdjustUptimeMs
+      if (lastAdjust > 0L && SystemClock.uptimeMillis() - lastAdjust < 1_500L) return
+      val clamped = NightBrightnessDefaults.clampBrightnessPercent(percent)
+      if (_globalBrightnessPercent.value == clamped) return
+      _globalBrightnessPercent.value = clamped
+      overlay?.applyBrightness(clamped, notifyListener = false)
     }
 
     fun requestOpenOrCycleBrightness(): Boolean {

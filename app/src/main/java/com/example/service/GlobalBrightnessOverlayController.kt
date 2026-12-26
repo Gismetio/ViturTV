@@ -112,6 +112,11 @@ class GlobalBrightnessOverlayController(
       return true
     }
     if (windowManager == null) return false
+    // Ensure the dim scrim window is attached BENEATH the HUD window BEFORE adding the HUD,
+    // so stepping 100% -> 90% never has to remove/re-add the HUD (eliminates flicker/blink).
+    if (!isHudVisible) {
+      ensureDimWindowAttached(currentBrightnessPercent)
+    }
     if (hudView == null) {
       hudView = buildHudView()
     }
@@ -155,6 +160,13 @@ class GlobalBrightnessOverlayController(
         runCatching { windowManager?.removeViewImmediate(view) }
       }
       isHudVisible = false
+      // When brightness is at 100%, remove the dim window as well so zero overlay windows stay active.
+      if (NightBrightnessDefaults.dimPercentForBrightness(currentBrightnessPercent) <= 0) {
+        dimView?.let { existing ->
+          runCatching { windowManager?.removeViewImmediate(existing) }
+        }
+        dimView = null
+      }
     }
   }
 
@@ -178,26 +190,24 @@ class GlobalBrightnessOverlayController(
     mainHandler.postDelayed(autoHideRunnable, AUTO_HIDE_DELAY_MS)
   }
 
-  private fun updateDimWindow(brightnessPercent: Int) {
+  private fun ensureDimWindowAttached(brightnessPercent: Int) {
     val wm = windowManager ?: return
     val dimPercent = NightBrightnessDefaults.dimPercentForBrightness(brightnessPercent)
-    if (dimPercent <= 0) {
-      dimView?.let { existing ->
-        runCatching { wm.removeViewImmediate(existing) }
-      }
-      dimView = null
-      return
-    }
     val alpha = (dimPercent / 100f).coerceIn(0f, 0.80f)
+    val targetVisibility = if (dimPercent > 0) View.VISIBLE else View.GONE
     val existing = dimView
     if (existing != null) {
       existing.alpha = alpha
+      if (existing.visibility != targetVisibility) {
+        existing.visibility = targetVisibility
+      }
       return
     }
     val scrim =
       View(serviceContext).apply {
         setBackgroundColor(Color.BLACK)
         this.alpha = alpha
+        visibility = targetVisibility
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
       }
     val params =
@@ -225,18 +235,39 @@ class GlobalBrightnessOverlayController(
         .isSuccess
     if (added) {
       dimView = scrim
-      // Keep HUD stacked above the dim scrim whenever dimming turns on while HUD is open
-      if (isHudVisible) {
-        val hud = hudView
-        if (hud != null) {
-          runCatching {
-            wm.removeViewImmediate(hud)
-            isHudVisible = false
-          }
-          showHud()
-        }
-      }
     }
+  }
+
+  private fun updateDimWindow(brightnessPercent: Int) {
+    val wm = windowManager ?: return
+    val dimPercent = NightBrightnessDefaults.dimPercentForBrightness(brightnessPercent)
+    if (dimPercent <= 0) {
+      if (isHudVisible) {
+        // Keep the dim window anchored beneath the HUD until hideHud() so stepping back up/down never blinks.
+        dimView?.let { existing ->
+          existing.alpha = 0f
+          if (existing.visibility != View.GONE) {
+            existing.visibility = View.GONE
+          }
+        }
+      } else {
+        dimView?.let { existing ->
+          runCatching { wm.removeViewImmediate(existing) }
+        }
+        dimView = null
+      }
+      return
+    }
+    val alpha = (dimPercent / 100f).coerceIn(0f, 0.80f)
+    val existing = dimView
+    if (existing != null) {
+      existing.alpha = alpha
+      if (existing.visibility != View.VISIBLE) {
+        existing.visibility = View.VISIBLE
+      }
+      return
+    }
+    ensureDimWindowAttached(brightnessPercent)
   }
 
   private fun buildHudView(): View {

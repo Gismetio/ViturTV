@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Refresh
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CameraCheckStatus
 import com.example.data.CameraStatusItem
 import com.example.data.DiagnosticsState
@@ -425,6 +427,104 @@ fun NetworkDiagnosticsDialog(
                   cardColor = cardColor,
                   borderColor = borderColor,
                 )
+              }
+            }
+          }
+        }
+
+        // Carousel covers diagnostics section
+        val coverStats by CoverLoadDiagnostics.snapshot.collectAsStateWithLifecycle()
+        if (coverStats.loadedCount > 0 || coverStats.failedCount > 0) {
+          HorizontalDivider(color = borderColor.copy(alpha = 0.6f))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.BrokenImage,
+                contentDescription = "Обложки карусели",
+                tint = if (coverStats.failedCount > 0) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Обложки карусели",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+            Text(
+              text = "Загружено: ${coverStats.loadedCount} • Ошибок: ${coverStats.failedCount}",
+              color = colors.textSecondary,
+              style = MaterialTheme.typography.labelMedium,
+            )
+          }
+          if (coverStats.recentFailures.isEmpty()) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = cardColor,
+              border = BorderStroke(1.dp, borderColor),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "Все загруженные обложки открылись без ошибок.",
+                color = Color(0xFF4ADE80),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+              )
+            }
+          } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              coverStats.recentFailures.take(8).forEach { fail ->
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = cardColor,
+                  border = BorderStroke(1.dp, borderColor.copy(alpha = 0.7f)),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = fail.title,
+                        color = colors.textPrimary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        text = fail.host,
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                    Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = Color(0xFFF87171).copy(alpha = 0.16f),
+                      modifier = Modifier.padding(start = 8.dp),
+                    ) {
+                      Text(
+                        text = fail.reason,
+                        color = Color(0xFFFCA5A5),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                      )
+                    }
+                  }
+                }
               }
             }
           }

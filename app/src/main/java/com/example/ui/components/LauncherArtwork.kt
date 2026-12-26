@@ -75,13 +75,30 @@ import com.example.model.AppItem
 import com.example.model.PreviewArtKind
 import com.example.model.PreviewItem
 import com.example.ui.theme.ViturTheme
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
+import coil.network.HttpException
+import coil.request.ErrorResult
+import coil.request.SuccessResult
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
   val trimmed = rawUrl?.trim().orEmpty()
@@ -116,8 +133,134 @@ internal fun normalizePreviewImageUrl(rawUrl: String?): String? {
   return withScheme
 }
 
+internal data class CoverLoadFailureRecord(
+  val url: String,
+  val host: String,
+  val title: String,
+  val reason: String,
+)
+
+internal data class CoverDiagnosticsSnapshot(
+  val loadedCount: Int = 0,
+  val failedCount: Int = 0,
+  val recentFailures: List<CoverLoadFailureRecord> = emptyList(),
+)
+
+internal data class PreviewBitmapLoadResult(
+  val bitmap: ImageBitmap?,
+  val failureReason: String? = null,
+)
+
+/**
+ * Lightweight in-memory tracker for carousel cover loading results so NetworkDiagnosticsDialog
+ * and failed placeholder cards can report exact failure reasons (HTTP 403/404, SSL, timeout, format, content://).
+ */
+internal object CoverLoadDiagnostics {
+  private const val MAX_FAILURE_RECORDS = 16
+  private val lock = Any()
+  private val successUrls = LinkedHashSet<String>()
+  private val failuresByUrl = LinkedHashMap<String, CoverLoadFailureRecord>()
+
+  private val _snapshot = MutableStateFlow(CoverDiagnosticsSnapshot())
+  val snapshot: StateFlow<CoverDiagnosticsSnapshot> = _snapshot.asStateFlow()
+
+  private fun extractHost(url: String): String {
+    if (url.startsWith("content://", ignoreCase = true)) {
+      return runCatching { Uri.parse(url).authority ?: "content://" }.getOrDefault("content://")
+    }
+    return runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+      .ifBlank { url.take(28) }
+  }
+
+  private fun publishLocked() {
+    _snapshot.value =
+      CoverDiagnosticsSnapshot(
+        loadedCount = successUrls.size,
+        failedCount = failuresByUrl.size,
+        recentFailures = failuresByUrl.values.toList().reversed().take(MAX_FAILURE_RECORDS),
+      )
+  }
+
+  fun recordSuccess(url: String) {
+    if (url.isBlank()) return
+    synchronized(lock) {
+      failuresByUrl.remove(url)
+      if (successUrls.size > 160 && !successUrls.contains(url)) {
+        val it = successUrls.iterator()
+        if (it.hasNext()) {
+          it.next()
+          it.remove()
+        }
+      }
+      successUrls.add(url)
+      publishLocked()
+    }
+  }
+
+  fun recordFailure(url: String, title: String, reason: String) {
+    if (url.isBlank() || reason.isBlank()) return
+    synchronized(lock) {
+      successUrls.remove(url)
+      failuresByUrl.remove(url)
+      failuresByUrl[url] =
+        CoverLoadFailureRecord(
+          url = url,
+          host = extractHost(url),
+          title = title.ifBlank { "Без названия" },
+          reason = reason,
+        )
+      while (failuresByUrl.size > MAX_FAILURE_RECORDS) {
+        val it = failuresByUrl.iterator()
+        if (it.hasNext()) {
+          it.next()
+          it.remove()
+        }
+      }
+      publishLocked()
+    }
+  }
+
+  fun clear() {
+    synchronized(lock) {
+      successUrls.clear()
+      failuresByUrl.clear()
+      publishLocked()
+    }
+  }
+}
+
+internal fun classifyCoverLoadError(error: Throwable?): String =
+  when (error) {
+    is HttpException -> "HTTP ${error.response.code}"
+    is SSLException -> "SSL / сертификат"
+    is SocketTimeoutException -> "Таймаут"
+    is UnknownHostException -> "DNS не найден"
+    is SecurityException -> "Нет доступа (content://)"
+    is FileNotFoundException -> "Файл не найден"
+    is IOException -> "Ошибка сети"
+    is IllegalArgumentException -> "Формат не поддержан"
+    else -> {
+      val msg = error?.message.orEmpty().lowercase()
+      when {
+        msg.contains("decode") || msg.contains("bitmap") -> "Формат не поддержан"
+        msg.contains("403") -> "HTTP 403"
+        msg.contains("404") -> "HTTP 404"
+        msg.contains("ssl") || msg.contains("cert") -> "SSL / сертификат"
+        msg.contains("timeout") -> "Таймаут"
+        else -> error?.javaClass?.simpleName?.take(20)?.ifBlank { "Ошибка" } ?: "Ошибка"
+      }
+    }
+  }
+
 object ViturImageLoader {
+  private const val TAG = "ViturImageLoader"
+  private const val MAX_DIRECT_IMAGE_BYTES = 6 * 1024 * 1024
+  private const val ACCEPT_IMAGE_HEADER = "image/jpeg,image/png,image/webp;q=0.9,*/*;q=0.5"
+  private const val DEFAULT_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 11; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
   @Volatile private var instance: ImageLoader? = null
+  @Volatile private var bareHttpClient: OkHttpClient? = null
   internal const val STANDARD_PREVIEW_CACHE_CAPACITY = 128
   internal const val LOW_RAM_PREVIEW_CACHE_CAPACITY = 64
 
@@ -128,7 +271,8 @@ object ViturImageLoader {
   // on standard TVs (64 on low-RAM devices) so scrolling from card 3 to the last card reads straight from RAM.
   private val previewImageBitmapCache = LruCache<String, ImageBitmap>(STANDARD_PREVIEW_CACHE_CAPACITY)
   @Volatile private var cacheCapacityConfigured = false
-  private val previewLoadSemaphore = Semaphore(1)
+  // Allow up to 3 concurrent cover loads so a single slow IVI CDN link never blocks the whole row.
+  private val previewLoadSemaphore = Semaphore(3)
 
   internal fun previewBitmapCacheMaxSize(): Int = previewImageBitmapCache.maxSize()
 
@@ -148,21 +292,18 @@ object ViturImageLoader {
           .newBuilder()
           .followRedirects(true)
           .followSslRedirects(true)
-          .connectTimeout(8, TimeUnit.SECONDS)
-          .readTimeout(10, TimeUnit.SECONDS)
+          .connectTimeout(5, TimeUnit.SECONDS)
+          .readTimeout(6, TimeUnit.SECONDS)
           .addInterceptor { chain ->
             val req = chain.request()
             val host = req.url.host.lowercase()
             val builder =
               req.newBuilder()
-                .header(
-                  "User-Agent",
-                  "Mozilla/5.0 (Linux; Android 11; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                )
-                .header("Accept", "image/webp,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5")
+                .header("User-Agent", DEFAULT_USER_AGENT)
+                .header("Accept", ACCEPT_IMAGE_HEADER)
+            // Send Referer for ivi.ru without Origin (some CDN nodes reject cross-origin Origin headers on images).
             if (host.contains("ivi.ru")) {
               builder.header("Referer", "https://www.ivi.ru/")
-              builder.header("Origin", "https://www.ivi.ru")
             }
             chain.proceed(builder.build())
           }
@@ -170,8 +311,8 @@ object ViturImageLoader {
       instance
         ?: ImageLoader.Builder(context.applicationContext)
           .okHttpClient(okHttp)
-          .fetcherDispatcher(Dispatchers.IO.limitedParallelism(2))
-          .decoderDispatcher(Dispatchers.IO.limitedParallelism(1))
+          .fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
+          .decoderDispatcher(Dispatchers.IO.limitedParallelism(2))
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
@@ -188,6 +329,21 @@ object ViturImageLoader {
           .crossfade(false)
           .build()
           .also { instance = it }
+    }
+  }
+
+  private fun getBareHttpClient(): OkHttpClient {
+    bareHttpClient?.let { return it }
+    return synchronized(this) {
+      bareHttpClient
+        ?: SharedHttpClient.base
+          .newBuilder()
+          .followRedirects(true)
+          .followSslRedirects(true)
+          .connectTimeout(5, TimeUnit.SECONDS)
+          .readTimeout(6, TimeUnit.SECONDS)
+          .build()
+          .also { bareHttpClient = it }
     }
   }
 
@@ -234,33 +390,210 @@ object ViturImageLoader {
     return entry?.bitmap?.takeIf { !it.isRecycled }
   }
 
+  internal fun buildCoverUrlVariants(url: String): List<String> {
+    val variants = LinkedHashSet<String>()
+    val lower = url.lowercase()
+    if (lower.contains(".avif")) {
+      variants.add(url.replace(Regex("\\.avif", RegexOption.IGNORE_CASE), ".jpg"))
+      variants.add(url.replace(Regex("\\.avif", RegexOption.IGNORE_CASE), ".webp"))
+    }
+    if (lower.contains("format=avif")) {
+      variants.add(url.replace(Regex("format=avif", RegexOption.IGNORE_CASE), "format=jpg"))
+      variants.add(url.replace(Regex("format=avif", RegexOption.IGNORE_CASE), "format=webp"))
+    }
+    val qIdx = url.indexOf('?')
+    if (qIdx > 0 && (lower.contains("ivi.ru") || lower.contains("yandex.net"))) {
+      variants.add(url.substring(0, qIdx))
+    }
+    variants.remove(url)
+    return variants.toList()
+  }
+
+  private fun computeInSampleSize(srcW: Int, srcH: Int, reqW: Int = 320, reqH: Int = 180): Int {
+    var inSampleSize = 1
+    if (srcH > reqH || srcW > reqW) {
+      val halfH = srcH / 2
+      val halfW = srcW / 2
+      while (halfH / inSampleSize >= reqH && halfW / inSampleSize >= reqW) {
+        inSampleSize *= 2
+      }
+    }
+    return inSampleSize.coerceAtLeast(1)
+  }
+
+  private fun decodeSampledBitmapFromBytes(bytes: ByteArray): Bitmap? {
+    if (bytes.isEmpty()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts =
+      BitmapFactory.Options().apply {
+        inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight)
+        inPreferredConfig = Bitmap.Config.RGB_565
+      }
+    return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }.getOrNull()
+  }
+
+  private fun tryFetchViaBareOkHttp(url: String): Pair<Bitmap?, String?> {
+    val req =
+      Request.Builder()
+        .url(url)
+        .header("User-Agent", DEFAULT_USER_AGENT)
+        .header("Accept", ACCEPT_IMAGE_HEADER)
+        .build()
+    return try {
+      getBareHttpClient().newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) {
+          return null to "HTTP ${resp.code}"
+        }
+        val body = resp.body ?: return null to "Пустой ответ"
+        val contentLength = body.contentLength()
+        if (contentLength > MAX_DIRECT_IMAGE_BYTES) {
+          return null to "Слишком большой файл"
+        }
+        val contentType = resp.header("Content-Type").orEmpty().lowercase()
+        val bytes = body.bytes()
+        if (bytes.size > MAX_DIRECT_IMAGE_BYTES) {
+          return null to "Слишком большой файл"
+        }
+        val bmp = decodeSampledBitmapFromBytes(bytes)
+        if (bmp != null && !bmp.isRecycled) {
+          bmp to null
+        } else if (contentType.contains("html") || contentType.contains("json") || contentType.contains("text/")) {
+          null to "Ответ HTML (блок)"
+        } else if (contentType.contains("avif")) {
+          null to "Формат AVIF"
+        } else {
+          null to "Формат не поддержан"
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Throwable) {
+      null to classifyCoverLoadError(e)
+    }
+  }
+
+  private fun tryLoadFromContentUri(context: Context, uriStr: String): Pair<Bitmap?, String?> {
+    return try {
+      val uri = Uri.parse(uriStr)
+      val bytes =
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+          val buffer = java.io.ByteArrayOutputStream()
+          val chunk = ByteArray(16 * 1024)
+          var total = 0
+          while (true) {
+            val read = stream.read(chunk)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_DIRECT_IMAGE_BYTES) return null to "Слишком большой файл"
+            buffer.write(chunk, 0, read)
+          }
+          buffer.toByteArray()
+        } ?: return null to "Пустой content://"
+      val bmp = decodeSampledBitmapFromBytes(bytes)
+      if (bmp != null && !bmp.isRecycled) bmp to null else null to "Формат не поддержан"
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Throwable) {
+      null to classifyCoverLoadError(e)
+    }
+  }
+
+  internal suspend fun loadPreviewImageBitmapWithDiagnostics(
+    context: Context,
+    url: String?,
+    title: String = "",
+    diskCacheOnly: Boolean = false,
+  ): PreviewBitmapLoadResult {
+    if (url.isNullOrBlank()) return PreviewBitmapLoadResult(null, null)
+    getCachedPreviewImageBitmap(context, url)?.let { return PreviewBitmapLoadResult(it, null) }
+    return withContext(Dispatchers.IO) {
+      getCachedPreviewImageBitmap(context, url)?.let { return@withContext PreviewBitmapLoadResult(it, null) }
+      previewLoadSemaphore.withPermit {
+        getCachedPreviewImageBitmap(context, url)?.let { return@withPermit PreviewBitmapLoadResult(it, null) }
+        var failureReason = "Ошибка загрузки"
+
+        // 1. Primary Coil request (with disk cache + Referer for ivi.ru, without Origin)
+        try {
+          when (val result = get(context).execute(buildPreviewImageRequest(context, url, diskCacheOnly))) {
+            is SuccessResult -> {
+              val bmp = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+              if (bmp != null && !bmp.isRecycled) {
+                val imgBmp = bmp.asImageBitmap()
+                if (previewImageBitmapCache.get(url) == null) {
+                  previewImageBitmapCache.put(url, imgBmp)
+                }
+                CoverLoadDiagnostics.recordSuccess(url)
+                return@withPermit PreviewBitmapLoadResult(previewImageBitmapCache.get(url) ?: imgBmp, null)
+              }
+              failureReason = "Формат не поддержан"
+            }
+            is ErrorResult -> {
+              failureReason = classifyCoverLoadError(result.throwable)
+            }
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Throwable) {
+          failureReason = classifyCoverLoadError(e)
+        }
+
+        if (diskCacheOnly) {
+          return@withPermit PreviewBitmapLoadResult(null, null)
+        }
+
+        // 2. Retry strategies when primary Coil request failed
+        val isContentUri = url.startsWith("content://", ignoreCase = true)
+        val isHttpUri = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        var recoveredBmp: Bitmap? = null
+
+        if (isContentUri) {
+          val (bmp, reason) = tryLoadFromContentUri(context.applicationContext, url)
+          recoveredBmp = bmp
+          if (reason != null) failureReason = reason
+        } else if (isHttpUri) {
+          // 2a. Bare headers (no Referer / no Origin) — handles CDNs that reject mismatched Referer
+          val (bareBmp, bareReason) = tryFetchViaBareOkHttp(url)
+          if (bareBmp != null) {
+            recoveredBmp = bareBmp
+          } else if (bareReason != null) {
+            failureReason = bareReason
+          }
+          // 2b. Alternate URL variants (e.g. .avif -> .jpg/.webp, format=avif -> jpg/webp, query strip)
+          if (recoveredBmp == null) {
+            for (variantUrl in buildCoverUrlVariants(url)) {
+              val (varBmp, _) = tryFetchViaBareOkHttp(variantUrl)
+              if (varBmp != null) {
+                recoveredBmp = varBmp
+                break
+              }
+            }
+          }
+        }
+
+        if (recoveredBmp != null && !recoveredBmp.isRecycled) {
+          val imgBmp = recoveredBmp.asImageBitmap()
+          if (previewImageBitmapCache.get(url) == null) {
+            previewImageBitmapCache.put(url, imgBmp)
+          }
+          CoverLoadDiagnostics.recordSuccess(url)
+          return@withPermit PreviewBitmapLoadResult(previewImageBitmapCache.get(url) ?: imgBmp, null)
+        }
+
+        Log.w(TAG, "Cover failed [$failureReason] title='$title' url=$url")
+        CoverLoadDiagnostics.recordFailure(url = url, title = title, reason = failureReason)
+        PreviewBitmapLoadResult(null, failureReason)
+      }
+    }
+  }
+
   internal suspend fun loadPreviewImageBitmap(
     context: Context,
     url: String?,
     diskCacheOnly: Boolean = false,
-  ): ImageBitmap? {
-    if (url.isNullOrBlank()) return null
-    getCachedPreviewImageBitmap(context, url)?.let { return it }
-    return withContext(Dispatchers.IO) {
-      getCachedPreviewImageBitmap(context, url)?.let { return@withContext it }
-      previewLoadSemaphore.withPermit {
-        getCachedPreviewImageBitmap(context, url)?.let { return@withPermit it }
-        runCatching {
-          val result = get(context).execute(buildPreviewImageRequest(context, url, diskCacheOnly))
-          val bmp = (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-          if (bmp != null && !bmp.isRecycled) {
-            val imgBmp = bmp.asImageBitmap()
-            if (previewImageBitmapCache.get(url) == null) {
-              previewImageBitmapCache.put(url, imgBmp)
-            }
-            previewImageBitmapCache.get(url) ?: imgBmp
-          } else {
-            null
-          }
-        }.getOrNull()
-      }
-    }
-  }
+  ): ImageBitmap? =
+    loadPreviewImageBitmapWithDiagnostics(context, url, diskCacheOnly = diskCacheOnly).bitmap
 
   internal suspend fun preloadSinglePreviewImage(
     context: Context,
@@ -990,6 +1323,7 @@ fun PreviewCardBackdrop(
   var triedHttpsUpgrade by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
   var useFallback by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
   var allFailed by remember(preview.id, normalizedPrimary) { mutableStateOf(false) }
+  var failureReason by remember(preview.id, normalizedPrimary) { mutableStateOf<String?>(null) }
 
   val activeUrl =
     when {
@@ -1024,9 +1358,15 @@ fun PreviewCardBackdrop(
     if (loadDelayMs > 0L) {
       delay(loadDelayMs)
     }
-    val loaded = ViturImageLoader.loadPreviewImageBitmap(context, activeUrl)
-    if (loaded != null) {
-      value = loaded
+    val res =
+      ViturImageLoader.loadPreviewImageBitmapWithDiagnostics(
+        context = context,
+        url = activeUrl,
+        title = preview.title,
+      )
+    if (res.bitmap != null) {
+      failureReason = null
+      value = res.bitmap
     } else {
       val cur = activeUrl
       if (!triedHttpsUpgrade && !useFallback && cur.startsWith("http://", ignoreCase = true)) {
@@ -1034,6 +1374,7 @@ fun PreviewCardBackdrop(
       } else if (!useFallback && !normalizedFallback.isNullOrBlank() && normalizedFallback != cur) {
         useFallback = true
       } else {
+        failureReason = res.failureReason
         allFailed = true
       }
     }
@@ -1103,6 +1444,22 @@ fun PreviewCardBackdrop(
         tint = Color.White.copy(alpha = 0.22f),
         modifier = Modifier.align(Alignment.Center).size(38.dp),
       )
+      if (allFailed && !failureReason.isNullOrBlank()) {
+        Text(
+          text = failureReason.orEmpty(),
+          color = Color(0xFFFCA5A5),
+          style = MaterialTheme.typography.labelSmall,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier =
+            Modifier.align(Alignment.TopEnd)
+              .padding(8.dp)
+              .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(6.dp))
+              .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+      }
     }
   }
 }
