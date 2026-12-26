@@ -525,7 +525,7 @@ private fun FeedModeChip(
   val focusScaleState =
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "feed_chip_scale",
     )
   val borderColor =
@@ -779,7 +779,7 @@ private fun ContextMenuActionRow(
   val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.028f else 1f,
-      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "ctx_action_scale",
     )
   val borderColor =
@@ -968,7 +968,7 @@ private fun AppPickerRow(
   val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.024f else 1f,
-      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "picker_row_scale",
     )
   val bgBrush =
@@ -1074,7 +1074,7 @@ private fun TileActionChip(
   val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "tile_action_scale",
     )
   val borderColor =
@@ -2005,7 +2005,7 @@ private fun CameraSelectionTile(
   val scale by
     animateFloatAsState(
       targetValue = if (active) 1.022f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "cam_select_tile_scale",
     )
   val borderColor =
@@ -2600,7 +2600,7 @@ private fun CameraReorderRow(
   val scale by
     animateFloatAsState(
       targetValue = if (isMoving) 1.015f else if (active) 1.008f else 1f,
-      animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "cam_reorder_row_scale",
     )
   val borderColor =
@@ -3055,7 +3055,7 @@ private fun HdmiPresetChip(
   val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.05f else if (selected) 1.02f else 1f,
-      animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "hdmi_preset_scale",
     )
   val borderColor =
@@ -3665,7 +3665,7 @@ private fun SettingClickableItem(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "setting_click_focus",
     )
 
@@ -3818,7 +3818,7 @@ internal fun PreviewCountChip(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "count_chip_focus",
     )
   val baseScale = if (selected) 1.015f else 1f
@@ -4034,7 +4034,7 @@ private fun PermissionStatusPillButton(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "perm_pill_focus",
     )
   val accentColor = if (allGranted) Color(0xFF34D399) else Color(0xFFF87171)
@@ -4136,7 +4136,7 @@ internal fun DialogPillButton(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "dialog_pill_focus",
     )
   val baseBorder =
@@ -5130,7 +5130,7 @@ internal fun IconPillButton(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "icon_pill_focus",
     )
   val bgBrush =
@@ -5235,7 +5235,7 @@ internal fun SettingToggleRow(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "setting_toggle_focus",
     )
 
@@ -5447,7 +5447,7 @@ private fun AppearanceThemeRow(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "theme_row_focus",
     )
   val baseBorder = if (selected) colors.glowAccent else colors.borderSubtle

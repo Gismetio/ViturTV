@@ -804,7 +804,7 @@ internal fun SingleAppFallbackHeroCard(
   val focusProgress =
     animateFloatAsState(
       targetValue = if (isFocused) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "single_fallback_focus",
     )
 
@@ -1077,9 +1077,7 @@ private fun PreviewVideoCard(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec =
-        if (instantFocus || forcePlaceholder) snap()
-        else tween(durationMillis = 55, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "preview_card_focus",
     )
   val subtleBorder = colors.borderSubtle
@@ -1826,7 +1824,7 @@ private fun CameraActionPillButton(
   val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "camera_btn_scale",
     )
   Surface(
@@ -1896,7 +1894,7 @@ private fun SplitCameraMicroPillButton(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.06f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "split_cam_micro_scale",
     )
 

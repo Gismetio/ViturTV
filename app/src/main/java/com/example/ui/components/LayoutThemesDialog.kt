@@ -167,7 +167,7 @@ private fun LayoutThemeCard(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "layout_theme_card_focus",
     )
   val cardShape = RoundedCornerShape(16.dp)

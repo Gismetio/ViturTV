@@ -3,6 +3,8 @@ package com.example.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import com.example.ui.theme.LayoutThemeId
 import java.io.File
@@ -46,11 +48,27 @@ class NavSoundManager(context: Context) {
 
   private val loadedIds = ConcurrentHashMap<String, Int>()
   private val readySet = ConcurrentHashMap.newKeySet<Int>()
+  private val playThreadLock = Any()
+  @Volatile private var playThread: HandlerThread? = null
+  @Volatile private var playHandler: Handler? = null
 
   @Volatile private var initialized = false
   @Volatile private var released = false
   @Volatile private var lastMoveMs = 0L
   @Volatile private var lastActionMs = 0L
+
+  private fun ensurePlayHandler(): Handler? {
+    if (released) return null
+    playHandler?.let { return it }
+    return synchronized(playThreadLock) {
+      if (released) return null
+      playHandler?.let { return it }
+      val thread = HandlerThread("vitur-nav-sound", android.os.Process.THREAD_PRIORITY_AUDIO)
+      thread.start()
+      playThread = thread
+      Handler(thread.looper).also { playHandler = it }
+    }
+  }
 
   init {
     soundPool.setOnLoadCompleteListener { _, sampleId, status ->
@@ -135,8 +153,14 @@ class NavSoundManager(context: Context) {
         NavSoundEvent.BACK -> 0.62f
       }
     val volume = (normalized * eventGain).coerceIn(0.02f, 0.9f)
-    runCatching {
-      soundPool.play(sampleId, volume, volume, 1, 0, 1f)
+    // Offload SoundPool.play() IPC off the UI thread so dispatchKeyEvent never stalls a frame on TVs.
+    val handler = ensurePlayHandler() ?: return
+    handler.post {
+      if (!released) {
+        runCatching {
+          soundPool.play(sampleId, volume, volume, 1, 0, 1f)
+        }
+      }
     }
   }
 
@@ -144,6 +168,12 @@ class NavSoundManager(context: Context) {
     if (released) return
     released = true
     scope.cancel()
+    synchronized(playThreadLock) {
+      playHandler?.removeCallbacksAndMessages(null)
+      playHandler = null
+      playThread?.quitSafely()
+      playThread = null
+    }
     runCatching { soundPool.release() }
     loadedIds.clear()
     readySet.clear()

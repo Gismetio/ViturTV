@@ -800,7 +800,7 @@ private fun DiagnosticsPageTab(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.02f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "diag_tab_scale",
     )
 
@@ -1133,7 +1133,7 @@ private fun DiagnosticsActionButton(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "diag_btn_focus",
     )
 

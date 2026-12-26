@@ -229,11 +229,7 @@ fun HomeSystemStatsBoostPanel(
     if (snapshot.uptimeMillis > 0L) SystemMonitorService.formatUptime(snapshot.uptimeMillis)
     else ""
 
-  val btnScale by animateFloatAsState(
-    targetValue = if (isButtonFocused) 1.025f else 1f,
-    animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-    label = "boost_btn_scale",
-  )
+  val btnScale = if (isButtonFocused) 1.025f else 1f
 
   Box(
     modifier =
@@ -583,11 +579,7 @@ private fun CompactStatMeter(
   isCompact: Boolean,
 ) {
   val colors = ViturTheme.colors
-  val animatedFraction by animateFloatAsState(
-    targetValue = usedFraction.coerceIn(0f, 1f),
-    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-    label = "stat_bar_fraction",
-  )
+  val animatedFraction = usedFraction.coerceIn(0f, 1f)
 
   Column(
     modifier = Modifier.fillMaxWidth(),

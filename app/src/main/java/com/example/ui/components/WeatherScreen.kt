@@ -350,7 +350,7 @@ fun WeatherScreen(
   val pageProgressState =
     animateFloatAsState(
       targetValue = activePage.toFloat(),
-      animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "weather_page_slide",
     )
   val isPageTransitioning by remember {
@@ -1389,12 +1389,7 @@ private fun WeatherRangeButton(
   var isFocused by remember { mutableStateOf(false) }
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
-  val focusScale by
-    animateFloatAsState(
-      targetValue = if (active) 1.05f else 1f,
-      animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
-      label = "weather_range_scale",
-    )
+  val focusScale = if (active) 1.05f else 1f
 
   // Distinct ocean-teal for selected-idle vs crisp high-contrast light pill for D-pad focus cursor
   val pillBrush =

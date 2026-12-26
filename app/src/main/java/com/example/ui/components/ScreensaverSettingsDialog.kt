@@ -258,12 +258,7 @@ private fun ScreensaverToggleRow(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
   val shape = remember { RoundedCornerShape(14.dp) }
-  val scale by
-    animateFloatAsState(
-      targetValue = if (active) 1.015f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
-      label = "ss_toggle_scale",
-    )
+  val scale = if (active) 1.015f else 1f
 
   Row(
     modifier =
@@ -274,7 +269,6 @@ private fun ScreensaverToggleRow(
           scaleX = scale
           scaleY = scale
         }
-        .clip(shape)
         .background(
           if (active) Color(0xFF1F293B) else Color.White.copy(alpha = 0.05f),
           shape,
@@ -358,12 +352,7 @@ private fun ScreensaverChoiceChip(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
   val shape = remember { RoundedCornerShape(12.dp) }
-  val scale by
-    animateFloatAsState(
-      targetValue = if (active) 1.04f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
-      label = "ss_chip_scale",
-    )
+  val scale = if (active) 1.04f else 1f
 
   val bgColor =
     when {
@@ -393,7 +382,6 @@ private fun ScreensaverChoiceChip(
           scaleX = scale
           scaleY = scale
         }
-        .clip(shape)
         .background(bgColor, shape)
         .border(if (active || selected) 1.5.dp else 1.dp, borderColor, shape)
         .onFocusChanged { isFocused = it.isFocused }
@@ -435,12 +423,7 @@ private fun ScreensaverPreviewButton(
   var isHovered by remember { mutableStateOf(false) }
   val active = isFocused || isHovered
   val shape = remember { RoundedCornerShape(14.dp) }
-  val scale by
-    animateFloatAsState(
-      targetValue = if (active) 1.02f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
-      label = "ss_preview_btn_scale",
-    )
+  val scale = if (active) 1.02f else 1f
 
   Row(
     modifier =
@@ -451,7 +434,6 @@ private fun ScreensaverPreviewButton(
           scaleX = scale
           scaleY = scale
         }
-        .clip(shape)
         .background(
           if (active) Color(0xFFF8FAFC) else colors.glowAccent.copy(alpha = 0.24f),
           shape,

@@ -2139,6 +2139,7 @@ internal fun FocusHighlightOverlay(
       modifier
         .graphicsLayer {
           alpha = focusProgressState.value
+          compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
         }
         .drawWithCache {
           val cornerPx = cornerRadius.toPx()

@@ -748,7 +748,7 @@ private fun YandexDeviceCard(
   val focusProgress =
     animateFloatAsState(
       targetValue = if (isFocused) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "yandex_dev_focus",
     )
 
@@ -971,7 +971,7 @@ private fun SmartHomePillButton(
   val focusProgress =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "yandex_pill_focus",
     )
 

@@ -117,7 +117,7 @@ internal fun HeroPageIndicatorDots(
       val dotScaleState =
         animateFloatAsState(
           targetValue = if (isActive) 1f else inactiveScale,
-          animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+          animationSpec = androidx.compose.animation.core.snap(),
           label = "hero_dot_scale_$index",
         )
       Box(
@@ -770,7 +770,7 @@ private fun HomeYandexHeaderIconButton(
   val scaleState =
     animateFloatAsState(
       targetValue = if (active) 1.05f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "hy_hdr_scale",
     )
   val bg =
@@ -882,7 +882,7 @@ private fun HomeYandexDeviceTile(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.03f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "hy_tile_scale",
     )
 

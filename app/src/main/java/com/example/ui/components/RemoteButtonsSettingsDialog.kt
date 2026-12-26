@@ -1031,7 +1031,7 @@ private fun AccessibilityStatusPill(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.04f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "remote_access_pill_scale",
     )
   val accent = if (isActive) Color(0xFF34D399) else Color(0xFFFBBF24)
@@ -1106,7 +1106,7 @@ private fun RemoteButtonGridCard(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.028f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "remote_grid_scale",
     )
   val learned = RemoteButtonDefaults.hasLearnedKey(binding)
@@ -1259,7 +1259,7 @@ private fun AddCustomGridCard(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.028f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "remote_add_scale",
     )
 
@@ -1394,7 +1394,7 @@ private fun RemoteOptionRow(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.015f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "remote_opt_scale",
     )
 

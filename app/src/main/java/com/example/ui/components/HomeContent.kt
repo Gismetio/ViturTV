@@ -996,7 +996,7 @@ private fun TopPillTab(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "top_pill_focus",
     )
   val isPsStyle = layoutTheme.isPlayStationStyle
@@ -1085,7 +1085,7 @@ private fun TopActionTextButton(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "top_action_focus",
     )
   val btnShape = layoutTheme.topTabShape
@@ -2831,7 +2831,7 @@ internal fun RightHeroPagerCard(
     val pageProgressState =
       animateFloatAsState(
         targetValue = pageToShow.toFloat(),
-        animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+        animationSpec = snap(),
         label = "right_hero_page_slide",
       )
     Box(
@@ -3785,8 +3785,7 @@ private fun FavoriteAppTile(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (directlyFocused) 1f else 0f,
-      animationSpec =
-        if (instantFocus) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "dock_tile_focus",
     )
   val isPsStyle = layoutTheme.isPlayStationStyle
@@ -3951,8 +3950,7 @@ private fun AddFavoriteTile(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec =
-        if (instantFocus) snap() else tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "add_tile_focus",
     )
   val idleBg = colors.surfaceGlass.copy(alpha = 0.55f)
@@ -4295,16 +4293,14 @@ private fun VolumeQuickPillItem(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active || isVolumeEditMode) 1f else 0f,
-      animationSpec =
-        if (instantFocus && !isVolumeEditMode) snap()
-        else tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "volume_pill_focus",
     )
 
   val fillFractionState =
     animateFloatAsState(
       targetValue = (volumePercent.coerceIn(0, 100) / 100f),
-      animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "volume_fill_fraction",
     )
 
@@ -4619,8 +4615,7 @@ private fun QuickPillItem(
   val focusProgressState =
     animateFloatAsState(
       targetValue = if (active) 1f else 0f,
-      animationSpec =
-        if (instantFocus) snap() else tween(durationMillis = 70, easing = FastOutSlowInEasing),
+      animationSpec = snap(),
       label = "quick_pill_focus",
     )
   val pillShape =

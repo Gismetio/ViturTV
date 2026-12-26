@@ -610,7 +610,7 @@ private fun GalleryCategoryPill(
   val scale by
     animateFloatAsState(
       targetValue = if (active) 1.04f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "wp_cat_pill_scale",
     )
 
@@ -782,7 +782,7 @@ private fun WallpaperGalleryTile(
   val scaleState by
     animateFloatAsState(
       targetValue = if (active) 1.04f else 1f,
-      animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "wp_gallery_scale",
     )
   val shape = remember { RoundedCornerShape(14.dp) }
@@ -866,12 +866,15 @@ private fun WallpaperGalleryTile(
         bitmap = bitmap!!,
         contentDescription = "Обои ${index + 1}",
         contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize().alpha(if (selected) 1f else 0.36f),
+        modifier = Modifier.fillMaxSize(),
       )
     } else {
       Box(
-        modifier = Modifier.fillMaxSize().background(fallbackBrush).alpha(if (selected) 0.9f else 0.36f)
+        modifier = Modifier.fillMaxSize().background(fallbackBrush)
       )
+    }
+    if (!selected) {
+      Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.64f)))
     }
 
     // Bottom subtle index pill

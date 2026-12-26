@@ -306,9 +306,7 @@ fun AppsLibraryScreen(
               snapMacPillNextFrame = false
             }
           }
-          val macAnimSpec =
-            if (isMacPageFlipFrame || snapMacPillNextFrame) snap<Float>()
-            else tween(durationMillis = 60, easing = FastOutSlowInEasing)
+          val macAnimSpec = snap<Float>()
           val macPillXState =
             animateFloatAsState(
               targetValue = selCol.toFloat(),

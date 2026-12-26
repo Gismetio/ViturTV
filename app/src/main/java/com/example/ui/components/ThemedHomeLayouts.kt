@@ -1178,74 +1178,68 @@ fun PlayStatoonHeroBackdrop(
   }
 
   Box(modifier = modifier.fillMaxSize().background(baseColor)) {
-    val activeState = Pair(heroBitmap, if (!hasPreviews && heroBitmap == null) fallbackApp?.id else null)
-    Crossfade(
-      targetState = activeState,
-      animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-      label = "ps_hero_crossfade",
-      modifier = Modifier.fillMaxSize(),
-    ) { (bmp, fallbackId) ->
-      when {
-        bmp != null -> {
-          Box(modifier = Modifier.fillMaxSize()) {
-            Image(
-              bitmap = bmp,
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              filterQuality = FilterQuality.Low,
-              alpha = 0.92f,
-              modifier =
-                Modifier.fillMaxWidth(0.76f)
-                  .fillMaxHeight(0.88f)
-                  .align(Alignment.TopEnd),
-            )
-            // Single merged drawWithCache pass cuts 2 full-screen 4K scrim layers to 1
-            Spacer(
-              modifier =
-                Modifier.fillMaxSize().drawWithCache {
-                  onDrawBehind {
-                    drawRect(brush = leftFadeScrim)
-                    drawRect(brush = bottomFadeScrim)
-                  }
+    val bmp = heroBitmap
+    val fallbackId = if (!hasPreviews && heroBitmap == null) fallbackApp?.id else null
+    when {
+      bmp != null -> {
+        Box(modifier = Modifier.fillMaxSize()) {
+          Image(
+            bitmap = bmp,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            filterQuality = FilterQuality.Low,
+            alpha = 0.92f,
+            modifier =
+              Modifier.fillMaxWidth(0.76f)
+                .fillMaxHeight(0.88f)
+                .align(Alignment.TopEnd),
+          )
+          // Single merged drawWithCache pass cuts 2 full-screen 4K scrim layers to 1
+          Spacer(
+            modifier =
+              Modifier.fillMaxSize().drawWithCache {
+                onDrawBehind {
+                  drawRect(brush = leftFadeScrim)
+                  drawRect(brush = bottomFadeScrim)
                 }
-            )
-          }
+              }
+          )
         }
-        fallbackId != null && fallbackApp != null -> {
-          // Subtle glowing icon showcase on the right when an app has no previews (e.g. Vitur TV in Video 2)
-          Box(modifier = Modifier.fillMaxSize()) {
-            val iconGlowBrush = remember {
-              Brush.radialGradient(listOf(Color(0x383B82F6), Color.Transparent))
-            }
-            Box(
+      }
+      fallbackId != null && fallbackApp != null -> {
+        // Subtle glowing icon showcase on the right when an app has no previews (e.g. Vitur TV in Video 2)
+        Box(modifier = Modifier.fillMaxSize()) {
+          val iconGlowBrush = remember {
+            Brush.radialGradient(listOf(Color(0x383B82F6), Color.Transparent))
+          }
+          Box(
+            modifier =
+              Modifier.align(Alignment.CenterEnd)
+                .padding(end = 130.dp, bottom = 36.dp)
+                .size(164.dp)
+                .background(iconGlowBrush, CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            SquareAppIconArtwork(
+              app = fallbackApp,
+              cornerRadius = 26.dp,
               modifier =
-                Modifier.align(Alignment.CenterEnd)
-                  .padding(end = 130.dp, bottom = 36.dp)
-                  .size(164.dp)
-                  .background(iconGlowBrush, CircleShape),
-              contentAlignment = Alignment.Center,
-            ) {
-              SquareAppIconArtwork(
-                app = fallbackApp,
-                cornerRadius = 26.dp,
-                modifier =
-                  Modifier.size(116.dp)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp)),
-              )
-            }
-            Box(modifier = Modifier.fillMaxSize().background(bottomFadeScrim))
-          }
-        }
-        else -> {
-          val emptyBgBrush = remember(baseColor) {
-            Brush.horizontalGradient(
-              0f to baseColor,
-              0.65f to Color(0xFF10192D),
-              1f to Color(0xFF162442),
+                Modifier.size(116.dp)
+                  .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp)),
             )
           }
-          Box(modifier = Modifier.fillMaxSize().background(emptyBgBrush))
+          Box(modifier = Modifier.fillMaxSize().background(bottomFadeScrim))
         }
+      }
+      else -> {
+        val emptyBgBrush = remember(baseColor) {
+          Brush.horizontalGradient(
+            0f to baseColor,
+            0.65f to Color(0xFF10192D),
+            1f to Color(0xFF162442),
+          )
+        }
+        Box(modifier = Modifier.fillMaxSize().background(emptyBgBrush))
       }
     }
   }
@@ -3176,7 +3170,7 @@ private fun MacOsDockCapsule(
       val indicatorSlotState =
         animateFloatAsState(
           targetValue = selectedSlot.coerceIn(0, (totalSlots - 1).coerceAtLeast(0)).toFloat(),
-          animationSpec = tween(durationMillis = 75, easing = FastOutSlowInEasing),
+          animationSpec = snap(),
           label = "macos_dock_ring_slot",
         )
       Box(contentAlignment = Alignment.TopStart) {
@@ -3773,51 +3767,51 @@ fun PlayStatoonHomeContent(
 
       // 2. Left-aligned Dynamic Hero Info Block + hollow pill button "Открыть" (hidden when Yandex panel takes hero space)
       if (!forceYandexHero) {
-        AnimatedContent(
-          targetState = Triple(heroKicker, heroTitle, heroSubtitle),
-          transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
-          label = "ps_hero_text",
-          modifier = Modifier.fillMaxWidth(0.62f).graphicsLayer {}.padding(vertical = 4.dp),
-        ) { (kicker, title, subtitle) ->
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.fillMaxWidth(0.62f).padding(vertical = 4.dp),
+        ) {
+          val kicker = heroKicker
+          val title = heroTitle
+          val subtitle = heroSubtitle
+          Text(
+            text = kicker,
+            color = Color.White.copy(alpha = 0.62f),
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.2.sp,
+            maxLines = 1,
+          )
+          Text(
+            text = title,
+            color = Color.White,
+            fontSize = if (isCompact) 24.sp else 36.sp,
+            lineHeight = if (isCompact) 28.sp else 40.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.6).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (subtitle.isNotBlank()) {
             Text(
-              text = kicker,
-              color = Color.White.copy(alpha = 0.62f),
-              fontSize = 10.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = 1.2.sp,
+              text = subtitle,
+              color = Color.White.copy(alpha = 0.76f),
+              fontSize = if (isCompact) 12.sp else 14.5.sp,
               maxLines = 1,
-            )
-            Text(
-              text = title,
-              color = Color.White,
-              fontSize = if (isCompact) 24.sp else 36.sp,
-              lineHeight = if (isCompact) 28.sp else 40.sp,
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = (-0.6).sp,
-              maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
-            if (subtitle.isNotBlank()) {
-              Text(
-                text = subtitle,
-                color = Color.White.copy(alpha = 0.76f),
-                fontSize = if (isCompact) 12.sp else 14.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Surface(
-              shape = RoundedCornerShape(50),
-              color = Color(0x5A121826),
-              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
-              modifier =
-                Modifier.height(40.dp)
-                  .focusProperties { canFocus = false }
-                  .clickable(onClick = openHeroAction)
-                  .testTag("ps_hero_open_button"),
-            ) {
+          }
+          Spacer(modifier = Modifier.height(6.dp))
+          Surface(
+            shape = RoundedCornerShape(50),
+            color = Color(0x5A121826),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
+            modifier =
+              Modifier.height(40.dp)
+                .focusProperties { canFocus = false }
+                .clickable(onClick = openHeroAction)
+                .testTag("ps_hero_open_button"),
+          ) {
               Row(
                 modifier = Modifier.padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3838,7 +3832,6 @@ fun PlayStatoonHomeContent(
               }
             }
           }
-        }
       }
 
       // 3. Bottom area: Yandex Smart Home (alone or split with Camera), Camera, or 3-Card Preview Row
@@ -4078,7 +4071,7 @@ private fun PlayStatoonAppIconTile(
 
   val focusProgress = animateFloatAsState(
     targetValue = if (active) 1f else 0f,
-    animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+    animationSpec = snap(),
     label = "ps_icon_halo",
   )
   val tileShape = remember { RoundedCornerShape(14.dp) }
@@ -4201,7 +4194,7 @@ private fun PlayStatoonPreviewCard(
   val active = isFocused
   val focusProgress = animateFloatAsState(
     targetValue = if (active) 1f else 0f,
-    animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+    animationSpec = snap(),
     label = "ps_card_focus",
   )
   val shape = remember { RoundedCornerShape(14.dp) }

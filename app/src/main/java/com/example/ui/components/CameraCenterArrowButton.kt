@@ -48,7 +48,7 @@ internal fun CameraCenterArrowButton(
   val scaleState =
     animateFloatAsState(
       targetValue = if (isFocused) 1.15f else 1f,
-      animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+      animationSpec = androidx.compose.animation.core.snap(),
       label = "cam_center_arrow_scale",
     )
 
