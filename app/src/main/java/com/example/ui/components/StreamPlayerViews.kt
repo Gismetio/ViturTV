@@ -250,6 +250,19 @@ fun Media3VideoBox(
     }
   }
 
+  // Automatically pause video preview during rapid D-pad scrolling / active navigation to prevent VDEC frame drops
+  LaunchedEffect(exoPlayer) {
+    while (true) {
+      delay(100L)
+      val navigating = UiPerfThrottle.isActivelyNavigating()
+      if (navigating && exoPlayer.isPlaying) {
+        exoPlayer.playWhenReady = false
+      } else if (!navigating && !latestIsPaused && latestAutoPlay && !exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+        exoPlayer.playWhenReady = true
+      }
+    }
+  }
+
   LaunchedEffect(exoPlayer, videoUrl, enableTelemetry, isPaused) {
     if (!enableTelemetry || isPaused) return@LaunchedEffect
     while (true) {

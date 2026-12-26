@@ -743,7 +743,7 @@ fun AppVideoPreviewRow(
                 isVideoActive = isCardVideoActive,
                 canAutoplay = canAutoplay,
                 deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad || isAppSwitchSettling || isLoading,
-                forcePlaceholder = false,
+                forcePlaceholder = isFastScrolling,
                 instantFocus = isFastScrolling || isLoading,
                 focusRequester = slotFocusRequesters[slot],
                 onFocused = cardOnFocused,

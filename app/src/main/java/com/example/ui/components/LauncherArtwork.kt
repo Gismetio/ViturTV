@@ -2174,22 +2174,25 @@ internal fun FocusHighlightOverlay(
             )
           onDrawBehind {
             if (!latestFocused.value) return@onDrawBehind
+            val isNavigating = UiPerfThrottle.isActivelyNavigating()
             if (asymPath != null) {
-              if (focusFillColor.alpha > 0.001f) {
+              if (focusFillColor.alpha > 0.001f && !isNavigating) {
                 drawPath(path = asymPath, color = focusFillColor)
               }
-              val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
-              drawRect(
-                brush = rimBrush,
-                topLeft = Offset(rimInset, 0f),
-                size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
-              )
-              if (outerHaloColor != null) {
-                drawPath(
-                  path = asymPath,
-                  color = outerHaloColor,
-                  style = Stroke(width = haloStrokePx),
+              if (!isNavigating) {
+                val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
+                drawRect(
+                  brush = rimBrush,
+                  topLeft = Offset(rimInset, 0f),
+                  size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
                 )
+                if (outerHaloColor != null) {
+                  drawPath(
+                    path = asymPath,
+                    color = outerHaloColor,
+                    style = Stroke(width = haloStrokePx),
+                  )
+                }
               }
               drawPath(
                 path = asymPath,
@@ -2197,24 +2200,26 @@ internal fun FocusHighlightOverlay(
                 style = Stroke(width = strokePx),
               )
             } else {
-              if (focusFillColor.alpha > 0.001f) {
+              if (focusFillColor.alpha > 0.001f && !isNavigating) {
                 drawRoundRect(
                   color = focusFillColor,
                   cornerRadius = CornerRadius(cornerPx, cornerPx),
                 )
               }
-              val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
-              drawRect(
-                brush = rimBrush,
-                topLeft = Offset(rimInset, 0f),
-                size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
-              )
-              if (outerHaloColor != null) {
-                drawRoundRect(
-                  color = outerHaloColor,
-                  cornerRadius = CornerRadius(cornerPx, cornerPx),
-                  style = Stroke(width = haloStrokePx),
+              if (!isNavigating) {
+                val rimInset = (cornerPx * 0.45f).coerceAtMost(size.width * 0.2f)
+                drawRect(
+                  brush = rimBrush,
+                  topLeft = Offset(rimInset, 0f),
+                  size = Size((size.width - rimInset * 2f).coerceAtLeast(0f), topRimHeightPx),
                 )
+                if (outerHaloColor != null) {
+                  drawRoundRect(
+                    color = outerHaloColor,
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = haloStrokePx),
+                  )
+                }
               }
               drawRoundRect(
                 color = borderColor,
