@@ -1204,30 +1204,36 @@ fun SettingsDialog(
   var muteNavSound by remember(settings.muteNavSound) { mutableStateOf(settings.muteNavSound) }
   var navSoundVolume by remember(settings.navSoundVolume) { mutableIntStateOf(settings.navSoundVolume) }
 
+  val initialFocus = remember { FocusRequester() }
+  LaunchedEffect(Unit) {
+    delay(120L)
+    runCatching { initialFocus.requestFocus() }
+  }
+  val cardColor = if (isMacOs) Color(0x88131722) else colors.surfaceGlass
+  val cardBorderColor = if (isMacOs) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+  val allPermissionsGranted = isDefaultHome && hasTvListingsPermission
+  val statusAccent = if (allPermissionsGranted) Color(0xFF34D399) else colors.glowAccent
+
   ViturDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     Surface(
       modifier =
-        Modifier.widthIn(max = 580.dp)
+        Modifier.widthIn(max = 560.dp)
           .fillMaxWidth(0.88f)
           .heightIn(max = 560.dp)
           .testTag("settings_dialog"),
       shape = RoundedCornerShape(24.dp),
-      color = if (isMacOs) Color(0xFF121722) else colors.surfaceElevated,
-      border =
-        BorderStroke(
-          1.dp,
-          if (isMacOs) Color.White.copy(alpha = 0.16f) else colors.glowAccent.copy(alpha = 0.34f),
-        ),
+      color = Color(0xFF121722),
+      border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
     ) {
       Column(
         modifier =
           Modifier.fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -1237,25 +1243,24 @@ fun SettingsDialog(
           Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             Box(
               modifier =
-                Modifier.size(40.dp)
+                Modifier.size(38.dp)
                   .clip(CircleShape)
-                  .background(colors.glowAccent.copy(alpha = 0.16f))
-                  .border(1.dp, colors.glowAccent.copy(alpha = 0.4f), CircleShape),
+                  .background(colors.glowAccent.copy(alpha = 0.16f)),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.Settings,
                 contentDescription = null,
                 tint = colors.glowAccent,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(20.dp),
               )
             }
             Text(
-              text = "Настройки Vitur TV",
+              text = "Настройка Vitur",
               color = colors.textPrimary,
               style = MaterialTheme.typography.headlineMedium,
               maxLines = 1,
@@ -1273,12 +1278,12 @@ fun SettingsDialog(
             onSave(it, muteNavSound, navSoundVolume)
           },
           icon = Icons.Rounded.Speed,
-          modifier = Modifier.testTag("settings_fps_counter_switch"),
+          modifier = Modifier.focusRequester(initialFocus).testTag("settings_fps_counter_switch"),
         )
 
         SettingToggleRow(
           title = "Отключать звук при нажатии",
-          subtitle = "Текущий звуковой профиль темы: «${activeLayoutTheme.displayName}»",
+          subtitle = "Звуковой профиль темы: «${activeLayoutTheme.displayName}»",
           checked = muteNavSound,
           onCheckedChange = {
             muteNavSound = it
@@ -1291,13 +1296,13 @@ fun SettingsDialog(
         if (!muteNavSound) {
           Surface(
             shape = RoundedCornerShape(14.dp),
-            color = Color.White.copy(alpha = 0.05f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            color = cardColor,
+            border = BorderStroke(1.dp, cardBorderColor),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Column(
-              modifier = Modifier.padding(14.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1305,28 +1310,46 @@ fun SettingsDialog(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Row(
+                  modifier = Modifier.weight(1f),
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = "Громкость звуков навигации",
-                    tint = if (isMacOs) Color(0xFF0A84FF) else colors.glowAccent,
-                    modifier = Modifier.size(18.dp),
-                  )
+                  Box(
+                    modifier =
+                      Modifier.size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.glowAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                      contentDescription = "Громкость звуков навигации",
+                      tint = colors.glowAccent,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
                   Text(
-                    text = "Громкость звуков навигации",
+                    text = "Громкость навигации",
                     color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
-                Text(
-                  text = "$navSoundVolume%",
-                  color = if (isMacOs) Color(0xFF0A84FF) else colors.glowAccent,
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.Bold,
-                )
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = colors.glowAccent.copy(alpha = 0.16f),
+                  border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.36f)),
+                ) {
+                  Text(
+                    text = "$navSoundVolume%",
+                    color = colors.glowAccent,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                  )
+                }
               }
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1352,33 +1375,57 @@ fun SettingsDialog(
 
         Surface(
           shape = RoundedCornerShape(14.dp),
-          color = Color.White.copy(alpha = 0.05f),
-          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+          color = cardColor,
+          border = BorderStroke(1.dp, cardBorderColor),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Text(
-              text = "Каналы SmartTube / LazyMedia и главный экран Android TV",
-              color = colors.textPrimary,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text =
-                when {
-                  isDefaultHome && hasTvListingsPermission ->
-                    "Доступ к ТВ-каналам активен • Vitur TV выбран главным экраном"
-                  hasTvListingsPermission ->
-                    "Разрешение READ_TV_LISTINGS выдано • Назначьте Vitur TV главным экраном"
-                  else ->
-                    "Для чтения каналов SmartTube и LazyMedia выдайте доступ к ТВ-листам или выберите Vitur TV главным экраном"
-                },
-              color = colors.textSecondary,
-              style = MaterialTheme.typography.labelSmall,
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(34.dp)
+                    .clip(CircleShape)
+                    .background(statusAccent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Tv,
+                  contentDescription = null,
+                  tint = statusAccent,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Главный экран и ТВ-каналы",
+                  color = colors.textPrimary,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text =
+                    when {
+                      isDefaultHome && hasTvListingsPermission ->
+                        "Доступ к ТВ-каналам активен • Vitur TV выбран главным экраном"
+                      hasTvListingsPermission ->
+                        "Доступ к ТВ-каналам выдан • Назначьте Vitur TV главным экраном"
+                      else ->
+                        "Нужен доступ к ТВ-листам SmartTube / LazyMedia и главный экран"
+                    },
+                  color = colors.textSecondary,
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
               if (!hasTvListingsPermission) {
                 DialogPillButton(
@@ -1388,7 +1435,6 @@ fun SettingsDialog(
                   modifier = Modifier.weight(1f),
                 )
               }
-              val allPermissionsGranted = isDefaultHome && hasTvListingsPermission
               PermissionStatusPillButton(
                 label = "Главный экран Vitur TV",
                 allGranted = allPermissionsGranted,
@@ -4013,15 +4059,11 @@ private fun PermissionStatusPillButton(
       animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
       label = "perm_pill_focus",
     )
-  val baseBorder = if (allGranted) Color(0xFF4ADE80) else Color(0xFFF87171)
-  val bgBrush =
-    remember(allGranted) {
-      if (allGranted) {
-        Brush.horizontalGradient(listOf(Color(0xFF15803D), Color(0xFF166534)))
-      } else {
-        Brush.horizontalGradient(listOf(Color(0xFF991B1B), Color(0xFF7F1D1D)))
-      }
-    }
+  val accentColor = if (allGranted) Color(0xFF34D399) else Color(0xFFF87171)
+  val bgColor =
+    if (allGranted) Color(0xFF10B981).copy(alpha = 0.16f)
+    else Color(0xFFEF4444).copy(alpha = 0.16f)
+  val isMacOs = com.example.ui.theme.LocalViturLayoutTheme.current.isMacOsStyle
 
   Surface(
     modifier =
@@ -4029,7 +4071,7 @@ private fun PermissionStatusPillButton(
         .defaultMinSize(minWidth = 128.dp, minHeight = 48.dp)
         .height(48.dp)
         .graphicsLayer {
-          val s = 1f + 0.045f * focusProgressState.value
+          val s = 1f + 0.03f * focusProgressState.value
           scaleX = s
           scaleY = s
         }
@@ -4052,20 +4094,21 @@ private fun PermissionStatusPillButton(
           onClick = onClick,
         ),
     shape = RoundedCornerShape(14.dp),
-    color = Color.Transparent,
-    border = BorderStroke(width = 1.5.dp, color = baseBorder),
+    color = bgColor,
+    border = BorderStroke(width = 1.dp, color = accentColor.copy(alpha = 0.55f)),
   ) {
     Box(
-      modifier = Modifier.defaultMinSize(minWidth = 128.dp).fillMaxHeight().background(bgBrush),
+      modifier = Modifier.defaultMinSize(minWidth = 128.dp).fillMaxHeight(),
       contentAlignment = Alignment.Center,
     ) {
       FocusHighlightOverlay(
         focusProgressState = focusProgressState,
         cornerRadius = 14.dp,
-        accentColor = if (allGranted) Color(0xFF4ADE80) else Color(0xFFF87171),
-        borderColor = colors.borderFocus,
-        borderWidth = 3.dp,
-        focusFillColor = Color.White.copy(alpha = 0.14f),
+        accentColor = if (isMacOs) Color.White else accentColor,
+        borderColor = if (isMacOs) Color.White else colors.borderFocus,
+        borderWidth = if (isMacOs) 1.5.dp else 2.5.dp,
+        focusFillColor =
+          if (isMacOs) Color(0xF0EEF2F7) else accentColor.copy(alpha = 0.24f),
         modifier = Modifier.matchParentSize(),
       )
       Row(
@@ -4076,18 +4119,18 @@ private fun PermissionStatusPillButton(
         Icon(
           imageVector = if (allGranted) Icons.Rounded.Check else Icons.Rounded.WarningAmber,
           contentDescription = null,
-          tint = Color.White,
+          tint = if (isMacOs && active) Color(0xFF0F172A) else accentColor,
           modifier = Modifier.size(18.dp),
         )
         Text(
           text = label,
-          color = Color.White,
+          color = if (isMacOs && active) Color(0xFF0F172A) else Color.White,
           style =
             MaterialTheme.typography.labelLarge.copy(
               lineHeight = 16.sp,
               platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
-          fontWeight = FontWeight.Bold,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           softWrap = false,
           overflow = TextOverflow.Ellipsis,
