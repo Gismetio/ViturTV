@@ -84,6 +84,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -181,6 +182,7 @@ fun NewYearSnowCap(
     modifier =
       modifier
         .offset(y = (-1).dp)
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache {
           val w = size.width
           val h = size.height

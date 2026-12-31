@@ -1,0 +1,1047 @@
+package com.example.ui.components
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.util.LruCache
+import android.view.LayoutInflater
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.annotation.OptIn
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.example.R
+import com.example.model.StreamKind
+import com.example.model.StreamResolution
+import com.example.model.VideoStreamTelemetry
+import com.example.ui.theme.ViturTheme
+import kotlinx.coroutines.delay
+
+private class VideoLoadTracker(
+  var loadedUrl: String? = null,
+  var loadedForceHls: Boolean = false,
+  var loadedLoop: Boolean = false,
+  var readyNotified: Boolean = false,
+)
+
+@OptIn(UnstableApi::class)
+@Composable
+fun Media3VideoBox(
+  videoUrl: String,
+  forceHlsMimeType: Boolean,
+  muted: Boolean,
+  autoPlay: Boolean,
+  loop: Boolean,
+  modifier: Modifier = Modifier,
+  useTextureView: Boolean = false,
+  resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+  isPaused: Boolean = false,
+  enableTelemetry: Boolean = true,
+  switchDebounceMs: Long = 0L,
+  suppressScreensaverWhilePlaying: Boolean = false,
+  keepScreenOnWhilePlaying: Boolean = false,
+  onPlaybackReady: () -> Unit = {},
+  onPlaybackError: (String) -> Unit = {},
+  onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
+  onSnapshotCapturedOnDispose: ((String, ImageBitmap) -> Unit)? = null,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val latestVideoUrl by rememberUpdatedState(videoUrl)
+  val latestForceHls by rememberUpdatedState(forceHlsMimeType)
+  val latestAutoPlay by rememberUpdatedState(autoPlay)
+  val latestIsPaused by rememberUpdatedState(isPaused)
+  val latestEnableTelemetry by rememberUpdatedState(enableTelemetry)
+  val latestSuppressScreensaver by rememberUpdatedState(suppressScreensaverWhilePlaying)
+  val latestKeepScreenOn by rememberUpdatedState(keepScreenOnWhilePlaying)
+  val latestOnPlaybackReady by rememberUpdatedState(onPlaybackReady)
+  val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
+  val latestOnTelemetryUpdated by rememberUpdatedState(onTelemetryUpdated)
+  val latestOnSnapshotCaptured by rememberUpdatedState(onSnapshotCapturedOnDispose)
+  var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+  var isPlaybackActiveForGuard by remember { mutableStateOf(false) }
+  val playbackGuardToken = remember { Any() }
+
+  // Keep a single ExoPlayer alive across URL changes so switching cameras never tears down
+  // MediaCodec / loader threads on the main thread.
+  val exoPlayer =
+    remember(context) {
+      val httpFactory =
+        DefaultHttpDataSource.Factory()
+          .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
+          .setAllowCrossProtocolRedirects(true)
+          .setConnectTimeoutMs(8_000)
+          .setReadTimeoutMs(12_000)
+
+      val renderersFactory =
+        DefaultRenderersFactory(context)
+          .setEnableDecoderFallback(true)
+
+      val loadControl =
+        DefaultLoadControl.Builder()
+          .setBufferDurationsMs(1_500, 6_000, 500, 1_000)
+          .setTargetBufferBytes(6 * 1024 * 1024)
+          .setPrioritizeTimeOverSizeThresholds(false)
+          .build()
+
+      ExoPlayer.Builder(context, renderersFactory)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        .setLoadControl(loadControl)
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        .build()
+    }
+  val loadTracker = remember(exoPlayer) { VideoLoadTracker() }
+
+  fun notifyReadyIfCurrent() {
+    if (loadTracker.loadedUrl == latestVideoUrl && !loadTracker.readyNotified) {
+      loadTracker.readyNotified = true
+      latestOnPlaybackReady()
+    }
+  }
+
+  fun pushTelemetry(sizeOverride: VideoSize? = null) {
+    if (!latestEnableTelemetry) return
+    val vf = exoPlayer.videoFormat
+    val af = exoPlayer.audioFormat
+    val vSize = sizeOverride ?: exoPlayer.videoSize
+    val w = if (vSize.width > 0) vSize.width else (vf?.width?.coerceAtLeast(0) ?: 0)
+    val h = if (vSize.height > 0) vSize.height else (vf?.height?.coerceAtLeast(0) ?: 0)
+    val fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f
+    val bitrate = vf?.bitrate?.takeIf { it > 0 } ?: 0
+    val codec = mapMimeToCodecLabel(vf?.sampleMimeType)
+    val protocol = if (latestForceHls) "HLS • M3U8" else "Прямой поток"
+    val dropped = exoPlayer.videoDecoderCounters?.droppedBufferCount ?: 0
+    val playbackLabel =
+      when (exoPlayer.playbackState) {
+        Player.STATE_READY -> if (exoPlayer.isPlaying) "Воспроизведение" else "Пауза"
+        Player.STATE_BUFFERING -> "Буферизация…"
+        Player.STATE_ENDED -> "Завершён"
+        else -> "Подключение…"
+      }
+    latestOnTelemetryUpdated(
+      VideoStreamTelemetry(
+        width = w,
+        height = h,
+        frameRate = fps,
+        bitrateBps = bitrate,
+        codecLabel = codec,
+        mimeType = vf?.sampleMimeType.orEmpty(),
+        protocolLabel = protocol,
+        bufferPercent = exoPlayer.bufferedPercentage.coerceIn(0, 100),
+        bufferedDurationMs = exoPlayer.totalBufferedDuration.coerceAtLeast(0L),
+        droppedFrames = dropped.coerceAtLeast(0),
+        audioCodecLabel = mapAudioMimeToLabel(af?.sampleMimeType),
+        audioSampleRateHz = af?.sampleRate?.takeIf { it > 0 } ?: 0,
+        audioChannels = af?.channelCount?.takeIf { it > 0 } ?: 0,
+        playbackStateLabel = playbackLabel,
+        isPlaying = exoPlayer.isPlaying || exoPlayer.playbackState == Player.STATE_READY,
+      )
+    )
+  }
+
+  LaunchedEffect(exoPlayer, videoUrl, forceHlsMimeType, loop) {
+    val alreadyLoadedSame =
+      loadTracker.loadedUrl == videoUrl &&
+        loadTracker.loadedForceHls == forceHlsMimeType &&
+        loadTracker.loadedLoop == loop
+    if (alreadyLoadedSame) {
+      exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
+      if (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+        notifyReadyIfCurrent()
+      }
+      return@LaunchedEffect
+    }
+
+    val isSwitch = loadTracker.loadedUrl != null
+    if (isSwitch && switchDebounceMs > 0L) {
+      // Pause current decode immediately during fast scrubbing and only prepare once settled.
+      exoPlayer.playWhenReady = false
+      delay(switchDebounceMs)
+    }
+
+    loadTracker.loadedUrl = videoUrl
+    loadTracker.loadedForceHls = forceHlsMimeType
+    loadTracker.loadedLoop = loop
+    loadTracker.readyNotified = false
+
+    val itemBuilder = MediaItem.Builder().setUri(videoUrl)
+    if (forceHlsMimeType) {
+      itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+    }
+    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    exoPlayer.volume = if (muted) 0f else 1f
+    exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
+    exoPlayer.setMediaItem(itemBuilder.build(), /* resetPosition = */ true)
+    if (!latestIsPaused) {
+      exoPlayer.prepare()
+    }
+  }
+
+  LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
+
+  LaunchedEffect(exoPlayer, autoPlay, isPaused) {
+    if (loadTracker.loadedUrl == videoUrl) {
+      val shouldPlay = autoPlay && !isPaused
+      exoPlayer.playWhenReady = shouldPlay
+      if (!isPaused && exoPlayer.playbackState == Player.STATE_IDLE) {
+        exoPlayer.prepare()
+      }
+    }
+  }
+
+  // Automatically pause video preview during rapid D-pad scrolling / active navigation to prevent VDEC frame drops
+  LaunchedEffect(exoPlayer) {
+    while (true) {
+      delay(100L)
+      val navigating = UiPerfThrottle.isActivelyNavigating()
+      if (navigating && exoPlayer.isPlaying) {
+        exoPlayer.playWhenReady = false
+      } else if (!navigating && !latestIsPaused && latestAutoPlay && !exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+        exoPlayer.playWhenReady = true
+      }
+    }
+  }
+
+  LaunchedEffect(exoPlayer, videoUrl, enableTelemetry, isPaused) {
+    if (!enableTelemetry || isPaused) return@LaunchedEffect
+    while (true) {
+      delay(1_500L)
+      if (exoPlayer.playbackState == Player.STATE_READY) {
+        pushTelemetry()
+      }
+    }
+  }
+
+  DisposableEffect(exoPlayer, lifecycleOwner) {
+    val listener =
+      object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+          val playingNow =
+            !latestIsPaused &&
+              latestAutoPlay &&
+              (exoPlayer.isPlaying || playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+          isPlaybackActiveForGuard = playingNow
+          if (playbackState == Player.STATE_READY) {
+            pushTelemetry()
+            if (exoPlayer.isPlaying) {
+              notifyReadyIfCurrent()
+            }
+          }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+          val playingNow =
+            !latestIsPaused &&
+              latestAutoPlay &&
+              (isPlaying || exoPlayer.playbackState == Player.STATE_BUFFERING)
+          isPlaybackActiveForGuard = playingNow
+          if (isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+            notifyReadyIfCurrent()
+            pushTelemetry()
+          }
+        }
+
+        override fun onRenderedFirstFrame() {
+          isPlaybackActiveForGuard = !latestIsPaused && latestAutoPlay
+          notifyReadyIfCurrent()
+          pushTelemetry()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+          pushTelemetry(videoSize)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+          isPlaybackActiveForGuard = false
+          if (loadTracker.loadedUrl == latestVideoUrl) {
+            latestOnPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
+          }
+        }
+      }
+    val lifecycleObserver = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+        Lifecycle.Event.ON_RESUME -> if (latestAutoPlay && !latestIsPaused) exoPlayer.play()
+        else -> Unit
+      }
+    }
+    exoPlayer.addListener(listener)
+    lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+    onDispose {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
+      runCatching {
+        val cb = latestOnSnapshotCaptured
+        val activeUrl = loadTracker.loadedUrl
+        if (cb != null && !activeUrl.isNullOrBlank() && loadTracker.readyNotified) {
+          val tex = findTextureViewInHierarchy(playerViewRef)
+          if (tex != null && tex.isAvailable && tex.width > 0 && tex.height > 0) {
+            val targetW = tex.width.coerceAtMost(640)
+            val targetH = (targetW * tex.height / tex.width).coerceAtLeast(1)
+            tex.getBitmap(targetW, targetH)?.let { bmp ->
+              if (isBitmapLikelyPopulated(bmp)) {
+                cb(activeUrl, bmp.asImageBitmap())
+              }
+            }
+          }
+        }
+      }
+      runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
+      runCatching { exoPlayer.removeListener(listener) }
+      // Detach Surface/TextureView before stopping & releasing MediaCodec to prevent TV VDEC hang
+      runCatching {
+        playerViewRef?.keepScreenOn = false
+        playerViewRef?.player = null
+      }
+      playerViewRef = null
+      runCatching {
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        exoPlayer.release()
+      }
+    }
+  }
+
+  val shouldGuardActiveVideo =
+    !isPaused &&
+      autoPlay &&
+      (isPlaybackActiveForGuard || exoPlayer.isPlaying)
+
+  DisposableEffect(suppressScreensaverWhilePlaying, shouldGuardActiveVideo) {
+    if (suppressScreensaverWhilePlaying && shouldGuardActiveVideo) {
+      ScreensaverActivityTracker.registerVideoPlayback(playbackGuardToken)
+    } else {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
+    }
+    onDispose {}
+  }
+
+  AndroidView(
+    factory = { ctx ->
+      val view =
+        if (useTextureView) {
+          LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null) as PlayerView
+        } else {
+          PlayerView(ctx)
+        }
+      playerViewRef = view
+      view.apply {
+        layoutParams =
+          ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
+        useController = false
+        this.resizeMode = resizeMode
+        setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        clipToOutline = true
+        visibility = if (isPaused) View.GONE else View.VISIBLE
+        keepScreenOn = latestKeepScreenOn && !isPaused
+        player = exoPlayer
+      }
+    },
+    update = { view ->
+      if (playerViewRef !== view) playerViewRef = view
+      if (view.player !== exoPlayer) view.player = exoPlayer
+      if (view.resizeMode != resizeMode) {
+        view.resizeMode = resizeMode
+      }
+      val wantKeepScreenOn = latestKeepScreenOn && shouldGuardActiveVideo
+      if (view.keepScreenOn != wantKeepScreenOn) {
+        view.keepScreenOn = wantKeepScreenOn
+      }
+      val targetVisibility = if (isPaused) View.GONE else View.VISIBLE
+      if (view.visibility != targetVisibility) {
+        view.visibility = targetVisibility
+      }
+    },
+    onRelease = { view ->
+      runCatching {
+        view.keepScreenOn = false
+        view.player = null
+      }
+      if (playerViewRef === view) playerViewRef = null
+    },
+    modifier = modifier,
+  )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun YouTubePreviewBox(
+  videoId: String,
+  modifier: Modifier = Modifier,
+  suppressScreensaverWhilePlaying: Boolean = true,
+  keepScreenOnWhilePlaying: Boolean = true,
+  onPlaybackReady: () -> Unit = {},
+) {
+  val playbackGuardToken = remember { Any() }
+  DisposableEffect(suppressScreensaverWhilePlaying, videoId) {
+    if (suppressScreensaverWhilePlaying && videoId.isNotBlank()) {
+      ScreensaverActivityTracker.registerVideoPlayback(playbackGuardToken)
+    }
+    onDispose {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
+    }
+  }
+  val embedHtml =
+    remember(videoId) {
+      """
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        <style>
+          html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+          }
+          iframe {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: 0;
+            pointer-events: none;
+          }
+        </style>
+      </head>
+      <body>
+        <iframe
+          src="https://www.youtube.com/embed/$videoId?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&loop=1&playlist=$videoId"
+          allow="autoplay; encrypted-media; picture-in-picture"
+          allowfullscreen>
+        </iframe>
+      </body>
+      </html>
+      """.trimIndent()
+    }
+
+  AndroidView(
+    factory = { ctx ->
+      WebView(ctx).apply {
+        layoutParams =
+          ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
+        setBackgroundColor(AndroidColor.TRANSPARENT)
+        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        keepScreenOn = keepScreenOnWhilePlaying
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isClickable = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        settings.apply {
+          javaScriptEnabled = true
+          domStorageEnabled = true
+          mediaPlaybackRequiresUserGesture = false
+          useWideViewPort = true
+          loadWithOverviewMode = true
+          mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+          userAgentString =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        }
+        webChromeClient = WebChromeClient()
+        webViewClient =
+          object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+              onPlaybackReady()
+            }
+          }
+        tag = videoId
+        loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+      }
+    },
+    update = { webView ->
+      if (webView.keepScreenOn != keepScreenOnWhilePlaying) {
+        webView.keepScreenOn = keepScreenOnWhilePlaying
+      }
+      if (webView.tag != videoId) {
+        webView.tag = videoId
+        webView.loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+      }
+    },
+    onRelease = { webView ->
+      runCatching {
+        webView.keepScreenOn = false
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = null
+        webView.stopLoading()
+        webView.loadUrl("about:blank")
+        webView.removeAllViews()
+        webView.destroy()
+      }
+    },
+    modifier = modifier,
+  )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun CameraStreamSurface(
+  resolution: StreamResolution,
+  isMuted: Boolean,
+  reloadNonce: Int,
+  modifier: Modifier = Modifier,
+  useTextureView: Boolean = false,
+  isPaused: Boolean = false,
+  enableTelemetry: Boolean = true,
+  switchDebounceMs: Long = 0L,
+  suppressScreensaverWhilePlaying: Boolean = false,
+  keepScreenOnWhilePlaying: Boolean = false,
+  onTokenRefreshNeeded: () -> Unit = {},
+  onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
+  onError: (String) -> Unit = {},
+) {
+  var exoError by remember(resolution.url, resolution.kind, reloadNonce) {
+    mutableStateOf<String?>(null)
+  }
+  var autoRefreshCount by remember(resolution.url, reloadNonce) { mutableIntStateOf(0) }
+  var webLoading by remember(resolution.url, resolution.kind, reloadNonce) { mutableStateOf(true) }
+
+  val colors = ViturTheme.colors
+  val bgBrush =
+    remember(colors.backgroundDeep, colors.backgroundMid, colors.backgroundGlow) {
+      Brush.linearGradient(
+        listOf(colors.backgroundDeep, colors.backgroundMid, colors.backgroundGlow)
+      )
+    }
+
+  Box(
+    modifier = modifier.background(bgBrush),
+    contentAlignment = Alignment.Center,
+  ) {
+    when {
+      resolution.kind == StreamKind.PROBING -> {
+        CameraConnectingState(isPaused = isPaused)
+      }
+      resolution.kind == StreamKind.ERROR -> {
+        CameraErrorState(message = resolution.errorMessage ?: "Не удалось открыть поток камеры")
+      }
+      (resolution.kind == StreamKind.EXOPLAYER_HLS ||
+        resolution.kind == StreamKind.EXOPLAYER_MEDIA) && exoError == null -> {
+        var ready by remember(resolution.url, reloadNonce) { mutableStateOf(false) }
+        val cachedFrame = remember(resolution.url) { CameraSnapshotCache.get(resolution.url) }
+        Media3VideoBox(
+          videoUrl = resolution.url,
+          forceHlsMimeType = resolution.kind == StreamKind.EXOPLAYER_HLS,
+          muted = isMuted,
+          autoPlay = true,
+          loop = false,
+          useTextureView = useTextureView,
+          isPaused = isPaused,
+          enableTelemetry = enableTelemetry,
+          switchDebounceMs = switchDebounceMs,
+          suppressScreensaverWhilePlaying = suppressScreensaverWhilePlaying,
+          keepScreenOnWhilePlaying = keepScreenOnWhilePlaying,
+          modifier = Modifier.fillMaxSize(),
+          onPlaybackReady = {
+            ready = true
+            autoRefreshCount = 0
+          },
+          onTelemetryUpdated = onTelemetryUpdated,
+          onSnapshotCapturedOnDispose = { url, bmp ->
+            CameraSnapshotCache.put(url, bmp)
+          },
+          onPlaybackError = { err ->
+            // Automatically refresh Apps Script token when the Beltelecom HLS token expires
+            if (autoRefreshCount < 3) {
+              autoRefreshCount++
+              onTokenRefreshNeeded()
+            } else {
+              exoError = err
+              onError(err)
+            }
+          },
+        )
+        if (!ready && !isPaused) {
+          if (cachedFrame != null) {
+            Image(
+              bitmap = cachedFrame,
+              contentDescription = null,
+              contentScale = ContentScale.Crop,
+              filterQuality = FilterQuality.Low,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+              modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(
+                color = colors.glowAccent.copy(alpha = 0.85f),
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(22.dp),
+              )
+            }
+          } else {
+            CameraConnectingState(isPaused = false)
+          }
+        }
+      }
+      exoError != null -> {
+        CameraErrorState(message = "Ошибка потока: $exoError")
+      }
+      else -> {
+        AndroidView(
+          factory = { ctx ->
+            WebView(ctx).apply {
+              layoutParams =
+                ViewGroup.LayoutParams(
+                  ViewGroup.LayoutParams.MATCH_PARENT,
+                  ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+              setBackgroundColor(AndroidColor.parseColor("#060C1C"))
+              setLayerType(View.LAYER_TYPE_HARDWARE, null)
+              isFocusable = false
+              isFocusableInTouchMode = false
+              descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+              settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                cacheMode = WebSettings.LOAD_NO_CACHE
+              }
+              webChromeClient = WebChromeClient()
+              webViewClient =
+                object : WebViewClient() {
+                  override fun onPageFinished(view: WebView?, url: String?) {
+                    webLoading = false
+                    view?.evaluateJavascript(
+                      """
+                      (function() {
+                        var style = document.createElement('style');
+                        style.innerHTML = 'html, body { margin:0!important; padding:0!important; background:#060C1C!important; overflow:hidden!important; width:100vw!important; height:100vh!important; display:flex!important; align-items:center!important; justify-content:center!important; } video, img, canvas { width:100vw!important; height:100vh!important; object-fit:cover!important; max-width:100vw!important; max-height:100vh!important; }';
+                        document.head.appendChild(style);
+                        var vids = document.querySelectorAll('video');
+                        vids.forEach(function(v) { v.muted = ${isMuted}; v.play && v.play().catch(function(){}); });
+                      })();
+                      """
+                        .trimIndent(),
+                      null,
+                    )
+                  }
+
+                  override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                  ) {
+                    if (request?.isForMainFrame == true) {
+                      webLoading = false
+                      onError("Ошибка загрузки (${error?.errorCode ?: -1})")
+                    }
+                  }
+                }
+              loadUrl(resolution.url)
+            }
+          },
+          update = { webView ->
+            val currentTag = webView.tag as? Pair<String, Int>
+            val targetTag = resolution.url to reloadNonce
+            if (currentTag != targetTag) {
+              webView.tag = targetTag
+              webLoading = true
+              webView.loadUrl(resolution.url)
+            }
+            val targetVisibility = if (isPaused) View.INVISIBLE else View.VISIBLE
+            if (webView.visibility != targetVisibility) {
+              webView.visibility = targetVisibility
+              if (isPaused) {
+                runCatching { webView.onPause() }
+              } else {
+                runCatching { webView.onResume() }
+              }
+            }
+          },
+          onRelease = { webView ->
+            runCatching {
+              webView.webViewClient = WebViewClient()
+              webView.webChromeClient = null
+              webView.stopLoading()
+              webView.loadUrl("about:blank")
+              webView.removeAllViews()
+              webView.destroy()
+            }
+          },
+          modifier = Modifier.fillMaxSize(),
+        )
+        if (webLoading) {
+          CameraConnectingState()
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CameraConnectingState(isPaused: Boolean = false) {
+  val colors = ViturTheme.colors
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Box(
+      modifier =
+        Modifier.size(48.dp)
+          .background(colors.cameraAccent.copy(alpha = 0.16f), CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Videocam,
+        contentDescription = null,
+        tint = colors.cameraAccent,
+        modifier = Modifier.size(26.dp),
+      )
+    }
+    if (!isPaused) {
+      Spacer(modifier = Modifier.height(8.dp))
+      CircularProgressIndicator(
+        color = colors.glowAccent,
+        strokeWidth = 2.dp,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+      text = "Подключение к камере…",
+      style = MaterialTheme.typography.bodyMedium,
+      color = colors.textSecondary,
+    )
+  }
+}
+
+private fun mapMimeToCodecLabel(mimeType: String?): String =
+  when (mimeType?.lowercase()) {
+    MimeTypes.VIDEO_H264 -> "H.264 / AVC"
+    MimeTypes.VIDEO_H265 -> "H.265 / HEVC"
+    MimeTypes.VIDEO_VP9 -> "VP9"
+    MimeTypes.VIDEO_AV1 -> "AV1"
+    MimeTypes.VIDEO_MP4V -> "MPEG-4"
+    null, "" -> "Авто"
+    else -> mimeType.substringAfter('/').uppercase()
+  }
+
+private fun mapAudioMimeToLabel(mimeType: String?): String =
+  when (mimeType?.lowercase()) {
+    MimeTypes.AUDIO_AAC -> "AAC"
+    MimeTypes.AUDIO_MPEG -> "MP3"
+    MimeTypes.AUDIO_OPUS -> "Opus"
+    MimeTypes.AUDIO_VORBIS -> "Vorbis"
+    MimeTypes.AUDIO_AC3 -> "AC-3"
+    MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+    MimeTypes.AUDIO_FLAC -> "FLAC"
+    null, "" -> ""
+    else -> mimeType.substringAfter('/').uppercase()
+  }
+
+@Composable
+private fun CameraErrorState(message: String) {
+  val colors = ViturTheme.colors
+  Column(
+    modifier = Modifier.padding(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Icon(
+      imageVector = Icons.Rounded.WarningAmber,
+      contentDescription = null,
+      tint = colors.cameraAccent,
+      modifier = Modifier.size(30.dp),
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+      text = message,
+      style = MaterialTheme.typography.bodyMedium,
+      color = colors.textPrimary,
+      textAlign = TextAlign.Center,
+    )
+  }
+}
+
+internal object CameraSnapshotCache {
+  private val cache = LruCache<String, ImageBitmap>(48)
+
+  fun get(url: String): ImageBitmap? = cache.get(url)
+
+  fun put(url: String, bitmap: ImageBitmap) {
+    if (url.isNotBlank()) {
+      cache.put(url, bitmap)
+    }
+  }
+
+  fun clear() {
+    cache.evictAll()
+  }
+}
+
+private fun findTextureViewInHierarchy(view: View?): TextureView? {
+  if (view == null) return null
+  if (view is TextureView) return view
+  if (view is ViewGroup) {
+    for (i in 0 until view.childCount) {
+      findTextureViewInHierarchy(view.getChildAt(i))?.let { return it }
+    }
+  }
+  return null
+}
+
+private fun isBitmapLikelyPopulated(bitmap: Bitmap): Boolean {
+  val w = bitmap.width
+  val h = bitmap.height
+  if (w <= 0 || h <= 0) return false
+  val steps = 4
+  for (ix in 1..steps) {
+    val x = (w * ix / (steps + 1)).coerceIn(0, w - 1)
+    for (iy in 1..steps) {
+      val y = (h * iy / (steps + 1)).coerceIn(0, h - 1)
+      val px = bitmap.getPixel(x, y)
+      val alpha = (px ushr 24) and 0xFF
+      val r = (px ushr 16) and 0xFF
+      val g = (px ushr 8) and 0xFF
+      val b = px and 0xFF
+      if (alpha > 16 && (r > 3 || g > 3 || b > 3)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun CameraSnapshotProbePlayer(
+  streamUrl: String,
+  onSnapshotCaptured: (ImageBitmap) -> Unit,
+  onProbeFailed: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val latestOnCaptured by rememberUpdatedState(onSnapshotCaptured)
+  val latestOnFailed by rememberUpdatedState(onProbeFailed)
+
+  var playerViewRef by remember(streamUrl) { mutableStateOf<PlayerView?>(null) }
+  var firstFrameReady by remember(streamUrl) { mutableStateOf(false) }
+  var settledResult by remember(streamUrl) { mutableStateOf(false) }
+
+  val exoPlayer =
+    remember(context, streamUrl) {
+      val httpFactory =
+        DefaultHttpDataSource.Factory()
+          .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
+          .setAllowCrossProtocolRedirects(true)
+          .setConnectTimeoutMs(5_500)
+          .setReadTimeoutMs(7_500)
+
+      val loadControl =
+        DefaultLoadControl.Builder()
+          .setBufferDurationsMs(1_000, 3_500, 350, 700)
+          .setPrioritizeTimeOverSizeThresholds(true)
+          .build()
+
+      ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        .setLoadControl(loadControl)
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        .build()
+    }
+
+  LaunchedEffect(exoPlayer, streamUrl) {
+    val itemBuilder = MediaItem.Builder().setUri(streamUrl)
+    if (streamUrl.contains(".m3u8", ignoreCase = true) ||
+      streamUrl.contains("playlist", ignoreCase = true)
+    ) {
+      itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+    }
+    exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
+    exoPlayer.volume = 0f
+    exoPlayer.playWhenReady = true
+    exoPlayer.setMediaItem(itemBuilder.build())
+    exoPlayer.prepare()
+  }
+
+  DisposableEffect(exoPlayer, lifecycleOwner) {
+    val listener =
+      object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+          firstFrameReady = true
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+          if (playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+            firstFrameReady = true
+          }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+          if (!settledResult) {
+            settledResult = true
+            latestOnFailed("Нет сигнала")
+          }
+        }
+      }
+    val lifecycleObserver = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+        Lifecycle.Event.ON_RESUME -> if (!settledResult) exoPlayer.play()
+        else -> Unit
+      }
+    }
+    exoPlayer.addListener(listener)
+    lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+    onDispose {
+      runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
+      runCatching { exoPlayer.removeListener(listener) }
+      runCatching {
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        exoPlayer.release()
+      }
+    }
+  }
+
+  LaunchedEffect(firstFrameReady, streamUrl) {
+    if (!firstFrameReady || settledResult) return@LaunchedEffect
+    delay(180L)
+    for (attempt in 0 until 4) {
+      if (settledResult) break
+      val tv = findTextureViewInHierarchy(playerViewRef)
+      if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+        val rawCaptured = runCatching { tv.getBitmap(384, 216) }.getOrNull()
+        if (rawCaptured != null && (isBitmapLikelyPopulated(rawCaptured) || attempt >= 2)) {
+          val compact =
+            runCatching { rawCaptured.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+          val finalBmp =
+            if (compact != null) {
+              rawCaptured.recycle()
+              compact
+            } else {
+              rawCaptured
+            }
+          settledResult = true
+          runCatching { exoPlayer.pause() }
+          latestOnCaptured(finalBmp.asImageBitmap())
+          break
+        }
+        rawCaptured?.recycle()
+      }
+      delay(150L)
+    }
+    if (!settledResult) {
+      settledResult = true
+      latestOnFailed("Нет сигнала")
+    }
+  }
+
+  LaunchedEffect(streamUrl) {
+    delay(7_000L)
+    if (!settledResult) {
+      settledResult = true
+      latestOnFailed("Нет сигнала")
+    }
+  }
+
+  Box(modifier = modifier) {
+    AndroidView(
+      factory = { ctx ->
+        (LayoutInflater.from(ctx).inflate(R.layout.player_texture_view, null) as PlayerView).apply {
+          layoutParams =
+            ViewGroup.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT,
+              ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+          useController = false
+          resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+          setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+          isFocusable = false
+          isFocusableInTouchMode = false
+          descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+          clipToOutline = true
+          player = exoPlayer
+          playerViewRef = this
+        }
+      },
+      update = { view ->
+        playerViewRef = view
+        if (view.player !== exoPlayer) view.player = exoPlayer
+      },
+      modifier = Modifier.fillMaxSize(),
+    )
+
+    if (!firstFrameReady) {
+      CameraConnectingState()
+    }
+  }
+}

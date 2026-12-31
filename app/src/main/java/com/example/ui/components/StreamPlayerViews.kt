@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.TextureView
@@ -77,6 +78,7 @@ import com.example.model.StreamResolution
 import com.example.model.VideoStreamTelemetry
 import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private class VideoLoadTracker(
   var loadedUrl: String? = null,
@@ -140,7 +142,7 @@ fun Media3VideoBox(
 
       val loadControl =
         DefaultLoadControl.Builder()
-          .setBufferDurationsMs(1_500, 6_000, 500, 1_000)
+          .setBufferDurationsMs(1_200, 2_500, 400, 800)
           .setTargetBufferBytes(6 * 1024 * 1024)
           .setPrioritizeTimeOverSizeThresholds(false)
           .build()
@@ -250,14 +252,23 @@ fun Media3VideoBox(
     }
   }
 
-  // Automatically pause video preview during rapid D-pad scrolling / active navigation to prevent VDEC frame drops
+  // Reactively pause video preview during rapid D-pad scrolling without waking up in idle
   LaunchedEffect(exoPlayer) {
-    while (true) {
-      delay(100L)
-      val navigating = UiPerfThrottle.isActivelyNavigating()
-      if (navigating && exoPlayer.isPlaying) {
-        exoPlayer.playWhenReady = false
-      } else if (!navigating && !latestIsPaused && latestAutoPlay && !exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+    UiPerfThrottle.lastInteractionMs.collectLatest { lastMs ->
+      if (lastMs <= 0L) return@collectLatest
+      val remaining = UiPerfThrottle.DEFAULT_COOLDOWN_MS - (SystemClock.uptimeMillis() - lastMs)
+      if (remaining > 0L) {
+        if (exoPlayer.isPlaying) {
+          exoPlayer.playWhenReady = false
+        }
+        delay(remaining)
+      }
+      if (
+        !latestIsPaused &&
+          latestAutoPlay &&
+          !exoPlayer.isPlaying &&
+          exoPlayer.playbackState == Player.STATE_READY
+      ) {
         exoPlayer.playWhenReady = true
       }
     }

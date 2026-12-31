@@ -131,6 +131,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.DiagnosticsState
+import com.example.data.SystemMonitorState
+import com.example.data.YandexSmartHomeState
 import com.example.model.AppItem
 import com.example.model.AppUpdatePhase
 import com.example.model.HdmiInputItem
@@ -139,6 +143,7 @@ import com.example.model.LauncherTab
 import com.example.model.PreviewItem
 import com.example.model.PreviewSourceOption
 import com.example.model.QuickActionKind
+import com.example.model.StreamResolution
 import com.example.data.YandexScenario
 import com.example.data.YandexSmartDevice
 import com.example.model.WeatherInfo
@@ -153,6 +158,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val DockTileShape = RoundedCornerShape(13.dp)
@@ -215,53 +224,50 @@ fun AeroTopBar(
       )
     }
 
-    Surface(
-      shape = layoutTheme.topBarContainerShape,
-      color =
-        when {
-          isMacOsStyle -> Color(0x80121622)
-          isPsStyle -> Color(0x660B1733)
-          else -> colors.surfaceGlass
-        },
-      border =
-        BorderStroke(
-          1.dp,
-          if (isMacOsStyle || isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle,
-        ),
+    val topBarShape = layoutTheme.topBarContainerShape
+    val topBarBg =
+      when {
+        isMacOsStyle -> Color(0x80121622)
+        isPsStyle -> Color(0x660B1733)
+        else -> colors.surfaceGlass
+      }
+    val topBarBorder =
+      if (isMacOsStyle || isPsStyle) Color.White.copy(alpha = 0.14f) else colors.borderSubtle
+    Row(
+      modifier =
+        Modifier.background(topBarBg, topBarShape)
+          .border(1.dp, topBarBorder, topBarShape)
+          .padding(3.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(
-        modifier = Modifier.padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+      TopPillTab(
+        label = "Главная",
+        selected = activeTab == LauncherTab.HOME,
+        onClick = { onSelectTab(LauncherTab.HOME) },
+        modifier =
+          Modifier.focusProperties { canFocus = !blockFocus }
+            .focusRequester(homeTabFocusRequester)
+            .testTag("tab_home"),
+      )
+      TopPillTab(
+        label = "Приложения",
+        selected = activeTab == LauncherTab.APPS,
+        onClick = { onSelectTab(LauncherTab.APPS) },
+        modifier =
+          Modifier.focusProperties { canFocus = !blockFocus }
+            .focusRequester(appsTabFocusRequester)
+            .testTag("tab_apps"),
+      )
+      if (showWeatherTab) {
         TopPillTab(
-          label = "Главная",
-          selected = activeTab == LauncherTab.HOME,
-          onClick = { onSelectTab(LauncherTab.HOME) },
+          label = "Погода",
+          selected = activeTab == LauncherTab.WEATHER,
+          onClick = { onSelectTab(LauncherTab.WEATHER) },
           modifier =
             Modifier.focusProperties { canFocus = !blockFocus }
-              .focusRequester(homeTabFocusRequester)
-              .testTag("tab_home"),
+              .testTag("tab_weather"),
         )
-        TopPillTab(
-          label = "Приложения",
-          selected = activeTab == LauncherTab.APPS,
-          onClick = { onSelectTab(LauncherTab.APPS) },
-          modifier =
-            Modifier.focusProperties { canFocus = !blockFocus }
-              .focusRequester(appsTabFocusRequester)
-              .testTag("tab_apps"),
-        )
-        if (showWeatherTab) {
-          TopPillTab(
-            label = "Погода",
-            selected = activeTab == LauncherTab.WEATHER,
-            onClick = { onSelectTab(LauncherTab.WEATHER) },
-            modifier =
-              Modifier.focusProperties { canFocus = !blockFocus }
-                .testTag("tab_weather"),
-          )
-        }
       }
     }
 
@@ -1225,6 +1231,11 @@ fun HomeDashboardContent(
   onBoostTv: () -> Unit = {},
   onOpenSourceMenu: () -> Unit = {},
   carouselBridgeFocusRequester: FocusRequester = remember { FocusRequester() },
+  systemVolumeFlow: StateFlow<Int> = remember(state.systemVolumePercent) { MutableStateFlow(state.systemVolumePercent) },
+  yandexSmartHomeFlow: StateFlow<YandexSmartHomeState> = remember(state.yandexSmartHome) { MutableStateFlow(state.yandexSmartHome) },
+  systemMonitorFlow: StateFlow<SystemMonitorState> = remember(state.systemMonitor) { MutableStateFlow(state.systemMonitor) },
+  diagnosticsFlow: StateFlow<DiagnosticsState> = remember(state.diagnostics) { MutableStateFlow(state.diagnostics) },
+  cameraResolutionFlow: StateFlow<StreamResolution> = remember(state.cameraResolution) { MutableStateFlow(state.cameraResolution) },
   modifier: Modifier = Modifier,
 ) {
   val pageSize = 6
@@ -1264,6 +1275,13 @@ fun HomeDashboardContent(
   val isDockZoneActiveState = remember { mutableStateOf(true) }
   val localBrowsingAppState = remember { mutableStateOf<AppItem?>(state.settledApp ?: state.favoriteApps.firstOrNull()) }
 
+  val isDiagnosticsOverlayOpen by
+    remember(diagnosticsFlow) { diagnosticsFlow.map { it.isOpen }.distinctUntilChanged() }
+      .collectAsStateWithLifecycle(initialValue = false)
+  val isYandexOverlayOpen by
+    remember(yandexSmartHomeFlow) { yandexSmartHomeFlow.map { it.isOpen }.distinctUntilChanged() }
+      .collectAsStateWithLifecycle(initialValue = false)
+
   val isOverlayOpen =
     isExternalOverlayOpen ||
       state.isCameraFullscreen ||
@@ -1282,8 +1300,8 @@ fun HomeDashboardContent(
       state.isThemesOpen ||
       state.isWallpaperOpen ||
       state.isAboutOpen ||
-      state.diagnostics.isOpen ||
-      state.yandexSmartHome.isOpen ||
+      isDiagnosticsOverlayOpen ||
+      isYandexOverlayOpen ||
       state.isAddTileDialogOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
   var wasOverlayOpen by remember { mutableStateOf(isOverlayOpen) }
@@ -2092,8 +2110,21 @@ fun HomeDashboardContent(
   }
   if (activeLayoutIdNow == LayoutThemeId.CINEMA) {
     val isCompactMacOs = false
+    val macVolume by systemVolumeFlow.collectAsStateWithLifecycle()
+    val macYandex by yandexSmartHomeFlow.collectAsStateWithLifecycle()
+    val macMonitor by systemMonitorFlow.collectAsStateWithLifecycle()
+    val macCamRes by cameraResolutionFlow.collectAsStateWithLifecycle()
+    val macState =
+      remember(state, macVolume, macYandex, macMonitor, macCamRes) {
+        state.copy(
+          systemVolumePercent = macVolume,
+          yandexSmartHome = macYandex,
+          systemMonitor = macMonitor,
+          cameraResolution = macCamRes,
+        )
+      }
     MacOsHomeContent(
-      state = state,
+      state = macState,
       appsTabFocusRequester = appsTabFocusRequester,
       returnFromTopBarTick = returnFromTopBarTick,
       isOverlayOpen = isOverlayOpen,
@@ -2111,7 +2142,7 @@ fun HomeDashboardContent(
       quickInputsSlot = { onUp, _, _, canFocusInputs ->
         QuickInputsBar(
           hdmiInputs = visibleHdmiInputs,
-          volumePercent = state.systemVolumePercent,
+          volumePercent = macVolume,
           isWifiConnected = state.isWifiConnected,
           wifiNetworkName = state.wifiNetworkName,
           quickInputFocusRequesters = quickInputFocusRequesters,
@@ -2148,8 +2179,21 @@ fun HomeDashboardContent(
   }
 
   if (activeLayoutIdNow == LayoutThemeId.PRISM) {
+    val psVolume by systemVolumeFlow.collectAsStateWithLifecycle()
+    val psYandex by yandexSmartHomeFlow.collectAsStateWithLifecycle()
+    val psMonitor by systemMonitorFlow.collectAsStateWithLifecycle()
+    val psCamRes by cameraResolutionFlow.collectAsStateWithLifecycle()
+    val psState =
+      remember(state, psVolume, psYandex, psMonitor, psCamRes) {
+        state.copy(
+          systemVolumePercent = psVolume,
+          yandexSmartHome = psYandex,
+          systemMonitor = psMonitor,
+          cameraResolution = psCamRes,
+        )
+      }
     PlayStatoonHomeContent(
-      state = state,
+      state = psState,
       appsTabFocusRequester = appsTabFocusRequester,
       returnFromTopBarTick = returnFromTopBarTick,
       isOverlayOpen = isOverlayOpen,
@@ -2167,7 +2211,7 @@ fun HomeDashboardContent(
       quickInputsSlot = { onUp, expandAsCards ->
         QuickInputsBar(
           hdmiInputs = visibleHdmiInputs,
-          volumePercent = state.systemVolumePercent,
+          volumePercent = psVolume,
           isWifiConnected = state.isWifiConnected,
           wifiNetworkName = state.wifiNetworkName,
           quickInputFocusRequesters = quickInputFocusRequesters,
@@ -2373,8 +2417,9 @@ fun HomeDashboardContent(
             },
             modifier = cardMod,
             yandexContent = {
+              val yandexState by yandexSmartHomeFlow.collectAsStateWithLifecycle()
               HomeYandexSmartHomePanel(
-                state = state.yandexSmartHome,
+                state = yandexState,
                 isSplitMode = isCameraMode,
                 isCompact = isCompact,
                 enterTick = enterYandexTick,
@@ -2399,11 +2444,12 @@ fun HomeDashboardContent(
               )
             },
             statsContent = {
+              val monitorState by systemMonitorFlow.collectAsStateWithLifecycle()
               HomeSystemStatsBoostPanel(
-                snapshot = state.systemMonitor.snapshot,
-                isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
-                boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
-                lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                snapshot = monitorState.snapshot,
+                isBoosting = monitorState.isCleaningRam || monitorState.isClearingCovers,
+                boostCompleteTick = monitorState.homeBoostCompleteTick,
+                lastFreedBytes = monitorState.lastHomeBoostFreedBytes,
                 isCompact = isCompact,
                 enterTick = enterStatsTick,
                 restoreTick = restoreStatsTick,
@@ -2454,8 +2500,9 @@ fun HomeDashboardContent(
                   Box(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                   ) {
+                    val liveCamRes by cameraResolutionFlow.collectAsStateWithLifecycle()
                     CameraPreviewHero(
-                      cameraResolution = state.cameraResolution,
+                      cameraResolution = liveCamRes,
                       activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
                       activeCameraIndex = state.activeCameraIndex,
                       selectedCameraCount = state.selectedCameras.size,
@@ -2520,8 +2567,9 @@ fun HomeDashboardContent(
                   Box(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                   ) {
+                    val liveCamRes by cameraResolutionFlow.collectAsStateWithLifecycle()
                     CameraPreviewHero(
-                      cameraResolution = state.cameraResolution,
+                      cameraResolution = liveCamRes,
                       activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
                       activeCameraIndex = state.activeCameraIndex,
                       selectedCameraCount = state.selectedCameras.size,
@@ -2593,8 +2641,9 @@ fun HomeDashboardContent(
                   Box(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                   ) {
+                    val liveCamRes by cameraResolutionFlow.collectAsStateWithLifecycle()
                     DockSettledCameraHero(
-                      cameraResolution = state.cameraResolution,
+                      cameraResolution = liveCamRes,
                       activeCameraTitle = state.activeCameraEntry?.title.orEmpty(),
                       activeCameraIndex = state.activeCameraIndex,
                       selectedCameraCount = state.selectedCameras.size,
@@ -2623,11 +2672,12 @@ fun HomeDashboardContent(
                       modifier = Modifier.fillMaxSize(),
                     )
                   }
+                  val liveMonitor by systemMonitorFlow.collectAsStateWithLifecycle()
                   HomeSystemStatsBoostPanel(
-                    snapshot = state.systemMonitor.snapshot,
-                    isBoosting = state.systemMonitor.isCleaningRam || state.systemMonitor.isClearingCovers,
-                    boostCompleteTick = state.systemMonitor.homeBoostCompleteTick,
-                    lastFreedBytes = state.systemMonitor.lastHomeBoostFreedBytes,
+                    snapshot = liveMonitor.snapshot,
+                    isBoosting = liveMonitor.isCleaningRam || liveMonitor.isClearingCovers,
+                    boostCompleteTick = liveMonitor.homeBoostCompleteTick,
+                    lastFreedBytes = liveMonitor.lastHomeBoostFreedBytes,
                     isCompact = isCompact,
                     enterTick = enterStatsTick,
                     restoreTick = restoreStatsTick,
@@ -2709,9 +2759,10 @@ fun HomeDashboardContent(
       )
     }
     val quickInputsSlot: @Composable () -> Unit = {
+      val liveVolume by systemVolumeFlow.collectAsStateWithLifecycle()
       QuickInputsBar(
         hdmiInputs = visibleHdmiInputs,
-        volumePercent = state.systemVolumePercent,
+        volumePercent = liveVolume,
         isWifiConnected = state.isWifiConnected,
         wifiNetworkName = state.wifiNetworkName,
         quickInputFocusRequesters = quickInputFocusRequesters,
@@ -2861,45 +2912,35 @@ internal fun RightHeroPagerCard(
             }
           },
     ) {
-      if (!hasYandexPage) {
-        statsContent()
-      } else {
-        val pageOffset = pageToShow.toFloat()
+      if (!hasYandexPage || pageToShow == 1) {
         Box(
           modifier =
             Modifier.fillMaxSize()
-              .graphicsLayer {
-                translationX = -pageOffset * size.width
-                alpha = if (pageToShow == 0) 1f else 0f
-              }
               .focusGroup()
               .focusProperties {
                 canFocus = false
                 enter = {
-                  if (pageToShow == 0 && latestCanEnterInner) FocusRequester.Default
-                  else FocusRequester.Cancel
-                }
-              },
-        ) {
-          yandexContent()
-        }
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .graphicsLayer {
-                translationX = (1f - pageOffset) * size.width
-                alpha = if (pageToShow == 1) 1f else 0f
-              }
-              .focusGroup()
-              .focusProperties {
-                canFocus = false
-                enter = {
-                  if (pageToShow == 1 && latestCanEnterInner) FocusRequester.Default
+                  if (latestCanEnterInner) FocusRequester.Default
                   else FocusRequester.Cancel
                 }
               },
         ) {
           statsContent()
+        }
+      } else {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .focusGroup()
+              .focusProperties {
+                canFocus = false
+                enter = {
+                  if (latestCanEnterInner) FocusRequester.Default
+                  else FocusRequester.Cancel
+                }
+              },
+        ) {
+          yandexContent()
         }
       }
     }
@@ -3192,22 +3233,20 @@ private fun LiveClockAndWeather(
         horizontalArrangement = Arrangement.spacedBy(if (isStandardTheme) 12.dp else 10.dp),
       ) {
         if (!isWifiConnected) {
-          Surface(
-            shape = CircleShape,
-            color = colors.liveRed.copy(alpha = 0.22f),
-            border = BorderStroke(1.5.dp, colors.liveRed.copy(alpha = 0.88f)),
+          Box(
             modifier =
               Modifier.size(if (isCompact) 38.dp else 46.dp)
+                .background(colors.liveRed.copy(alpha = 0.22f), CircleShape)
+                .border(1.5.dp, colors.liveRed.copy(alpha = 0.88f), CircleShape)
                 .testTag("wifi_disconnected_badge"),
+            contentAlignment = Alignment.Center,
           ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.Rounded.WifiOff,
-                contentDescription = "Нет подключения по Wi-Fi",
-                tint = colors.liveRed,
-                modifier = Modifier.size(if (isCompact) 22.dp else 28.dp),
-              )
-            }
+            Icon(
+              imageVector = Icons.Rounded.WifiOff,
+              contentDescription = "Нет подключения по Wi-Fi",
+              tint = colors.liveRed,
+              modifier = Modifier.size(if (isCompact) 22.dp else 28.dp),
+            )
           }
         }
 
@@ -3253,14 +3292,14 @@ private fun LiveClockAndWeather(
     }
 
   if (isRandomBackdrop) {
-    Surface(
-      shape = layoutTheme.dockShape,
-      color = colors.surfaceGlass.copy(alpha = dockAlpha),
-      border = BorderStroke(1.dp, dockBorderColor),
+    val clockShape = layoutTheme.dockShape
+    Box(
+      modifier =
+        Modifier.background(colors.surfaceGlass.copy(alpha = dockAlpha), clockShape)
+          .border(1.dp, dockBorderColor, clockShape)
+          .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
-      Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)) {
-        content()
-      }
+      content()
     }
   } else {
     content()
@@ -3315,48 +3354,49 @@ private fun LargeWeatherIndicator(
       else -> 24.sp
     }
 
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = if (isRandomBackdrop) colors.surfaceGlass.copy(alpha = 0.56f) else colors.surfaceGlass,
-    border =
-      BorderStroke(
-        width = 1.dp,
-        color =
-          if (isRandomBackdrop) Color.White.copy(alpha = 0.18f)
-          else iconTint.copy(alpha = 0.45f),
-      ),
-    modifier = Modifier.padding(start = 4.dp).testTag("large_weather_indicator"),
-  ) {
-    Row(
-      modifier =
-        Modifier.padding(
+  val weatherShape = RoundedCornerShape(14.dp)
+  Row(
+    modifier =
+      Modifier.padding(start = 4.dp)
+        .background(
+          color = if (isRandomBackdrop) colors.surfaceGlass.copy(alpha = 0.56f) else colors.surfaceGlass,
+          shape = weatherShape,
+        )
+        .border(
+          width = 1.dp,
+          color =
+            if (isRandomBackdrop) Color.White.copy(alpha = 0.18f)
+            else iconTint.copy(alpha = 0.45f),
+          shape = weatherShape,
+        )
+        .padding(
           horizontal = if (isStandardTheme) 12.dp else 10.dp,
           vertical = if (isStandardTheme) 6.dp else 5.dp,
-        ),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Box(
-        modifier =
-          Modifier.size(circleSize)
-            .clip(CircleShape)
-            .background(bgGlow),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = weather.conditionText,
-          tint = iconTint,
-          modifier = Modifier.size(iconSize),
         )
-      }
-      Text(
-        text = "$sign${weather.temperatureCelsius}°",
-        color = if (isRandomBackdrop) Color.White else colors.textPrimary,
-        fontSize = tempFontSize,
-        fontWeight = FontWeight.Medium,
+        .testTag("large_weather_indicator"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(circleSize)
+          .clip(CircleShape)
+          .background(bgGlow),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = weather.conditionText,
+        tint = iconTint,
+        modifier = Modifier.size(iconSize),
       )
     }
+    Text(
+      text = "$sign${weather.temperatureCelsius}°",
+      color = if (isRandomBackdrop) Color.White else colors.textPrimary,
+      fontSize = tempFontSize,
+      fontWeight = FontWeight.Medium,
+    )
   }
 }
 
@@ -3412,26 +3452,25 @@ private fun FavoritesDockBar(
     }
   }
 
-  Surface(
-    modifier = Modifier.fillMaxWidth().testTag("favorites_dock"),
-    shape = layoutTheme.dockShape,
-    color =
-      if (layoutTheme.dockShowContainer) colors.surfaceGlass.copy(alpha = layoutTheme.dockContainerAlpha)
-      else Color.Transparent,
-    border =
-      if (layoutTheme.dockShowContainer) {
-        BorderStroke(
-          width = 1.dp,
-          color =
-            if (layoutTheme.layoutId == LayoutThemeId.STANDARD) {
-              Color.White.copy(alpha = 0.16f)
-            } else {
-              colors.borderSubtle.copy(alpha = 0.45f)
-            },
+  val dockShape = layoutTheme.dockShape
+  val dockBg =
+    if (layoutTheme.dockShowContainer) colors.surfaceGlass.copy(alpha = layoutTheme.dockContainerAlpha)
+    else Color.Transparent
+  val dockBorderColor =
+    if (layoutTheme.layoutId == LayoutThemeId.STANDARD) {
+      Color.White.copy(alpha = 0.16f)
+    } else {
+      colors.borderSubtle.copy(alpha = 0.45f)
+    }
+  Box(
+    modifier =
+      Modifier.fillMaxWidth()
+        .background(dockBg, dockShape)
+        .then(
+          if (layoutTheme.dockShowContainer) Modifier.border(1.dp, dockBorderColor, dockShape)
+          else Modifier
         )
-      } else {
-        null
-      },
+        .testTag("favorites_dock"),
   ) {
     Box(modifier = Modifier.fillMaxWidth()) {
       // Transient 1dp bridge node active ONLY during cross-page focus handoff (never focusable during D-pad navigation)
@@ -3792,7 +3831,6 @@ private fun FavoriteAppTile(
   Box(
     modifier =
       modifier
-        .zIndex(if (directlyFocused) 1f else 0f)
         .graphicsLayer {
           val s = if (directlyFocused) 1f + focusScaleDelta else 1f
           scaleX = s

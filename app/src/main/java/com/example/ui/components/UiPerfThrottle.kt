@@ -2,6 +2,9 @@ package com.example.ui.components
 
 import android.os.SystemClock
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Lightweight, zero-allocation navigation activity tracker used to temporarily
@@ -15,8 +18,13 @@ object UiPerfThrottle {
   @Volatile
   private var lastInteractionUptimeMs: Long = 0L
 
+  private val _lastInteractionMs = MutableStateFlow(0L)
+  /** Reactive timestamp emitted only when user input arrives (zero wakeups while idle). */
+  val lastInteractionMs: StateFlow<Long> = _lastInteractionMs.asStateFlow()
+
   fun markInteraction(nowUptimeMs: Long = SystemClock.uptimeMillis()) {
     lastInteractionUptimeMs = nowUptimeMs
+    _lastInteractionMs.value = nowUptimeMs
   }
 
   fun isActivelyNavigating(
@@ -45,5 +53,6 @@ object UiPerfThrottle {
 
   fun resetForTest() {
     lastInteractionUptimeMs = 0L
+    _lastInteractionMs.value = 0L
   }
 }

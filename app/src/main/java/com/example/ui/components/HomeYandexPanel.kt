@@ -7,7 +7,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,7 +46,6 @@ import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +83,7 @@ import com.example.data.YandexSmartDevice
 import com.example.data.YandexSmartHomeState
 import com.example.ui.theme.LocalViturLayoutTheme
 import com.example.ui.theme.ViturTheme
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 
 @Composable
@@ -191,9 +190,11 @@ fun HomeYandexSmartHomePanel(
       else -> colors.glowAccent
     }
 
+  val latestOnToggleDevice by rememberUpdatedState(onToggleDevice)
+  val latestOnOpenDialog by rememberUpdatedState(onOpenDialog)
   val visibleDevices =
     remember(state.devices) {
-      state.devices.filterNot { it.isPassiveYandexStation() }
+      state.devices.filterNot { it.isPassiveYandexStation() }.toImmutableList()
     }
 
   val refreshBtnFocusRequester = remember { FocusRequester() }
@@ -261,13 +262,27 @@ fun HomeYandexSmartHomePanel(
       deviceCount <= 8 -> 4
       else -> 3
     }
-  val rows = remember(visibleDevices, columnCount) { visibleDevices.chunked(columnCount) }
+  val rows = remember(visibleDevices, columnCount) { visibleDevices.chunked(columnCount).toImmutableList() }
   val activeCount = remember(visibleDevices) { visibleDevices.count { it.isOn } }
+  val panelShape = RoundedCornerShape(16.dp)
 
-  Surface(
+  Box(
     modifier =
       modifier
         .fillMaxHeight()
+        .background(
+          color = if (suppressOuterBorder) Color.Transparent else surfaceColor,
+          shape = panelShape,
+        )
+        .then(
+          if (suppressOuterBorder) Modifier
+          else
+            Modifier.border(
+              width = if (panelHasFocus) 2.dp else 1.dp,
+              color = if (panelHasFocus) colors.borderFocus else borderColor,
+              shape = panelShape,
+            )
+        )
         .focusGroup()
         .onFocusChanged {
           panelHasFocus = it.hasFocus
@@ -289,15 +304,6 @@ fun HomeYandexSmartHomePanel(
           }
         }
         .testTag("home_yandex_panel"),
-    shape = RoundedCornerShape(16.dp),
-    color = if (suppressOuterBorder) Color.Transparent else surfaceColor,
-    border =
-      if (suppressOuterBorder) null
-      else
-        BorderStroke(
-          width = if (panelHasFocus) 2.dp else 1.dp,
-          color = if (panelHasFocus) colors.borderFocus else borderColor,
-        ),
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
       Column(
@@ -360,10 +366,12 @@ fun HomeYandexSmartHomePanel(
                 activeCount > 0 -> Color(0xFF4ADE80)
                 else -> colors.textSecondary
               }
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = statusTint.copy(alpha = 0.14f),
-              border = BorderStroke(1.dp, statusTint.copy(alpha = 0.30f)),
+            val statusShape = RoundedCornerShape(8.dp)
+            Box(
+              modifier =
+                Modifier.background(statusTint.copy(alpha = 0.14f), statusShape)
+                  .border(1.dp, statusTint.copy(alpha = 0.30f), statusShape)
+                  .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
               Text(
                 text = statusText,
@@ -371,7 +379,6 @@ fun HomeYandexSmartHomePanel(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
               )
             }
           }
@@ -660,6 +667,14 @@ fun HomeYandexSmartHomePanel(
               ) {
                 rowItems.forEachIndexed { colIdx, device ->
                   val devReq = remember(device.id) { deviceFocusRequesters.getOrPut(device.id) { FocusRequester() } }
+                  val latestDevice by rememberUpdatedState(device)
+                  val onActivate =
+                    remember(device.id, device.supportsOnOff) {
+                      {
+                        if (latestDevice.supportsOnOff) latestOnToggleDevice(latestDevice)
+                        else latestOnOpenDialog()
+                      }
+                    }
                   HomeYandexDeviceTile(
                     device = device,
                     isBusy = state.busyDeviceIds.contains(device.id),
@@ -668,9 +683,7 @@ fun HomeYandexSmartHomePanel(
                     accentColor = accentColor,
                     cardColor = cardColor,
                     borderColor = borderColor,
-                    onActivate = {
-                      if (device.supportsOnOff) onToggleDevice(device) else onOpenDialog()
-                    },
+                    onActivate = onActivate,
                     modifier =
                       Modifier.weight(1f)
                         .fillMaxHeight()
@@ -736,11 +749,6 @@ fun HomeYandexSmartHomePanel(
         }
       }
     }
-    NewYearSnowCap(
-      cornerRadius = 16.dp,
-      seed = 901,
-      modifier = Modifier.fillMaxWidth().height(12.dp).align(Alignment.TopCenter),
-    )
     }
   }
 }
@@ -801,51 +809,48 @@ private fun HomeYandexHeaderIconButton(
         .padding(horizontal = 3.dp),
     contentAlignment = Alignment.Center,
   ) {
-    Surface(
-      shape = RoundedCornerShape(10.dp),
-      color = bg,
-      border =
-        BorderStroke(
-          width = if (active) 2.dp else 1.dp,
-          color = if (active) Color.White else Color.White.copy(alpha = 0.16f),
-        ),
+    val btnShape = RoundedCornerShape(10.dp)
+    Row(
       modifier =
         Modifier.height(34.dp)
           .graphicsLayer {
             val s = if (latestActive.value) 1.05f else 1f
             scaleX = s
             scaleY = s
-          },
+          }
+          .background(bg, btnShape)
+          .border(
+            width = if (active) 2.dp else 1.dp,
+            color = if (active) Color.White else Color.White.copy(alpha = 0.16f),
+            shape = btnShape,
+          )
+          .padding(horizontal = if (label != null) 11.dp else 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Center,
     ) {
-      Row(
-        modifier = Modifier.padding(horizontal = if (label != null) 11.dp else 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-      ) {
-        if (isLoading) {
-          CircularProgressIndicator(
-            color = Color.White,
-            strokeWidth = 2.dp,
-            modifier = Modifier.size(15.dp),
-          )
-        } else {
-          Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-            modifier = Modifier.size(16.dp),
-          )
-        }
-        if (!label.isNullOrBlank()) {
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = label,
-            color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-          )
-        }
+      if (isLoading) {
+        CircularProgressIndicator(
+          color = Color.White,
+          strokeWidth = 2.dp,
+          modifier = Modifier.size(15.dp),
+        )
+      } else {
+        Icon(
+          imageVector = icon,
+          contentDescription = contentDescription,
+          tint = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
+          modifier = Modifier.size(16.dp),
+        )
+      }
+      if (!label.isNullOrBlank()) {
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = label,
+          color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+        )
       }
     }
   }
@@ -889,19 +894,8 @@ private fun HomeYandexDeviceTile(
   val iconTint = if (isOn) deviceAccent else colors.textSecondary
   val statusColor = if (isOn) deviceAccent else colors.textSecondary
 
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = Color.Transparent,
-    border =
-      BorderStroke(
-        width = if (isFocused) 2.dp else 1.dp,
-        color =
-          when {
-            isFocused -> Color.White
-            isOn -> deviceAccent.copy(alpha = 0.65f)
-            else -> borderColor
-          },
-      ),
+  val tileShape = RoundedCornerShape(14.dp)
+  Box(
     modifier =
       modifier
         .graphicsLayer {
@@ -909,6 +903,17 @@ private fun HomeYandexDeviceTile(
           scaleX = s
           scaleY = s
         }
+        .background(bgBrush, tileShape)
+        .border(
+          width = if (isFocused) 2.dp else 1.dp,
+          color =
+            when {
+              isFocused -> Color.White
+              isOn -> deviceAccent.copy(alpha = 0.65f)
+              else -> borderColor
+            },
+          shape = tileShape,
+        )
         .onFocusChanged { isFocused = it.isFocused }
         .onPreviewKeyEvent { keyEvent ->
           val k = keyEvent.key
@@ -933,16 +938,12 @@ private fun HomeYandexDeviceTile(
           indication = null,
           onClick = { if (!latestIsBusy) latestOnActivate() },
         ),
+    contentAlignment = Alignment.Center,
   ) {
     Box(
-      modifier = Modifier.fillMaxSize().background(bgBrush),
+      modifier = Modifier.fillMaxSize(),
       contentAlignment = Alignment.Center,
     ) {
-      NewYearSnowCap(
-        cornerRadius = 14.dp,
-        seed = 920 + device.id.hashCode(),
-        modifier = Modifier.fillMaxWidth().height(8.dp).align(Alignment.TopCenter),
-      )
       if (isVerticalTile) {
         // Full-width mode: square-ish showcase card with centered icon well & clean labels
         Column(
@@ -978,18 +979,21 @@ private fun HomeYandexDeviceTile(
               }
             }
             if (device.supportsOnOff) {
-              Surface(
-                shape = RoundedCornerShape(8.dp),
-                color =
-                  if (isOn) deviceAccent.copy(alpha = 0.25f)
-                  else Color.White.copy(alpha = 0.08f),
+              Box(
+                modifier =
+                  Modifier.background(
+                    color =
+                      if (isOn) deviceAccent.copy(alpha = 0.25f)
+                      else Color.White.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(8.dp),
+                  )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
               ) {
                 Text(
                   text = if (isOn) "ВКЛ" else "ВЫКЛ",
                   color = if (isOn) Color.White else colors.textSecondary,
                   fontSize = 10.sp,
                   fontWeight = FontWeight.Bold,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
               }
             }

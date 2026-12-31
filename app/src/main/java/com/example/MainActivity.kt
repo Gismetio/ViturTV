@@ -34,8 +34,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -167,23 +167,31 @@ internal fun Window.lockRefreshRateTo60Fps(context: Context) {
     val attrs = attributes
     var changed = false
     if (currentMode != null && activeDisplay != null) {
-      val sameSizeModes =
-        activeDisplay.supportedModes.filter {
-          it.physicalWidth == currentMode.physicalWidth &&
-            it.physicalHeight == currentMode.physicalHeight
+      if (currentMode.refreshRate in 59.5f..60.5f) {
+        val desiredHz = currentMode.refreshRate.coerceAtMost(60f)
+        if (abs(attrs.preferredRefreshRate - desiredHz) > 0.1f) {
+          attrs.preferredRefreshRate = desiredHz
+          changed = true
         }
-      val targetMode =
-        sameSizeModes.filter { it.refreshRate <= 60.5f }.maxByOrNull { it.refreshRate }
-          ?: sameSizeModes.minByOrNull { abs(it.refreshRate - 60f) }
-          ?: currentMode
-      if (attrs.preferredDisplayModeId != targetMode.modeId) {
-        attrs.preferredDisplayModeId = targetMode.modeId
-        changed = true
-      }
-      val desiredHz = targetMode.refreshRate.coerceAtMost(60f)
-      if (abs(attrs.preferredRefreshRate - desiredHz) > 0.1f) {
-        attrs.preferredRefreshRate = desiredHz
-        changed = true
+      } else {
+        val sameSizeModes =
+          activeDisplay.supportedModes.filter {
+            it.physicalWidth == currentMode.physicalWidth &&
+              it.physicalHeight == currentMode.physicalHeight
+          }
+        val targetMode =
+          sameSizeModes.filter { it.refreshRate <= 60.5f }.maxByOrNull { it.refreshRate }
+            ?: sameSizeModes.minByOrNull { abs(it.refreshRate - 60f) }
+            ?: currentMode
+        if (attrs.preferredDisplayModeId != targetMode.modeId) {
+          attrs.preferredDisplayModeId = targetMode.modeId
+          changed = true
+        }
+        val desiredHz = targetMode.refreshRate.coerceAtMost(60f)
+        if (abs(attrs.preferredRefreshRate - desiredHz) > 0.1f) {
+          attrs.preferredRefreshRate = desiredHz
+          changed = true
+        }
       }
     } else if (abs(attrs.preferredRefreshRate - 60f) > 0.1f) {
       attrs.preferredRefreshRate = 60f
@@ -503,6 +511,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
   var returnFromTopBarTick by remember { mutableIntStateOf(0) }
   val hostActivity = context as? MainActivity
 
+  val isDiagnosticsOpen by
+    remember(viewModel) { viewModel.diagnosticsFlow.map { it.isOpen }.distinctUntilChanged() }
+      .collectAsStateWithLifecycle(initialValue = false)
+  val isYandexOpen by
+    remember(viewModel) { viewModel.yandexSmartHomeFlow.map { it.isOpen }.distinctUntilChanged() }
+      .collectAsStateWithLifecycle(initialValue = false)
+
   val anySettingsDialogOpen =
     state.isSettingsOpen ||
       state.isCameraSettingsOpen ||
@@ -515,8 +530,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       state.isWallpaperOpen ||
       state.isAppearanceOpen ||
       state.isAboutOpen ||
-      state.diagnostics.isOpen ||
-      state.yandexSmartHome.isOpen ||
+      isDiagnosticsOpen ||
+      isYandexOpen ||
       isScreensaverSettingsOpen ||
       state.appUpdatePhase !is AppUpdatePhase.Idle
 
@@ -1020,6 +1035,11 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
                   }
                 },
                 carouselBridgeFocusRequester = carouselSourceReturnFocusRequester,
+                systemVolumeFlow = viewModel.systemVolumeFlow,
+                yandexSmartHomeFlow = viewModel.yandexSmartHomeFlow,
+                systemMonitorFlow = viewModel.systemMonitorFlow,
+                diagnosticsFlow = viewModel.diagnosticsFlow,
+                cameraResolutionFlow = viewModel.cameraResolutionFlow,
               )
             }
             LauncherTab.APPS -> {
@@ -1059,35 +1079,35 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
             .padding(top = 58.dp),
       ) {
         state.statusBanner?.let { message ->
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = colors.surfaceElevated.copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, colors.glowAccent.copy(alpha = 0.55f)),
-            modifier = Modifier.clickable { viewModel.dismissBanner() }.testTag("status_banner"),
+          val bannerShape = RoundedCornerShape(14.dp)
+          Row(
+            modifier =
+              Modifier.background(colors.surfaceElevated.copy(alpha = 0.96f), bannerShape)
+                .border(1.dp, colors.glowAccent.copy(alpha = 0.55f), bannerShape)
+                .clickable { viewModel.dismissBanner() }
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .testTag("status_banner"),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Info,
-                contentDescription = null,
-                tint = colors.glowAccent,
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = message,
-                color = colors.textPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-              )
-            }
+            Icon(
+              imageVector = Icons.Rounded.Info,
+              contentDescription = null,
+              tint = colors.glowAccent,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = message,
+              color = colors.textPrimary,
+              style = MaterialTheme.typography.bodyMedium,
+            )
           }
         }
       }
 
       if (state.isCameraFullscreen) {
+        val fullscreenCamRes by viewModel.cameraResolutionFlow.collectAsStateWithLifecycle()
         FullscreenCameraOverlay(
-          resolution = state.cameraResolution,
+          resolution = fullscreenCamRes,
           cameraTitle = state.activeCameraEntry?.title.orEmpty(),
           activeCameraIndex = state.activeCameraIndex,
           selectedCameraCount = state.selectedCameras.size,
@@ -1210,12 +1230,13 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       }
 
       if (state.isRemoteButtonsSettingsOpen) {
+        val yandexForRemote by viewModel.yandexSmartHomeFlow.collectAsStateWithLifecycle()
         RemoteButtonsSettingsDialog(
           bindings = state.settings.remoteButtonBindings,
           allApps = state.allApps,
           hdmiInputs = state.hdmiInputs,
-          yandexScenarios = state.yandexSmartHome.scenarios,
-          yandexDevices = state.yandexSmartHome.devices,
+          yandexScenarios = yandexForRemote.scenarios,
+          yandexDevices = yandexForRemote.devices,
           onBindKey = viewModel::bindRemoteButtonKey,
           onClearKey = viewModel::clearRemoteButtonKey,
           onSelectAction = viewModel::updateRemoteButtonAction,
@@ -1453,17 +1474,19 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
         }
       }
 
-      if (state.diagnostics.isOpen) {
+      if (isDiagnosticsOpen) {
+        val diagnosticsState by viewModel.diagnosticsFlow.collectAsStateWithLifecycle()
         NetworkDiagnosticsDialog(
-          diagnostics = state.diagnostics,
+          diagnostics = diagnosticsState,
           onRunCheck = viewModel::runNetworkDiagnostics,
           onDismiss = viewModel::closeNetworkDiagnostics,
         )
       }
 
-      if (state.yandexSmartHome.isOpen) {
+      if (isYandexOpen) {
+        val yandexDialogState by viewModel.yandexSmartHomeFlow.collectAsStateWithLifecycle()
         YandexSmartHomeDialog(
-          state = state.yandexSmartHome,
+          state = yandexDialogState,
           onSaveToken = viewModel::saveYandexTokenAndLoad,
           onClearToken = viewModel::clearYandexToken,
           onOpenTokenSetup = viewModel::openYandexTokenSetup,
@@ -1613,20 +1636,21 @@ private fun FpsCounterOverlay(modifier: Modifier = Modifier) {
     }
   }
 
-  Surface(
-    shape = RoundedCornerShape(10.dp),
-    color = colors.backgroundDeep.copy(alpha = 0.82f),
-    border =
-      BorderStroke(
-        width = 1.dp,
-        color =
-          when {
-            currentFps >= 55 -> Color(0xFF4ADE80)
-            currentFps >= 40 -> colors.glowAccent
-            else -> Color(0xFFFBBF24)
-          }.copy(alpha = 0.65f),
-      ),
-    modifier = modifier.focusProperties { canFocus = false }.testTag("fps_counter_hud"),
+  val fpsShape = RoundedCornerShape(10.dp)
+  val fpsAccent =
+    when {
+      currentFps >= 55 -> Color(0xFF4ADE80)
+      currentFps >= 40 -> colors.glowAccent
+      else -> Color(0xFFFBBF24)
+    }
+  Box(
+    modifier =
+      modifier
+        .background(colors.backgroundDeep.copy(alpha = 0.82f), fpsShape)
+        .border(1.dp, fpsAccent.copy(alpha = 0.65f), fpsShape)
+        .focusProperties { canFocus = false }
+        .padding(horizontal = 10.dp, vertical = 4.dp)
+        .testTag("fps_counter_hud"),
   ) {
     Text(
       text = if (currentFps > 0) "$currentFps FPS" else "-- FPS",
@@ -1638,7 +1662,6 @@ private fun FpsCounterOverlay(modifier: Modifier = Modifier) {
         },
       style = MaterialTheme.typography.labelMedium,
       fontWeight = FontWeight.Bold,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
     )
   }
 }

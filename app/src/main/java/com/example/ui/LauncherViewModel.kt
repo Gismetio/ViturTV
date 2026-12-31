@@ -88,6 +88,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -174,9 +175,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val appRepo = TvAppRepository(application)
   private val startupCache = StartupSnapshotCache(application)
   private val navSoundManager = NavSoundManager(application)
-  private val diagnosticsService = NetworkDiagnosticsService(application)
-  private val systemMonitorService = SystemMonitorService(application, diagnosticsService)
-  private val yandexSmartHomeService = YandexSmartHomeService(application)
+  private val diagnosticsService by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetworkDiagnosticsService(application)
+  }
+  private val systemMonitorService by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    SystemMonitorService(application, diagnosticsService)
+  }
+  private val yandexSmartHomeService by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    YandexSmartHomeService(application)
+  }
   private val initialSnapshot: StartupSnapshot? =
     com.example.data.BootSnapshotPreloader.consumeOrRead(application)
 
@@ -460,15 +467,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       PreviewSourceSnapshot(sources, selectedId, cfgSources, previewFocusId, carouselLoading)
     }
 
+  val cameraResolutionFlow: StateFlow<StreamResolution> = cameraResolution.asStateFlow()
+  val systemVolumeFlow: StateFlow<Int> = systemVolume.asStateFlow()
+  val diagnosticsFlow: StateFlow<DiagnosticsState> = diagnosticsState.asStateFlow()
+  val systemMonitorFlow: StateFlow<SystemMonitorState> = systemMonitorState.asStateFlow()
+  val yandexSmartHomeFlow: StateFlow<YandexSmartHomeState> = yandexSmartHomeState.asStateFlow()
+
   private val overlayDataFlow =
     combine(
       rawHdmiInputs,
       weather,
       isWifiConnected,
-      cameraResolution,
       isCameraFullscreen,
-    ) { hdmi, w, wifiOk, camRes, camFull ->
-      OverlaySnapshot(hdmi, w, wifiOk, camRes, camFull)
+    ) { hdmi, w, wifiOk, camFull ->
+      OverlaySnapshot(hdmi, w, wifiOk, camFull)
     }
 
   private val tvAccessFlow =
@@ -616,7 +628,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           weather = overlay.weather,
           isWifiConnected = overlay.isWifiConnected,
           settings = settings,
-          cameraResolution = overlay.cameraRes,
+          cameraResolution = initialCameraResolution,
           isCameraFullscreen = overlay.isCameraFullscreen && !settings.disableCamera,
           fullscreenPreview = modal.fullscreenPreview,
           configuringTileApp = modal.configuringTile,
@@ -669,7 +681,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
       }
       .combine(statusBanner) { state, banner -> state.copy(statusBanner = banner) }
-      .combine(systemVolume) { state, vol -> state.copy(systemVolumePercent = vol) }
       .combine(weatherDemoFlow) { state, demo ->
         state.copy(
           weatherDemoActive = demo.active,
@@ -692,9 +703,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       .combine(isRemoteButtonsSettingsOpen) { state, remoteOpen ->
         state.copy(isRemoteButtonsSettingsOpen = remoteOpen)
       }
-      .combine(diagnosticsState) { state, diag -> state.copy(diagnostics = diag) }
-      .combine(systemMonitorState) { state, mon -> state.copy(systemMonitor = mon) }
-      .combine(yandexSmartHomeState) { state, yh -> state.copy(yandexSmartHome = yh) }
       .combine(isRefreshingRandomWallpapers.combine(randomWallpaperRefreshTick) { r, t -> r to t }) { state, (refreshing, tick) ->
         state.copy(isRefreshingRandomWallpapers = refreshing, randomWallpaperRefreshTick = tick)
       }
@@ -730,7 +738,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           activeCameraIndex = initialActiveCameraIndex,
           activeCameraEntry = initialSelectedCameras.getOrNull(initialActiveCameraIndex),
           githubBuildNumber = initialSnapshot?.cachedGithubBuild,
-          yandexSmartHome = yandexSmartHomeState.value,
           isCameraStreamReady = false,
         ),
       )
@@ -4168,7 +4175,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val hdmi: List<HdmiInputItem>,
     val weather: WeatherInfo,
     val isWifiConnected: Boolean,
-    val cameraRes: StreamResolution,
     val isCameraFullscreen: Boolean,
   )
 

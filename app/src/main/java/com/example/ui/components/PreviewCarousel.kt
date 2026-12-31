@@ -985,31 +985,36 @@ internal fun SingleAppFallbackHeroCard(
           )
         }
 
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = if (isFocused) Color.White else Color.White.copy(alpha = 0.18f),
-          border = BorderStroke(1.dp, if (isFocused) Color.White else Color.White.copy(alpha = 0.3f)),
-          modifier = Modifier.height(48.dp),
+        val ctaShape = RoundedCornerShape(999.dp)
+        Row(
+          modifier =
+            Modifier.height(48.dp)
+              .background(
+                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                shape = ctaShape,
+              )
+              .border(
+                width = 1.dp,
+                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.3f),
+                shape = ctaShape,
+              )
+              .padding(horizontal = if (isCompact) 16.dp else 22.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = if (isCompact) 16.dp else 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Icon(
-              imageVector = if (isAccessAction) Icons.Rounded.Lock else Icons.Rounded.PlayArrow,
-              contentDescription = null,
-              tint = if (isFocused) Color(0xFF0F172A) else Color.White,
-              modifier = Modifier.size(20.dp),
-            )
-            Text(
-              text = ctaLabel,
-              color = if (isFocused) Color(0xFF0F172A) else Color.White,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-            )
-          }
+          Icon(
+            imageVector = if (isAccessAction) Icons.Rounded.Lock else Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            tint = if (isFocused) Color(0xFF0F172A) else Color.White,
+            modifier = Modifier.size(20.dp),
+          )
+          Text(
+            text = ctaLabel,
+            color = if (isFocused) Color(0xFF0F172A) else Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
         }
       }
     }
@@ -1024,18 +1029,19 @@ private fun CarouselCounterBadge(
 ) {
   val colors = ViturTheme.colors
   val safeIdx = indexProvider().coerceIn(0, (total - 1).coerceAtLeast(0))
-  Surface(
-    shape = RoundedCornerShape(8.dp),
-    color = colors.surfaceElevated.copy(alpha = 0.85f),
-    border = BorderStroke(1.dp, colors.borderSubtle),
-    modifier = modifier,
+  val badgeShape = RoundedCornerShape(8.dp)
+  Box(
+    modifier =
+      modifier
+        .background(colors.surfaceElevated.copy(alpha = 0.85f), badgeShape)
+        .border(1.dp, colors.borderSubtle, badgeShape)
+        .padding(horizontal = 8.dp, vertical = 3.dp),
   ) {
     Text(
       text = "${safeIdx + 1} / $total",
       color = colors.textSecondary,
       style = MaterialTheme.typography.labelSmall,
       fontWeight = FontWeight.SemiBold,
-      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
     )
   }
 }
@@ -1079,7 +1085,7 @@ private fun PreviewVideoCard(
   val cardSmallCorner = if (layoutTheme.asymmetricShapes) 8.dp else cardCorner
   val showVideo = !forcePlaceholder && isVideoActive && canAutoplay && !item.videoUrl.isNullOrBlank() && !videoFailed
 
-  Column(modifier = modifier.zIndex(if (active) 1f else 0f)) {
+  Column(modifier = modifier) {
     Box(
       modifier =
         Modifier.fillMaxWidth()
@@ -1175,7 +1181,7 @@ private fun PreviewVideoCard(
               muted = true,
               autoPlay = true,
               loop = true,
-              useTextureView = true,
+              useTextureView = false,
               suppressScreensaverWhilePlaying = true,
               keepScreenOnWhilePlaying = true,
               modifier = Modifier.fillMaxSize(),
@@ -1194,13 +1200,6 @@ private fun PreviewVideoCard(
               forcePlaceholder = false,
               loadDelayMs = loadDelayMs,
               modifier = Modifier.fillMaxSize(),
-            )
-          }
-
-          if (!deferNetworkLoad) {
-            NewYearSnowCap(
-              cornerRadius = cardCorner,
-              modifier = Modifier.fillMaxWidth().height(13.dp).align(Alignment.TopCenter),
             )
           }
 
@@ -1666,20 +1665,12 @@ fun CameraPreviewHero(
           resolution = cameraResolution,
           isMuted = true,
           reloadNonce = 0,
-          useTextureView = true,
+          useTextureView = false,
           isPaused = pauseStream,
           enableTelemetry = false,
           switchDebounceMs = 110L,
           onTokenRefreshNeeded = onRetry,
           modifier = Modifier.fillMaxSize(),
-        )
-      }
-
-      if (!pauseStream) {
-        NewYearSnowCap(
-          cornerRadius = 16.dp,
-          seed = 701,
-          modifier = Modifier.fillMaxWidth().height(14.dp).align(Alignment.TopCenter),
         )
       }
 
@@ -1724,14 +1715,14 @@ fun CameraPreviewHero(
 
       // Bottom remote-control hint shown only in active camera control mode (replaces arrow/fullscreen overlay icons)
       if (!noCamerasSelected && innerActive) {
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = Color(0xFF4B5563).copy(alpha = 0.58f),
-          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        val hintShape = RoundedCornerShape(10.dp)
+        Box(
           modifier =
             Modifier.align(Alignment.BottomCenter)
               .padding(horizontal = 12.dp, vertical = 10.dp)
               .zIndex(2f)
+              .background(Color(0xFF4B5563).copy(alpha = 0.58f), hintShape)
+              .border(1.dp, Color.White.copy(alpha = 0.22f), hintShape)
               .testTag("camera_remote_hint"),
         ) {
           Text(
@@ -1761,39 +1752,39 @@ private fun CameraStatChip(
   modifier: Modifier = Modifier,
 ) {
   val colors = ViturTheme.colors
-  Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(10.dp),
-    color = colors.surfaceElevated.copy(alpha = 0.55f),
-    border = BorderStroke(1.dp, colors.borderSubtle),
+  val chipShape = RoundedCornerShape(10.dp)
+  Column(
+    modifier =
+      modifier
+        .background(colors.surfaceElevated.copy(alpha = 0.55f), chipShape)
+        .border(1.dp, colors.borderSubtle, chipShape)
+        .padding(horizontal = 9.dp, vertical = 6.dp),
   ) {
-    Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = colors.cameraAccent,
-          modifier = Modifier.size(12.dp),
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-          text = label,
-          color = colors.textSecondary,
-          style = MaterialTheme.typography.labelSmall,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      Spacer(modifier = Modifier.height(2.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = colors.cameraAccent,
+        modifier = Modifier.size(12.dp),
+      )
+      Spacer(modifier = Modifier.width(4.dp))
       Text(
-        text = value,
-        color = colors.textPrimary,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
+        text = label,
+        color = colors.textSecondary,
+        style = MaterialTheme.typography.labelSmall,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
     }
+    Spacer(modifier = Modifier.height(2.dp))
+    Text(
+      text = value,
+      color = colors.textPrimary,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -1812,7 +1803,8 @@ private fun CameraActionPillButton(
   val active = enabled && isFocused
   val latestActive = rememberUpdatedState(active)
   val latestEnabled = rememberUpdatedState(enabled)
-  Surface(
+  val pillShape = RoundedCornerShape(10.dp)
+  Row(
     modifier =
       modifier
         .height(48.dp)
@@ -1822,6 +1814,15 @@ private fun CameraActionPillButton(
           scaleY = s
           alpha = if (latestEnabled.value) 1f else 0.45f
         }
+        .background(
+          color = if (highlighted) colors.activePill else colors.surfaceGlassStrong,
+          shape = pillShape,
+        )
+        .border(
+          width = if (active) 2.5.dp else 1.dp,
+          color = if (active) colors.borderFocus else colors.borderSubtle,
+          shape = pillShape,
+        )
         .focusProperties { canFocus = enabled }
         .onFocusChanged { isFocused = it.isFocused }
         .clickable(
@@ -1829,38 +1830,28 @@ private fun CameraActionPillButton(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
           onClick = onClick,
-        ),
-    shape = RoundedCornerShape(10.dp),
-    color = if (highlighted) colors.activePill else colors.surfaceGlassStrong,
-    border =
-      BorderStroke(
-        width = if (active) 2.5.dp else 1.dp,
-        color = if (active) colors.borderFocus else colors.borderSubtle,
-      ),
+        )
+        .padding(horizontal = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.Center,
   ) {
-    Row(
-      modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = colors.textPrimary,
-        modifier = Modifier.size(16.dp),
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = label,
-        color = colors.textPrimary,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-      )
-    }
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = colors.textPrimary,
+      modifier = Modifier.size(16.dp),
+    )
+    Spacer(modifier = Modifier.width(6.dp))
+    Text(
+      text = label,
+      color = colors.textPrimary,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      softWrap = false,
+      overflow = TextOverflow.Ellipsis,
+      textAlign = TextAlign.Center,
+    )
   }
 }
 
@@ -1907,58 +1898,59 @@ private fun SplitCameraMicroPillButton(
         ),
     contentAlignment = contentAlignment,
   ) {
-    Surface(
-      shape = RoundedCornerShape(999.dp),
-      color =
-        if (isFocused) colors.activePill.copy(alpha = 0.96f)
-        else colors.surfaceGlassStrong.copy(alpha = 0.88f),
-      border =
-        BorderStroke(
-          width = if (isFocused) 1.8.dp else 1.dp,
-          color = if (isFocused) colors.borderFocus else Color.White.copy(alpha = 0.22f),
-        ),
+    val microShape = RoundedCornerShape(999.dp)
+    Row(
       modifier =
-        Modifier.height(22.dp).graphicsLayer {
-          val s = if (latestFocused.value) 1.06f else 1f
-          scaleX = s
-          scaleY = s
-        },
+        Modifier.height(22.dp)
+          .graphicsLayer {
+            val s = if (latestFocused.value) 1.06f else 1f
+            scaleX = s
+            scaleY = s
+          }
+          .background(
+            color =
+              if (isFocused) colors.activePill.copy(alpha = 0.96f)
+              else colors.surfaceGlassStrong.copy(alpha = 0.88f),
+            shape = microShape,
+          )
+          .border(
+            width = if (isFocused) 1.8.dp else 1.dp,
+            color = if (isFocused) colors.borderFocus else Color.White.copy(alpha = 0.22f),
+            shape = microShape,
+          )
+          .padding(horizontal = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
     ) {
-      Row(
-        modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
-      ) {
-        if (!iconAfterText) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isFocused) Color.White else colors.textPrimary,
-            modifier = Modifier.size(13.dp),
-          )
-        }
-        Text(
-          text = label,
-          color = if (isFocused) Color.White else colors.textPrimary,
-          style =
-            MaterialTheme.typography.labelSmall.copy(
-              lineHeight = 13.sp,
-              platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          softWrap = false,
-          overflow = TextOverflow.Ellipsis,
-          textAlign = TextAlign.Center,
+      if (!iconAfterText) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = if (isFocused) Color.White else colors.textPrimary,
+          modifier = Modifier.size(13.dp),
         )
-        if (iconAfterText) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isFocused) Color.White else colors.textPrimary,
-            modifier = Modifier.size(13.dp),
-          )
-        }
+      }
+      Text(
+        text = label,
+        color = if (isFocused) Color.White else colors.textPrimary,
+        style =
+          MaterialTheme.typography.labelSmall.copy(
+            lineHeight = 13.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+          ),
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+      )
+      if (iconAfterText) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = if (isFocused) Color.White else colors.textPrimary,
+          modifier = Modifier.size(13.dp),
+        )
       }
     }
   }
