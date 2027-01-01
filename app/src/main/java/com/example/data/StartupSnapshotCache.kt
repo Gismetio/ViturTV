@@ -10,6 +10,9 @@ import com.example.model.QuickActionKind
 import com.example.model.WeatherDayPoint
 import com.example.model.WeatherHourPoint
 import com.example.model.WeatherInfo
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -94,11 +97,16 @@ object BootSnapshotPreloader {
   @Volatile private var finished = false
   @Volatile private var preloaded: StartupSnapshot? = null
   private var thread: Thread? = null
+  private var deferred: CompletableDeferred<StartupSnapshot?> = CompletableDeferred()
 
   fun startPreload(context: Context) {
     synchronized(lock) {
       if (started) return
       started = true
+      finished = false
+      preloaded = null
+      val localDeferred = CompletableDeferred<StartupSnapshot?>()
+      deferred = localDeferred
       val appCtx = context.applicationContext
       val t =
         Thread(
@@ -108,9 +116,12 @@ object BootSnapshotPreloader {
             }
             val result = runCatching { StartupSnapshotCache(appCtx).read() }.getOrNull()
             synchronized(lock) {
-              preloaded = result
-              finished = true
+              if (deferred === localDeferred) {
+                preloaded = result
+                finished = true
+              }
             }
+            localDeferred.complete(result)
           },
           "vitur-boot-snapshot",
         )
@@ -126,12 +137,17 @@ object BootSnapshotPreloader {
       finished = false
       preloaded = null
       thread = null
+      deferred.cancel()
+      deferred = CompletableDeferred()
     }
   }
 
+  /**
+   * Non-blocking fast path for LauncherViewModel construction on the Main Thread:
+   * returns the already-parsed snapshot if preload has finished, or null immediately
+   * (zero Thread.join / zero synchronous JSON parsing on Main Thread).
+   */
   fun consumeOrRead(context: Context): StartupSnapshot? {
-    val t: Thread?
-    val alreadyStarted: Boolean
     synchronized(lock) {
       if (finished) {
         val snap = preloaded
@@ -139,28 +155,47 @@ object BootSnapshotPreloader {
         started = false
         finished = false
         thread = null
+        deferred = CompletableDeferred()
         return snap
       }
-      alreadyStarted = started
-      t = thread
+      if (!started) {
+        startPreload(context.applicationContext)
+      }
+      return null
     }
-    if (!alreadyStarted) {
-      return StartupSnapshotCache(context.applicationContext).read()
-    }
-    if (t != null) {
-      runCatching { t.join(800L) }
-    }
+  }
+
+  /** Suspends on Dispatchers.IO until the background preload completes and consumes the result once. */
+  suspend fun awaitSnapshot(context: Context): StartupSnapshot? {
+    val activeDeferred =
+      synchronized(lock) {
+        if (finished) {
+          val snap = preloaded
+          preloaded = null
+          started = false
+          finished = false
+          thread = null
+          deferred = CompletableDeferred()
+          return snap
+        }
+        if (!started) {
+          startPreload(context.applicationContext)
+        }
+        deferred
+      }
+    val awaited = withContext(Dispatchers.IO) { runCatching { activeDeferred.await() }.getOrNull() }
     synchronized(lock) {
-      if (finished) {
+      if (deferred === activeDeferred && finished) {
         val snap = preloaded
         preloaded = null
         started = false
         finished = false
         thread = null
+        deferred = CompletableDeferred()
         return snap
       }
     }
-    return StartupSnapshotCache(context.applicationContext).read()
+    return awaited
   }
 }
 

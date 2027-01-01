@@ -1188,7 +1188,10 @@ class ExampleRobolectricTest {
     )
 
     val vm = createViewModel(app)
-    val initial = vm.uiState.value
+    val initial =
+      kotlinx.coroutines.withTimeout(3_000L) {
+        vm.uiState.first { it.cameraPlaylist.isNotEmpty() }
+      }
     assertEquals(1, initial.cameraPlaylist.size)
     assertEquals("Подъезд", initial.activeCameraEntry?.title)
     assertEquals(0, vm.cameraProbeDispatchCount.get())
@@ -1424,8 +1427,8 @@ class ExampleRobolectricTest {
 
   @Test
   fun `preview bitmap cache capacity expands on standard TV and stays compact on low RAM`() {
-    assertEquals(128, com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(false))
-    assertEquals(64, com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(true))
+    assertEquals(48, com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(false))
+    assertEquals(24, com.example.ui.components.ViturImageLoader.resolvePreviewBitmapCacheCapacity(true))
   }
 
   @Test

@@ -124,34 +124,76 @@ fun Media3VideoBox(
   var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
   var isPlaybackActiveForGuard by remember { mutableStateOf(false) }
   val playbackGuardToken = remember { Any() }
+  var isReleasedForBackground by remember {
+    mutableStateOf(!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+  }
+  var playerGeneration by remember { mutableIntStateOf(0) }
+  var needsDelayedRecreate by remember { mutableStateOf(false) }
 
-  // Keep a single ExoPlayer alive across URL changes so switching cameras never tears down
-  // MediaCodec / loader threads on the main thread.
-  val exoPlayer =
-    remember(context) {
-      val httpFactory =
-        DefaultHttpDataSource.Factory()
-          .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
-          .setAllowCrossProtocolRedirects(true)
-          .setConnectTimeoutMs(8_000)
-          .setReadTimeoutMs(12_000)
+  // Release ExoPlayer and hardware MediaCodec completely in ON_STOP so background movie apps
+  // never trigger Low Memory Killer; recreate in ON_START with an 850ms cascade delay.
+  DisposableEffect(lifecycleOwner) {
+    val bgObserver = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_STOP -> {
+          isPlaybackActiveForGuard = false
+          needsDelayedRecreate = false
+          isReleasedForBackground = true
+        }
+        Lifecycle.Event.ON_START -> {
+          if (isReleasedForBackground) {
+            needsDelayedRecreate = true
+          }
+        }
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(bgObserver)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(bgObserver) }
+  }
 
-      val renderersFactory =
-        DefaultRenderersFactory(context)
-          .setEnableDecoderFallback(true)
+  LaunchedEffect(needsDelayedRecreate, isReleasedForBackground) {
+    if (needsDelayedRecreate && isReleasedForBackground) {
+      delay(850L)
+      if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        playerGeneration++
+        needsDelayedRecreate = false
+        isReleasedForBackground = false
+      }
+    }
+  }
 
-      val loadControl =
-        DefaultLoadControl.Builder()
-          .setBufferDurationsMs(1_200, 2_500, 400, 800)
-          .setTargetBufferBytes(6 * 1024 * 1024)
-          .setPrioritizeTimeOverSizeThresholds(false)
+  // Keep a single ExoPlayer alive across URL changes while visible so switching cameras never tears down
+  // MediaCodec / loader threads on the main thread; return null when stopped in background.
+  val exoPlayer: ExoPlayer? =
+    remember(context, isReleasedForBackground, playerGeneration) {
+      if (isReleasedForBackground) {
+        null
+      } else {
+        val httpFactory =
+          DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android TV) Vitur/1.0")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(12_000)
+
+        val renderersFactory =
+          DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+
+        val loadControl =
+          DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1_200, 2_500, 400, 800)
+            .setTargetBufferBytes(6 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
+          .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+          .setLoadControl(loadControl)
+          .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
           .build()
-
-      ExoPlayer.Builder(context, renderersFactory)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-        .setLoadControl(loadControl)
-        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
-        .build()
+      }
     }
   val loadTracker = remember(exoPlayer) { VideoLoadTracker() }
 
@@ -163,20 +205,21 @@ fun Media3VideoBox(
   }
 
   fun pushTelemetry(sizeOverride: VideoSize? = null) {
+    val player = exoPlayer ?: return
     if (!latestEnableTelemetry) return
-    val vf = exoPlayer.videoFormat
-    val af = exoPlayer.audioFormat
-    val vSize = sizeOverride ?: exoPlayer.videoSize
+    val vf = player.videoFormat
+    val af = player.audioFormat
+    val vSize = sizeOverride ?: player.videoSize
     val w = if (vSize.width > 0) vSize.width else (vf?.width?.coerceAtLeast(0) ?: 0)
     val h = if (vSize.height > 0) vSize.height else (vf?.height?.coerceAtLeast(0) ?: 0)
     val fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f
     val bitrate = vf?.bitrate?.takeIf { it > 0 } ?: 0
     val codec = mapMimeToCodecLabel(vf?.sampleMimeType)
     val protocol = if (latestForceHls) "HLS • M3U8" else "Прямой поток"
-    val dropped = exoPlayer.videoDecoderCounters?.droppedBufferCount ?: 0
+    val dropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
     val playbackLabel =
-      when (exoPlayer.playbackState) {
-        Player.STATE_READY -> if (exoPlayer.isPlaying) "Воспроизведение" else "Пауза"
+      when (player.playbackState) {
+        Player.STATE_READY -> if (player.isPlaying) "Воспроизведение" else "Пауза"
         Player.STATE_BUFFERING -> "Буферизация…"
         Player.STATE_ENDED -> "Завершён"
         else -> "Подключение…"
@@ -190,26 +233,27 @@ fun Media3VideoBox(
         codecLabel = codec,
         mimeType = vf?.sampleMimeType.orEmpty(),
         protocolLabel = protocol,
-        bufferPercent = exoPlayer.bufferedPercentage.coerceIn(0, 100),
-        bufferedDurationMs = exoPlayer.totalBufferedDuration.coerceAtLeast(0L),
+        bufferPercent = player.bufferedPercentage.coerceIn(0, 100),
+        bufferedDurationMs = player.totalBufferedDuration.coerceAtLeast(0L),
         droppedFrames = dropped.coerceAtLeast(0),
         audioCodecLabel = mapAudioMimeToLabel(af?.sampleMimeType),
         audioSampleRateHz = af?.sampleRate?.takeIf { it > 0 } ?: 0,
         audioChannels = af?.channelCount?.takeIf { it > 0 } ?: 0,
         playbackStateLabel = playbackLabel,
-        isPlaying = exoPlayer.isPlaying || exoPlayer.playbackState == Player.STATE_READY,
+        isPlaying = player.isPlaying || player.playbackState == Player.STATE_READY,
       )
     )
   }
 
   LaunchedEffect(exoPlayer, videoUrl, forceHlsMimeType, loop) {
+    val player = exoPlayer ?: return@LaunchedEffect
     val alreadyLoadedSame =
       loadTracker.loadedUrl == videoUrl &&
         loadTracker.loadedForceHls == forceHlsMimeType &&
         loadTracker.loadedLoop == loop
     if (alreadyLoadedSame) {
-      exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
-      if (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+      player.playWhenReady = latestAutoPlay && !latestIsPaused
+      if (player.playbackState == Player.STATE_READY && player.isPlaying) {
         notifyReadyIfCurrent()
       }
       return@LaunchedEffect
@@ -218,7 +262,7 @@ fun Media3VideoBox(
     val isSwitch = loadTracker.loadedUrl != null
     if (isSwitch && switchDebounceMs > 0L) {
       // Pause current decode immediately during fast scrubbing and only prepare once settled.
-      exoPlayer.playWhenReady = false
+      player.playWhenReady = false
       delay(switchDebounceMs)
     }
 
@@ -231,71 +275,79 @@ fun Media3VideoBox(
     if (forceHlsMimeType) {
       itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
     }
-    exoPlayer.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    exoPlayer.volume = if (muted) 0f else 1f
-    exoPlayer.playWhenReady = latestAutoPlay && !latestIsPaused
-    exoPlayer.setMediaItem(itemBuilder.build(), /* resetPosition = */ true)
+    player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    player.volume = if (muted) 0f else 1f
+    player.playWhenReady = latestAutoPlay && !latestIsPaused
+    player.setMediaItem(itemBuilder.build(), /* resetPosition = */ true)
     if (!latestIsPaused) {
-      exoPlayer.prepare()
+      player.prepare()
     }
   }
 
-  LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
+  LaunchedEffect(exoPlayer, muted) { exoPlayer?.volume = if (muted) 0f else 1f }
 
   LaunchedEffect(exoPlayer, autoPlay, isPaused) {
+    val player = exoPlayer ?: return@LaunchedEffect
     if (loadTracker.loadedUrl == videoUrl) {
       val shouldPlay = autoPlay && !isPaused
-      exoPlayer.playWhenReady = shouldPlay
-      if (!isPaused && exoPlayer.playbackState == Player.STATE_IDLE) {
-        exoPlayer.prepare()
+      player.playWhenReady = shouldPlay
+      if (!isPaused && player.playbackState == Player.STATE_IDLE) {
+        player.prepare()
       }
     }
   }
 
   // Reactively pause video preview during rapid D-pad scrolling without waking up in idle
   LaunchedEffect(exoPlayer) {
+    val player = exoPlayer ?: return@LaunchedEffect
     UiPerfThrottle.lastInteractionMs.collectLatest { lastMs ->
       if (lastMs <= 0L) return@collectLatest
       val remaining = UiPerfThrottle.DEFAULT_COOLDOWN_MS - (SystemClock.uptimeMillis() - lastMs)
       if (remaining > 0L) {
-        if (exoPlayer.isPlaying) {
-          exoPlayer.playWhenReady = false
+        if (player.isPlaying) {
+          player.playWhenReady = false
         }
         delay(remaining)
       }
       if (
         !latestIsPaused &&
           latestAutoPlay &&
-          !exoPlayer.isPlaying &&
-          exoPlayer.playbackState == Player.STATE_READY
+          !player.isPlaying &&
+          player.playbackState == Player.STATE_READY
       ) {
-        exoPlayer.playWhenReady = true
+        player.playWhenReady = true
       }
     }
   }
 
   LaunchedEffect(exoPlayer, videoUrl, enableTelemetry, isPaused) {
+    val player = exoPlayer ?: return@LaunchedEffect
     if (!enableTelemetry || isPaused) return@LaunchedEffect
     while (true) {
       delay(1_500L)
-      if (exoPlayer.playbackState == Player.STATE_READY) {
+      if (player.playbackState == Player.STATE_READY) {
         pushTelemetry()
       }
     }
   }
 
   DisposableEffect(exoPlayer, lifecycleOwner) {
+    val player = exoPlayer
+    if (player == null) {
+      ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
+      return@DisposableEffect onDispose {}
+    }
     val listener =
       object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
           val playingNow =
             !latestIsPaused &&
               latestAutoPlay &&
-              (exoPlayer.isPlaying || playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+              (player.isPlaying || playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
           isPlaybackActiveForGuard = playingNow
           if (playbackState == Player.STATE_READY) {
             pushTelemetry()
-            if (exoPlayer.isPlaying) {
+            if (player.isPlaying) {
               notifyReadyIfCurrent()
             }
           }
@@ -305,9 +357,9 @@ fun Media3VideoBox(
           val playingNow =
             !latestIsPaused &&
               latestAutoPlay &&
-              (isPlaying || exoPlayer.playbackState == Player.STATE_BUFFERING)
+              (isPlaying || player.playbackState == Player.STATE_BUFFERING)
           isPlaybackActiveForGuard = playingNow
-          if (isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+          if (isPlaying && player.playbackState == Player.STATE_READY) {
             notifyReadyIfCurrent()
             pushTelemetry()
           }
@@ -332,12 +384,12 @@ fun Media3VideoBox(
       }
     val lifecycleObserver = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
-        Lifecycle.Event.ON_RESUME -> if (latestAutoPlay && !latestIsPaused) exoPlayer.play()
+        Lifecycle.Event.ON_PAUSE -> player.pause()
+        Lifecycle.Event.ON_RESUME -> if (latestAutoPlay && !latestIsPaused) player.play()
         else -> Unit
       }
     }
-    exoPlayer.addListener(listener)
+    player.addListener(listener)
     lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
     onDispose {
       ScreensaverActivityTracker.unregisterVideoPlayback(playbackGuardToken)
@@ -358,7 +410,7 @@ fun Media3VideoBox(
         }
       }
       runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
-      runCatching { exoPlayer.removeListener(listener) }
+      runCatching { player.removeListener(listener) }
       // Detach Surface/TextureView before stopping & releasing MediaCodec to prevent TV VDEC hang
       runCatching {
         playerViewRef?.keepScreenOn = false
@@ -366,9 +418,9 @@ fun Media3VideoBox(
       }
       playerViewRef = null
       runCatching {
-        exoPlayer.stop()
-        exoPlayer.clearMediaItems()
-        exoPlayer.release()
+        player.stop()
+        player.clearMediaItems()
+        player.release()
       }
     }
   }
@@ -376,6 +428,7 @@ fun Media3VideoBox(
   val shouldGuardActiveVideo =
     !isPaused &&
       autoPlay &&
+      exoPlayer != null &&
       (isPlaybackActiveForGuard || exoPlayer.isPlaying)
 
   DisposableEffect(suppressScreensaverWhilePlaying, shouldGuardActiveVideo) {

@@ -305,14 +305,14 @@ object ViturImageLoader {
 
   @Volatile private var instance: ImageLoader? = null
   @Volatile private var bareHttpClient: OkHttpClient? = null
-  internal const val STANDARD_PREVIEW_CACHE_CAPACITY = 128
-  internal const val LOW_RAM_PREVIEW_CACHE_CAPACITY = 64
+  internal const val STANDARD_PREVIEW_CACHE_CAPACITY = 48
+  internal const val LOW_RAM_PREVIEW_CACHE_CAPACITY = 24
 
   internal fun resolvePreviewBitmapCacheCapacity(isLowRamDevice: Boolean): Int =
     if (isLowRamDevice) LOW_RAM_PREVIEW_CACHE_CAPACITY else STANDARD_PREVIEW_CACHE_CAPACITY
 
-  // Holds up to 128 already-decoded 320x180 RGB_565 carousel thumbnails (~115 KB each, ~14.7 MB max)
-  // on standard TVs (64 on low-RAM devices) so scrolling from card 3 to the last card reads straight from RAM.
+  // Holds up to 48 already-decoded 320x180 RGB_565 carousel thumbnails (~5.5 MB max)
+  // on standard TVs (24 on low-RAM devices) without duplicating them inside Coil's MemoryCache.
   private val previewImageBitmapCache = LruCache<String, ImageBitmap>(STANDARD_PREVIEW_CACHE_CAPACITY)
   @Volatile private var cacheCapacityConfigured = false
   // Allow up to 3 concurrent cover loads so a single slow IVI CDN link never blocks the whole row.
@@ -360,7 +360,7 @@ object ViturImageLoader {
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
-              .maxSizePercent(if (lowRam) 0.08 else 0.14)
+              .maxSizePercent(0.04)
               .build()
           }
           .diskCache {
@@ -408,7 +408,7 @@ object ViturImageLoader {
       .bitmapConfig(Bitmap.Config.RGB_565)
       .networkCachePolicy(if (diskCacheOnly) CachePolicy.DISABLED else CachePolicy.ENABLED)
       .diskCachePolicy(CachePolicy.ENABLED)
-      .memoryCachePolicy(CachePolicy.ENABLED)
+      .memoryCachePolicy(CachePolicy.DISABLED)
       .crossfade(false)
       // Software RGB_565 (~115 KB) avoids Android TV gralloc/EGL GraphicBuffer exhaustion when scrolling many cards
       .allowHardware(false)
@@ -643,7 +643,7 @@ object ViturImageLoader {
   private const val MAX_HTML_PROBE_BYTES = 450 * 1024
   private const val MAX_YT_HTML_PROBE_BYTES = 650 * 1024
   private const val MAX_CACHED_RESOLVED_COVERS = 180
-  private val fallbackResolveSemaphore = Semaphore(3)
+  private val fallbackResolveSemaphore = Semaphore(1)
   private val resolvedCoverUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
   @Volatile private var resolvedPrefsLoaded = false
   @Volatile private var fastFallbackHttpClient: OkHttpClient? = null
@@ -1165,21 +1165,12 @@ object ViturImageLoader {
           if (!resolved.isNullOrBlank()) break
         }
         if (resolved.isNullOrBlank()) {
-          resolved =
-            extractIviWatchUrl(preview)?.let { watchUrl ->
-              fetchIviWatchPageCover(watchUrl)
-            }
-        }
-        if (resolved.isNullOrBlank()) {
           val queries = buildTitleSearchQueries(preview.title)
           if (isIviPreview(preview)) {
             resolved = fetchIviSearchCover(queries)
           }
           if (resolved.isNullOrBlank()) {
             resolved = fetchRutubeSearchCover(queries)
-          }
-          if (resolved.isNullOrBlank()) {
-            resolved = fetchYoutubeSearchCover(queries)
           }
           if (resolved.isNullOrBlank()) {
             resolved = fetchItunesPosterFallback(queries)
@@ -1237,7 +1228,7 @@ object ViturImageLoader {
           .bitmapConfig(Bitmap.Config.RGB_565)
           .networkCachePolicy(CachePolicy.DISABLED)
           .diskCachePolicy(CachePolicy.ENABLED)
-          .memoryCachePolicy(CachePolicy.ENABLED)
+          .memoryCachePolicy(CachePolicy.DISABLED)
           .crossfade(false)
           .allowHardware(false)
           .listener(
@@ -1267,6 +1258,11 @@ private data class CachedAppArtwork(
 private object AppIconBitmapCache {
   val cache = LruCache<String, CachedAppArtwork>(48)
   val rawBitmaps = LruCache<String, Bitmap>(24)
+}
+
+/** Releases raw source icon bitmaps when the app is hidden or under memory pressure. */
+internal fun clearAppIconRawBitmaps() {
+  AppIconBitmapCache.rawBitmaps.evictAll()
 }
 
 internal fun computeIsLightArtwork(bitmap: Bitmap): Boolean {

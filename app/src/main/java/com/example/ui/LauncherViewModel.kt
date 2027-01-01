@@ -186,6 +186,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
   private val initialSnapshot: StartupSnapshot? =
     com.example.data.BootSnapshotPreloader.consumeOrRead(application)
+  @Volatile private var loadedSnapshot: StartupSnapshot? = initialSnapshot
 
   private val initialSettings: LauncherSettings =
     initialSnapshot?.toInitialLauncherSettings() ?: LauncherSettings()
@@ -763,8 +764,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     observeYandexPreferences()
     observeSnapshotUpdates()
     if (initialSnapshot == null) {
-      // Fresh install (no cached snapshot): load apps immediately so the dock isn't empty
-      refreshAppsAndInputs(deferHeavyScan = false)
+      // Non-blocking restore: wait for background BootSnapshotPreloader on IO without stalling Main Thread
+      viewModelScope.launch(Dispatchers.IO) {
+        val asyncSnap = com.example.data.BootSnapshotPreloader.awaitSnapshot(getApplication())
+        if (asyncSnap != null) {
+          loadedSnapshot = asyncSnap
+          applyAsyncStartupSnapshot(asyncSnap)
+        } else if (allApps.value.isEmpty()) {
+          // Truly fresh install (no cached snapshot): load apps asynchronously so the dock isn't empty
+          refreshAppsAndInputs(deferHeavyScan = false)
+        }
+      }
     }
     // Safety fallback if Activity frame callback never fires (e.g., headless tests)
     viewModelScope.launch {
@@ -774,9 +784,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   /**
-   * Idle-aware 5-stage phased cold-start orchestrator triggered right after Frame 0 is drawn.
-   * Every stage yields via UiPerfThrottle.awaitIdle() whenever the user presses a remote key,
-   * so cold-start background tasks never steal CPU/IO/GPU from user interaction on 4K TVs.
+   * Idle-aware cascading warm-up triggered after reportFullyDrawn().
+   * Every stage yields via UiPerfThrottle.awaitIdle() whenever the user presses a remote key:
+   *  - +400 ms: PackageManager apps refresh & active theme icon cache on Dispatchers.IO
+   *  - +900 ms: First Yandex Smart Home API request + weather freshness check
+   *  - +1400 ms: ExoPlayer camera surface activation & playlist probe
+   *  - +2000 ms: Bottom video carousel previews & system monitor snapshot
    */
   fun onFirstFrameRendered() {
     if (!phasedBootStarted.compareAndSet(false, true)) return
@@ -786,28 +799,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val appCtx = getApplication<Application>()
         val lowRam = AppIconDiskCache.isLowRamDevice(appCtx)
 
-        // Stage 1: Lightweight listeners + active-theme-only nav sounds + first-app previews (if uncached)
-        delay(if (lowRam) 350L else 250L)
+        // Stage 1 (+400 ms): Lightweight listeners + background PackageManager refresh & icon atlas warm-up
+        delay(400L)
         com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 300L, maxWaitMs = 2_000L)
         val s1 = settingsFlow.value
         registerTvInputCallback()
         registerWifiMonitor()
         registerVolumeMonitor()
         navSoundManager.warmUpAsync(priorityThemeId = s1.layoutThemeId)
-
-        val earlyApp = initialResolvedSettledApp
-        if (earlyApp != null &&
-          !earlyApp.isCamera &&
-          !s1.cameraInsteadOfCarousel &&
-          activePreviews.value.none { !it.isEmptyFallback } &&
-          !(focusLoadJob?.isActive == true && activeFocusLoadAppId == earlyApp.id)
-        ) {
-          loadFocusedAppContent(earlyApp, immediate = true)
-        }
-
-        // Pre-warm ONLY the active theme's Apps menu page-1 atlas quietly after Frame 0
         launch(Dispatchers.IO) {
-          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
+          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 400L, maxWaitMs = 2_500L)
           val usesSquareDock = s1.layoutThemeId == "cinema" || s1.layoutThemeId == "prism"
           if (usesSquareDock) {
             com.example.ui.components.hydrateSquareIconsFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_SQUARE, maxEntries = 18)
@@ -815,30 +816,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             com.example.ui.components.hydrateTileArtworksFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_TILE, maxEntries = 18)
           }
         }
+        refreshAppsAndInputs(deferHeavyScan = false)
 
-        // Stage 2: Enable Camera ExoPlayer surface + single deduplicated playlist probe
-        delay(if (lowRam) 900L else 650L)
+        // Stage 2 (+900 ms): First Yandex Smart Home API request + weather freshness check
+        delay(500L)
         com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
-        isCameraStreamReady.value = true
         val s2 = settingsFlow.value
-        val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
-        if (!s2.disableCamera && (s2.cameraInsteadOfCarousel || activeApp?.isCamera == true)) {
-          probeCameraStream(force = false)
-        }
-
-        // Stage 3: Keystore Yandex token decrypt (only after Frame 0 + idle) + Weather + polling
-        delay(if (lowRam) 1_400L else 1_000L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 500L, maxWaitMs = 4_000L)
-        val s3 = settingsFlow.value
         val hasYandexToken = runCatching { yandexSmartHomeService.readTokenAsync() != null }.getOrDefault(false)
         if (yandexSmartHomeState.value.hasToken != hasYandexToken) {
           yandexSmartHomeState.value = yandexSmartHomeState.value.copy(hasToken = hasYandexToken)
         }
-        if (s3.yandexInsteadOfCarousel && hasYandexToken) {
+        if (s2.yandexInsteadOfCarousel && hasYandexToken) {
           refreshYandexSmartHome(silent = true)
         }
         val currentWeather = weather.value
-        val weatherCity = s3.weatherCity
+        val weatherCity = s2.weatherCity
         val weatherAgeMs = System.currentTimeMillis() - lastWeatherFetchMs
         val isCachedWeatherFresh =
           currentWeather.isLive &&
@@ -859,20 +851,46 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         startYandexAutoPolling()
 
-        // Stage 4: Deferred APK/HDMI scan + frozen-package enforcement + cache cleanup (yields to input)
-        delay(if (lowRam) 2_400L else 1_800L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 650L, maxWaitMs = 5_000L)
+        // Stage 3 (+1400 ms): Initialize ExoPlayer camera surface & start stream probe
+        delay(500L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
+        isCameraStreamReady.value = true
+        val s3 = settingsFlow.value
+        val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+        if (!s3.disableCamera && (s3.cameraInsteadOfCarousel || activeApp?.isCamera == true)) {
+          probeCameraStream(force = false)
+        }
+
+        // Stage 4 (+2000 ms): Load bottom video carousel previews & refresh system monitor
+        delay(600L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 500L, maxWaitMs = 3_500L)
+        val s4 = settingsFlow.value
+        val settledForCarousel =
+          allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+            ?: initialResolvedSettledApp
+        if (settledForCarousel != null &&
+          !settledForCarousel.isCamera &&
+          !s4.cameraInsteadOfCarousel &&
+          activePreviews.value.none { !it.isEmptyFallback } &&
+          !(focusLoadJob?.isActive == true && activeFocusLoadAppId == settledForCarousel.id)
+        ) {
+          loadFocusedAppContent(settledForCarousel, immediate = true)
+        } else if (settledForCarousel != null &&
+          !settledForCarousel.isCamera &&
+          activePreviews.value.none { !it.isEmptyFallback } &&
+          focusLoadJob?.isActive != true
+        ) {
+          refreshSettledPreviewsQuietly(settledForCarousel)
+        }
+        refreshHomeSystemStats()
+
+        // Stage 5: Calm low-priority background maintenance (frozen packages, cache cleanup, updates, screensaver)
+        delay(if (lowRam) 2_600L else 1_800L)
+        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
         launch(Dispatchers.IO) {
           SystemMonitorService.enforceFrozenPackages(appCtx)
           appRepo.purgeExpiredCarouselCache()
         }
-        if (initialSnapshot != null) {
-          refreshAppsAndInputs(deferHeavyScan = false)
-        }
-
-        // Stage 5: Calm low-priority background maintenance (update check, cover warm-up, screensaver)
-        delay(if (lowRam) 4_200L else 3_200L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
         checkGithubUpdateOnStartup()
         launch(Dispatchers.IO) {
           com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
@@ -886,19 +904,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               selectedUrlsByCategory = s5.macOsRandomWallpaperSelectedUrls,
               customPoolsByCategory = s5.macOsRandomWallpaperPools,
             )
-          }
-        }
-        // If a cold-booted TV app (like IVI) published TvContract channels after initial launch, retry once quietly.
-        launch {
-          delay(2_000L)
-          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 600L, maxWaitMs = 4_000L)
-          val settled = allApps.value.find { it.id == settledAppId.value }
-          if (settled != null &&
-            !settled.isCamera &&
-            activePreviews.value.none { !it.isEmptyFallback } &&
-            focusLoadJob?.isActive != true
-          ) {
-            refreshSettledPreviewsQuietly(settled)
           }
         }
       }
@@ -1374,10 +1379,85 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     viewModelScope.coroutineContext.cancelChildren()
   }
 
-  private fun hydrateCarouselFromDiskCache() {
-    val snap = initialSnapshot ?: return
-    val initialApp =
-      initialResolvedSettledId?.let { id -> initialVisibleApps.find { it.id == id } } ?: return
+  private fun applyAsyncStartupSnapshot(snap: StartupSnapshot) {
+    if (allApps.value.isEmpty() && snap.allApps.isNotEmpty()) {
+      allApps.value = snap.allApps
+      val visible = if (snap.disableCamera) snap.allApps.filterNot { it.isCamera } else snap.allApps
+      val appMap = visible.associateBy { it.id }
+      val favs = snap.favoriteIds.mapNotNull { appMap[it] }
+      val resolvedSettled =
+        snap.lastSettledAppId?.takeIf { appMap.containsKey(it) }
+          ?: favs.firstOrNull()?.id
+          ?: visible.firstOrNull()?.id
+      if (settledAppId.value == null && resolvedSettled != null) {
+        settledAppId.value = resolvedSettled
+      }
+      if (focusedAppId.value == null && resolvedSettled != null) {
+        focusedAppId.value = resolvedSettled
+      }
+    }
+    if (rawHdmiInputs.value.isEmpty() && snap.hdmiInputs.isNotEmpty()) {
+      rawHdmiInputs.value = snap.hdmiInputs
+    }
+    val cachedWeather = snap.weather
+    if (!weather.value.isLive && cachedWeather != null && cachedWeather.isLive) {
+      weather.value = cachedWeather
+      if (lastWeatherFetchMs == 0L) lastWeatherFetchMs = snap.cachedWeatherUpdatedMs
+    }
+    if (cachedGithubBuild.value == null && snap.cachedGithubBuild != null) {
+      cachedGithubBuild.value = snap.cachedGithubBuild
+    }
+    if (cameraPlaylist.value.isEmpty() &&
+      snap.cachedCameraPlaylist.isNotEmpty() &&
+      snap.cachedCameraSourceUrl == settingsFlow.value.cameraUrl
+    ) {
+      lastCameraSourceUrl = snap.cachedCameraSourceUrl
+      lastCameraProbeTimeMs = snap.cachedCameraLastProbeMs
+      cameraPlaylist.value = snap.cachedCameraPlaylist
+      val selected = resolveSelectedCameras(snap.cachedCameraPlaylist, settingsFlow.value)
+      if (selected.isNotEmpty()) {
+        val clampedIdx = snap.cachedCameraActiveIndex.coerceIn(0, selected.lastIndex)
+        activeCameraIndex.value = clampedIdx
+        val entry = selected[clampedIdx]
+        cameraResolution.value =
+          StreamResolution(url = entry.streamUrl, kind = streamKindForUrl(entry.streamUrl))
+      }
+    }
+    if (systemMonitorState.value.snapshot.totalRamMb == 0L && snap.lastTotalRamMb > 0L) {
+      systemMonitorState.value =
+        systemMonitorState.value.copy(
+          snapshot =
+            com.example.data.SystemMonitorSnapshot(
+              totalRamMb = snap.lastTotalRamMb,
+              availRamMb = snap.lastAvailRamMb,
+              usedRamMb = (snap.lastTotalRamMb - snap.lastAvailRamMb).coerceAtLeast(0L),
+              usedPercent = snap.lastRamUsedPercent,
+              storageTotalBytes = snap.lastStorageTotalBytes,
+              storageFreeBytes = snap.lastStorageFreeBytes,
+              storageUsedBytes = (snap.lastStorageTotalBytes - snap.lastStorageFreeBytes).coerceAtLeast(0L),
+              storageUsedPercent = snap.lastStorageUsedPercent,
+            )
+        )
+    }
+    if (yandexSmartHomeState.value.devices.isEmpty() && snap.cachedYandexDevices.isNotEmpty()) {
+      yandexSmartHomeState.value =
+        yandexSmartHomeState.value.copy(
+          hasToken = snap.cachedYandexHasToken,
+          rooms = snap.cachedYandexRooms,
+          devices = snap.cachedYandexDevices,
+          scenarios = snap.cachedYandexScenarios,
+          lastUpdatedLabel = snap.cachedYandexUpdatedLabel,
+        )
+    }
+    hydrateCarouselFromDiskCache(snap)
+  }
+
+  private fun hydrateCarouselFromDiskCache(overrideSnap: StartupSnapshot? = null) {
+    val snap = overrideSnap ?: loadedSnapshot ?: return
+    val visible = if (snap.disableCamera) snap.allApps.filterNot { it.isCamera } else snap.allApps
+    val targetSettledId =
+      settledAppId.value ?: snap.lastSettledAppId ?: visible.firstOrNull()?.id ?: return
+    val initialApp = visible.find { it.id == targetSettledId } ?: return
     if (initialApp.isCamera && !snap.disableCamera) {
       return
     }
