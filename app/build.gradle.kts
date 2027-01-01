@@ -16,10 +16,20 @@ android {
     applicationId = "com.aistudio.aerotv.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 202
+    versionCode = 203
     versionName = "1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  androidResources {
+    localeFilters += listOf("ru", "en")
+  }
+
+  packaging {
+    resources {
+      excludes += listOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/*.kotlin_module")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

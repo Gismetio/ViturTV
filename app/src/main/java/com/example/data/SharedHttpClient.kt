@@ -11,18 +11,21 @@ import okhttp3.OkHttpClient
  * during Android TV cold start.
  */
 object SharedHttpClient {
+  private val sharedConnectionPool: ConnectionPool = ConnectionPool(5, 30, TimeUnit.SECONDS)
+
   val base: OkHttpClient by lazy {
     OkHttpClient.Builder()
-      .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+      .connectionPool(sharedConnectionPool)
       .dispatcher(
         Dispatcher().apply {
           maxRequests = 16
           maxRequestsPerHost = 6
         }
       )
-      .connectTimeout(6, TimeUnit.SECONDS)
-      .readTimeout(9, TimeUnit.SECONDS)
-      .writeTimeout(9, TimeUnit.SECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(4, TimeUnit.SECONDS)
+      .writeTimeout(4, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(true)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()

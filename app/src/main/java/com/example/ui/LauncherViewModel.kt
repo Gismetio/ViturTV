@@ -37,6 +37,7 @@ import com.example.data.LauncherDefaults
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.LauncherSettings
 import com.example.data.NetworkDiagnosticsService
+import com.example.data.NetworkReadinessMonitor
 import com.example.data.StartupSnapshot
 import com.example.data.StartupSnapshotCache
 import com.example.data.SystemMonitorService
@@ -356,6 +357,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var lastFallbackCameraResolution: StreamResolution? = null
   private val phasedBootStarted = AtomicBoolean(false)
   private val yandexPollingStarted = AtomicBoolean(false)
+  private val pendingYandexRefreshOnNetwork = AtomicBoolean(false)
+  private val pendingWeatherRefreshOnNetwork = AtomicBoolean(false)
+  private val pendingCameraProbeOnNetwork = AtomicBoolean(false)
+  val isNetworkValidated: StateFlow<Boolean> = NetworkReadinessMonitor.isNetworkValidated
+  @Volatile private var wasNetworkValidated: Boolean = true
   private var phasedBootJob: Job? = null
 
   private val tvInputManager: TvInputManager? by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -759,6 +765,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
       }
     }
+    NetworkReadinessMonitor.register(getApplication())
+    wasNetworkValidated = NetworkReadinessMonitor.isNetworkValidated.value
+    observeNetworkReadiness()
     observeWeatherCity()
     observeCameraPreferences()
     observeYandexPreferences()
@@ -827,7 +836,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           yandexSmartHomeState.value = yandexSmartHomeState.value.copy(hasToken = hasYandexToken)
         }
         if (s2.yandexInsteadOfCarousel && hasYandexToken) {
-          refreshYandexSmartHome(silent = true)
+          if (NetworkReadinessMonitor.isNetworkValidated.value) {
+            refreshYandexSmartHome(silent = true)
+          } else {
+            pendingYandexRefreshOnNetwork.set(true)
+          }
         }
         val currentWeather = weather.value
         val weatherCity = s2.weatherCity
@@ -838,15 +851,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             lastWeatherFetchMs > 0L &&
             weatherAgeMs in 0L until (20L * 60_000L)
         if (!isCachedWeatherFresh) {
-          launch {
-            val fetched = appRepo.fetchWeather(weatherCity)
-            if (fetched.isLive || !weather.value.isLive) {
-              weather.value = fetched
-              if (fetched.isLive) {
-                lastWeatherFetchMs = System.currentTimeMillis()
+          if (NetworkReadinessMonitor.isNetworkValidated.value) {
+            launch {
+              val fetched = appRepo.fetchWeather(weatherCity)
+              if (fetched.isLive || !weather.value.isLive) {
+                weather.value = fetched
+                if (fetched.isLive) {
+                  lastWeatherFetchMs = System.currentTimeMillis()
+                }
+                scheduleSnapshotPersist()
               }
-              scheduleSnapshotPersist()
             }
+          } else {
+            pendingWeatherRefreshOnNetwork.set(true)
           }
         }
         startYandexAutoPolling()
@@ -858,7 +875,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val s3 = settingsFlow.value
         val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
         if (!s3.disableCamera && (s3.cameraInsteadOfCarousel || activeApp?.isCamera == true)) {
-          probeCameraStream(force = false)
+          if (NetworkReadinessMonitor.isNetworkValidated.value) {
+            probeCameraStream(force = false)
+          } else {
+            pendingCameraProbeOnNetwork.set(true)
+          }
         }
 
         // Stage 4 (+2000 ms): Load bottom video carousel previews & refresh system monitor
@@ -988,13 +1009,73 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       isWifiConnected.value = connected
       wifiNetworkName.value = ssid
       if (!wasConnected && connected) {
-        val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
-        if (fetched.isLive || !weather.value.isLive) {
-          weather.value = fetched
-          if (fetched.isLive) {
-            lastWeatherFetchMs = System.currentTimeMillis()
+        if (NetworkReadinessMonitor.isNetworkValidated.value) {
+          val fetched = appRepo.fetchWeather(settingsFlow.value.weatherCity)
+          if (fetched.isLive || !weather.value.isLive) {
+            weather.value = fetched
+            if (fetched.isLive) {
+              lastWeatherFetchMs = System.currentTimeMillis()
+            }
+            scheduleSnapshotPersist()
           }
-          scheduleSnapshotPersist()
+        } else {
+          pendingWeatherRefreshOnNetwork.set(true)
+        }
+      }
+    }
+  }
+
+  private fun observeNetworkReadiness() {
+    viewModelScope.launch {
+      NetworkReadinessMonitor.isNetworkValidated.collect { validated ->
+        val becameAvailable = !wasNetworkValidated && validated
+        wasNetworkValidated = validated
+        if (!becameAvailable) return@collect
+
+        val currentSettings = settingsFlow.value
+        val hasYandexToken = yandexSmartHomeService.hasToken()
+        val needYandex =
+          hasYandexToken &&
+            (pendingYandexRefreshOnNetwork.getAndSet(false) ||
+              (currentSettings.yandexInsteadOfCarousel && yandexSmartHomeState.value.devices.isEmpty()))
+        if (needYandex) {
+          refreshYandexSmartHome(silent = true)
+        }
+
+        val currentWeather = weather.value
+        val weatherCity = currentSettings.weatherCity
+        val weatherAgeMs = System.currentTimeMillis() - lastWeatherFetchMs
+        val needWeather =
+          pendingWeatherRefreshOnNetwork.getAndSet(false) ||
+            !currentWeather.isLive ||
+            !currentWeather.city.equals(weatherCity, ignoreCase = true) ||
+            weatherAgeMs !in 0L until (20L * 60_000L)
+        if (needWeather) {
+          viewModelScope.launch {
+            val fetched = appRepo.fetchWeather(weatherCity)
+            if (fetched.isLive || !weather.value.isLive) {
+              weather.value = fetched
+              if (fetched.isLive) {
+                lastWeatherFetchMs = System.currentTimeMillis()
+              }
+              scheduleSnapshotPersist()
+            }
+          }
+        }
+
+        val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
+        val cameraVisible =
+          !currentSettings.disableCamera &&
+            (currentSettings.cameraInsteadOfCarousel || activeApp?.isCamera == true || isCameraFullscreen.value)
+        val cameraNeedsReconnect =
+          cameraResolution.value.kind == StreamKind.ERROR ||
+            cameraResolution.value.kind == StreamKind.PROBING
+        if (
+          cameraVisible &&
+            isCameraStreamReady.value &&
+            (pendingCameraProbeOnNetwork.getAndSet(false) || cameraNeedsReconnect)
+        ) {
+          probeCameraStream(force = true)
         }
       }
     }
@@ -1367,6 +1448,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     navSoundManager.release()
     runCatching { tvInputManager?.unregisterCallback(tvInputCallback) }
     runCatching { connectivityManager?.unregisterNetworkCallback(wifiNetworkCallback) }
+    NetworkReadinessMonitor.unregister()
     runCatching {
       volumeReceiver?.let { getApplication<Application>().unregisterReceiver(it) }
       volumeReceiver = null
@@ -1894,6 +1976,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val st = yandexSmartHomeState.value
         val panelVisible = settingsFlow.value.yandexInsteadOfCarousel
         if (st.hasToken &&
+          NetworkReadinessMonitor.isNetworkValidated.value &&
           (st.isOpen || panelVisible) &&
           st.busyDeviceIds.isEmpty() &&
           !st.isLoading
@@ -2323,6 +2406,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (!force && (isFreshPlaylist || isProbeInFlight)) {
       return
     }
+    if (!NetworkReadinessMonitor.isNetworkValidated.value) {
+      pendingCameraProbeOnNetwork.set(true)
+      return
+    }
+    pendingCameraProbeOnNetwork.set(false)
     lastCameraProbeAttemptUrl = url
     cameraProbeDispatchCount.incrementAndGet()
     probeJob?.cancel()
@@ -3491,6 +3579,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (silent && (yandexSmartHomeState.value.isLoading || yandexSmartHomeState.value.busyDeviceIds.isNotEmpty())) {
       return
     }
+    if (!NetworkReadinessMonitor.isNetworkValidated.value) {
+      pendingYandexRefreshOnNetwork.set(true)
+      if (!silent) {
+        yandexSmartHomeState.value =
+          yandexSmartHomeState.value.copy(
+            isLoading = false,
+            statusMessage = "Ожидание подключения к сети…",
+            statusIsError = false,
+          )
+      }
+      return
+    }
+    pendingYandexRefreshOnNetwork.set(false)
     if (!silent) {
       yandexSmartHomeJob?.cancel()
       yandexSmartHomeState.value =
@@ -3895,9 +3996,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private suspend fun fetchRemoteGithubBuild(): Int? =
     withContext(Dispatchers.IO) {
       val client =
-        OkHttpClient.Builder()
-          .connectTimeout(8, TimeUnit.SECONDS)
-          .readTimeout(10, TimeUnit.SECONDS)
+        com.example.data.SharedHttpClient.base
+          .newBuilder()
+          .connectTimeout(3, TimeUnit.SECONDS)
+          .readTimeout(4, TimeUnit.SECONDS)
+          .writeTimeout(4, TimeUnit.SECONDS)
+          .retryOnConnectionFailure(true)
           .followRedirects(true)
           .followSslRedirects(true)
           .build()

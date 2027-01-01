@@ -1458,6 +1458,28 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `shared http client enforces tight timeouts and retry on connection failure`() {
+    val client = com.example.data.SharedHttpClient.base
+    assertEquals(3_000, client.connectTimeoutMillis)
+    assertEquals(4_000, client.readTimeoutMillis)
+    assertEquals(4_000, client.writeTimeoutMillis)
+    assertTrue(client.retryOnConnectionFailure)
+  }
+
+  @Test
+  fun `network readiness monitor exposes validated state transitions`() {
+    val prev = com.example.data.NetworkReadinessMonitor.isNetworkValidated.value
+    try {
+      com.example.data.NetworkReadinessMonitor.setValidatedForTest(false)
+      assertFalse(com.example.data.NetworkReadinessMonitor.isNetworkValidated.value)
+      com.example.data.NetworkReadinessMonitor.setValidatedForTest(true)
+      assertTrue(com.example.data.NetworkReadinessMonitor.isNetworkValidated.value)
+    } finally {
+      com.example.data.NetworkReadinessMonitor.setValidatedForTest(prev)
+    }
+  }
+
+  @Test
   fun `carousel preload targets include cards past index 3 up to cache capacity`() {
     val previews =
       (0 until 20).map { idx ->

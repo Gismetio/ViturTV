@@ -58,6 +58,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -74,6 +75,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.data.NetworkReadinessMonitor
 import com.example.model.StreamKind
 import com.example.model.StreamResolution
 import com.example.model.VideoStreamTelemetry
@@ -157,6 +159,8 @@ fun Media3VideoBox(
   val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
   val latestOnTelemetryUpdated by rememberUpdatedState(onTelemetryUpdated)
   val latestOnSnapshotCaptured by rememberUpdatedState(onSnapshotCapturedOnDispose)
+  val isNetworkValidated by NetworkReadinessMonitor.isNetworkValidated.collectAsStateWithLifecycle()
+  val latestIsNetworkValidated by rememberUpdatedState(isNetworkValidated)
   var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
   var isPlaybackActiveForGuard by remember { mutableStateOf(false) }
   val playbackGuardToken = remember { Any() }
@@ -296,15 +300,22 @@ fun Media3VideoBox(
     )
   }
 
-  LaunchedEffect(exoPlayer, videoUrl, forceHlsMimeType, loop) {
+  LaunchedEffect(exoPlayer, videoUrl, forceHlsMimeType, loop, isNetworkValidated) {
     val player = exoPlayer ?: return@LaunchedEffect
+    if (!isNetworkValidated) {
+      // Wait for validated Wi-Fi/Ethernet before firing network loads or retry loops on TV boot.
+      player.playWhenReady = false
+      return@LaunchedEffect
+    }
     val alreadyLoadedSame =
       loadTracker.loadedUrl == videoUrl &&
         loadTracker.loadedForceHls == forceHlsMimeType &&
         loadTracker.loadedLoop == loop
     if (alreadyLoadedSame) {
       player.playWhenReady = latestAutoPlay && !latestIsPaused
-      if (player.playbackState == Player.STATE_READY && player.isPlaying) {
+      if (!latestIsPaused && (player.playbackState == Player.STATE_IDLE || player.playerError != null)) {
+        player.prepare()
+      } else if (player.playbackState == Player.STATE_READY && player.isPlaying) {
         notifyReadyIfCurrent()
       }
       return@LaunchedEffect
@@ -354,9 +365,9 @@ fun Media3VideoBox(
   LaunchedEffect(exoPlayer, autoPlay, isPaused) {
     val player = exoPlayer ?: return@LaunchedEffect
     if (loadTracker.loadedUrl == videoUrl) {
-      val shouldPlay = autoPlay && !isPaused
+      val shouldPlay = autoPlay && !isPaused && latestIsNetworkValidated
       player.playWhenReady = shouldPlay
-      if (!isPaused && player.playbackState == Player.STATE_IDLE) {
+      if (latestIsNetworkValidated && !isPaused && player.playbackState == Player.STATE_IDLE) {
         player.prepare()
       }
     }
@@ -375,7 +386,8 @@ fun Media3VideoBox(
         delay(remaining)
       }
       if (
-        !latestIsPaused &&
+        latestIsNetworkValidated &&
+          !latestIsPaused &&
           latestAutoPlay &&
           !player.isPlaying &&
           player.playbackState == Player.STATE_READY
@@ -443,14 +455,19 @@ fun Media3VideoBox(
         override fun onPlayerError(error: PlaybackException) {
           isPlaybackActiveForGuard = false
           if (loadTracker.loadedUrl == latestVideoUrl) {
-            latestOnPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
+            if (latestIsNetworkValidated) {
+              latestOnPlaybackError(error.localizedMessage ?: "Ошибка декодирования видео")
+            } else {
+              // Suppress error/retry churn until ConnectivityManager reports a validated network.
+              player.playWhenReady = false
+            }
           }
         }
       }
     val lifecycleObserver = LifecycleEventObserver { _, event ->
       when (event) {
         Lifecycle.Event.ON_PAUSE -> player.pause()
-        Lifecycle.Event.ON_RESUME -> if (latestAutoPlay && !latestIsPaused) player.play()
+        Lifecycle.Event.ON_RESUME -> if (latestAutoPlay && !latestIsPaused && latestIsNetworkValidated) player.play()
         else -> Unit
       }
     }
@@ -692,11 +709,27 @@ fun CameraStreamSurface(
   onTelemetryUpdated: (VideoStreamTelemetry) -> Unit = {},
   onError: (String) -> Unit = {},
 ) {
-  var exoError by remember(resolution.url, resolution.kind, reloadNonce) {
+  val isNetworkValidated by NetworkReadinessMonitor.isNetworkValidated.collectAsStateWithLifecycle()
+  var wasNetworkValidated by remember { mutableStateOf(isNetworkValidated) }
+  var pendingReconnectOnNetwork by remember(resolution.url, reloadNonce) { mutableStateOf(false) }
+  var networkReconnectNonce by remember(resolution.url, reloadNonce) { mutableIntStateOf(0) }
+  var exoError by remember(resolution.url, resolution.kind, reloadNonce, networkReconnectNonce) {
     mutableStateOf<String?>(null)
   }
   var autoRefreshCount by remember(resolution.url, reloadNonce) { mutableIntStateOf(0) }
   var webLoading by remember(resolution.url, resolution.kind, reloadNonce) { mutableStateOf(true) }
+
+  LaunchedEffect(isNetworkValidated) {
+    val becameAvailable = !wasNetworkValidated && isNetworkValidated
+    wasNetworkValidated = isNetworkValidated
+    if (becameAvailable && (exoError != null || pendingReconnectOnNetwork)) {
+      pendingReconnectOnNetwork = false
+      exoError = null
+      autoRefreshCount = 0
+      networkReconnectNonce++
+      onTokenRefreshNeeded()
+    }
+  }
 
   val colors = ViturTheme.colors
   val bgBrush =
@@ -744,6 +777,10 @@ fun CameraStreamSurface(
             CameraSnapshotCache.put(url, bmp)
           },
           onPlaybackError = { err ->
+            if (!isNetworkValidated) {
+              pendingReconnectOnNetwork = true
+              return@Media3VideoBox
+            }
             // Automatically refresh Apps Script token when the Beltelecom HLS token expires
             if (autoRefreshCount < 3) {
               autoRefreshCount++

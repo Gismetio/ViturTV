@@ -79,8 +79,10 @@ class NetworkDiagnosticsService(context: Context) {
   private val appContext = context.applicationContext
   private val httpClient: OkHttpClient by lazy {
     SharedHttpClient.base.newBuilder()
-      .connectTimeout(4, TimeUnit.SECONDS)
-      .readTimeout(6, TimeUnit.SECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(4, TimeUnit.SECONDS)
+      .writeTimeout(4, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(true)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()
@@ -88,8 +90,10 @@ class NetworkDiagnosticsService(context: Context) {
 
   private val cameraProbeClient: OkHttpClient by lazy {
     SharedHttpClient.base.newBuilder()
-      .connectTimeout(3500, TimeUnit.MILLISECONDS)
-      .readTimeout(3500, TimeUnit.MILLISECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(4, TimeUnit.SECONDS)
+      .writeTimeout(4, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(true)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()

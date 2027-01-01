@@ -84,9 +84,10 @@ class YandexSmartHomeService(context: Context) {
 
   private val httpClient: OkHttpClient by lazy {
     SharedHttpClient.base.newBuilder()
-      .connectTimeout(7, TimeUnit.SECONDS)
-      .readTimeout(10, TimeUnit.SECONDS)
-      .writeTimeout(10, TimeUnit.SECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(4, TimeUnit.SECONDS)
+      .writeTimeout(4, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(true)
       .build()
   }
 

@@ -336,8 +336,10 @@ object ViturImageLoader {
           .newBuilder()
           .followRedirects(true)
           .followSslRedirects(true)
-          .connectTimeout(5, TimeUnit.SECONDS)
-          .readTimeout(6, TimeUnit.SECONDS)
+          .connectTimeout(3, TimeUnit.SECONDS)
+          .readTimeout(4, TimeUnit.SECONDS)
+          .writeTimeout(4, TimeUnit.SECONDS)
+          .retryOnConnectionFailure(true)
           .addInterceptor { chain ->
             val req = chain.request()
             val host = req.url.host.lowercase()
@@ -384,8 +386,10 @@ object ViturImageLoader {
           .newBuilder()
           .followRedirects(true)
           .followSslRedirects(true)
-          .connectTimeout(5, TimeUnit.SECONDS)
-          .readTimeout(6, TimeUnit.SECONDS)
+          .connectTimeout(3, TimeUnit.SECONDS)
+          .readTimeout(4, TimeUnit.SECONDS)
+          .writeTimeout(4, TimeUnit.SECONDS)
+          .retryOnConnectionFailure(true)
           .build()
           .also { bareHttpClient = it }
     }
@@ -667,6 +671,8 @@ object ViturImageLoader {
           .followSslRedirects(true)
           .connectTimeout(3, TimeUnit.SECONDS)
           .readTimeout(4, TimeUnit.SECONDS)
+          .writeTimeout(4, TimeUnit.SECONDS)
+          .retryOnConnectionFailure(true)
           .build()
           .also { fastFallbackHttpClient = it }
     }

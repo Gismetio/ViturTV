@@ -52,8 +52,10 @@ class TvAppRepository(private val context: Context) {
 
   private val httpClient: OkHttpClient by lazy {
     SharedHttpClient.base.newBuilder()
-      .connectTimeout(5, TimeUnit.SECONDS)
-      .readTimeout(7, TimeUnit.SECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(4, TimeUnit.SECONDS)
+      .writeTimeout(4, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(true)
       .followRedirects(true)
       .followSslRedirects(true)
       .build()
