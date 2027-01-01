@@ -1432,6 +1432,32 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `stream track selector caps quality and disables audio in thumbnail mode and raises limits in fullscreen`() {
+    val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+    val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(ctx)
+
+    val thumbnailParams =
+      com.example.ui.components.buildStreamTrackSelectionParameters(
+        current = selector.parameters,
+        isFullscreen = false,
+      )
+    assertEquals(720, thumbnailParams.maxVideoWidth)
+    assertEquals(480, thumbnailParams.maxVideoHeight)
+    assertEquals(800_000, thumbnailParams.maxVideoBitrate)
+    assertTrue(thumbnailParams.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_AUDIO))
+
+    val fullscreenParams =
+      com.example.ui.components.buildStreamTrackSelectionParameters(
+        current = thumbnailParams,
+        isFullscreen = true,
+      )
+    assertEquals(1920, fullscreenParams.maxVideoWidth)
+    assertEquals(1080, fullscreenParams.maxVideoHeight)
+    assertEquals(4_000_000, fullscreenParams.maxVideoBitrate)
+    assertFalse(fullscreenParams.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_AUDIO))
+  }
+
+  @Test
   fun `carousel preload targets include cards past index 3 up to cache capacity`() {
     val previews =
       (0 until 20).map { idx ->

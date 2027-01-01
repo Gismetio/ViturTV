@@ -70,6 +70,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
@@ -87,6 +88,38 @@ private class VideoLoadTracker(
   var readyNotified: Boolean = false,
 )
 
+private class ManagedExoPlayer(
+  val player: ExoPlayer,
+  val trackSelector: DefaultTrackSelector,
+)
+
+internal const val THUMBNAIL_MAX_VIDEO_WIDTH = 720
+internal const val THUMBNAIL_MAX_VIDEO_HEIGHT = 480
+internal const val THUMBNAIL_MAX_VIDEO_BITRATE_BPS = 800_000
+internal const val FULLSCREEN_MAX_VIDEO_WIDTH = 1920
+internal const val FULLSCREEN_MAX_VIDEO_HEIGHT = 1080
+internal const val FULLSCREEN_MAX_VIDEO_BITRATE_BPS = 4_000_000
+
+@OptIn(UnstableApi::class)
+internal fun buildStreamTrackSelectionParameters(
+  current: DefaultTrackSelector.Parameters,
+  isFullscreen: Boolean,
+): DefaultTrackSelector.Parameters =
+  current
+    .buildUpon()
+    .apply {
+      if (isFullscreen) {
+        setMaxVideoSize(FULLSCREEN_MAX_VIDEO_WIDTH, FULLSCREEN_MAX_VIDEO_HEIGHT)
+        setMaxVideoBitrate(FULLSCREEN_MAX_VIDEO_BITRATE_BPS)
+        setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+      } else {
+        setMaxVideoSize(THUMBNAIL_MAX_VIDEO_WIDTH, THUMBNAIL_MAX_VIDEO_HEIGHT)
+        setMaxVideoBitrate(THUMBNAIL_MAX_VIDEO_BITRATE_BPS)
+        setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+      }
+    }
+    .build()
+
 @OptIn(UnstableApi::class)
 @Composable
 fun Media3VideoBox(
@@ -96,6 +129,7 @@ fun Media3VideoBox(
   autoPlay: Boolean,
   loop: Boolean,
   modifier: Modifier = Modifier,
+  isFullscreen: Boolean = false,
   useTextureView: Boolean = false,
   resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
   isPaused: Boolean = false,
@@ -112,6 +146,8 @@ fun Media3VideoBox(
   val lifecycleOwner = LocalLifecycleOwner.current
   val latestVideoUrl by rememberUpdatedState(videoUrl)
   val latestForceHls by rememberUpdatedState(forceHlsMimeType)
+  val latestMuted by rememberUpdatedState(muted)
+  val latestIsFullscreen by rememberUpdatedState(isFullscreen)
   val latestAutoPlay by rememberUpdatedState(autoPlay)
   val latestIsPaused by rememberUpdatedState(isPaused)
   val latestEnableTelemetry by rememberUpdatedState(enableTelemetry)
@@ -163,9 +199,9 @@ fun Media3VideoBox(
     }
   }
 
-  // Keep a single ExoPlayer alive across URL changes while visible so switching cameras never tears down
-  // MediaCodec / loader threads on the main thread; return null when stopped in background.
-  val exoPlayer: ExoPlayer? =
+  // Keep a single ExoPlayer + DefaultTrackSelector alive across URL and fullscreen changes while
+  // visible so switching cameras or toggling fullscreen never tears down MediaCodec / loader threads.
+  val managedPlayer: ManagedExoPlayer? =
     remember(context, isReleasedForBackground, playerGeneration) {
       if (isReleasedForBackground) {
         null
@@ -188,13 +224,28 @@ fun Media3VideoBox(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        ExoPlayer.Builder(context, renderersFactory)
-          .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-          .setLoadControl(loadControl)
-          .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
-          .build()
+        val selector =
+          DefaultTrackSelector(context).apply {
+            parameters =
+              buildStreamTrackSelectionParameters(
+                current = parameters,
+                isFullscreen = latestIsFullscreen,
+              )
+          }
+
+        val player =
+          ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(selector)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setLoadControl(loadControl)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+            .build()
+        player.volume = if (latestIsFullscreen && !latestMuted) 1f else 0f
+        ManagedExoPlayer(player = player, trackSelector = selector)
       }
     }
+  val exoPlayer: ExoPlayer? = managedPlayer?.player
+  val trackSelector: DefaultTrackSelector? = managedPlayer?.trackSelector
   val loadTracker = remember(exoPlayer) { VideoLoadTracker() }
 
   fun notifyReadyIfCurrent() {
@@ -276,7 +327,7 @@ fun Media3VideoBox(
       itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
     }
     player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    player.volume = if (muted) 0f else 1f
+    player.volume = if (latestIsFullscreen && !latestMuted) 1f else 0f
     player.playWhenReady = latestAutoPlay && !latestIsPaused
     player.setMediaItem(itemBuilder.build(), /* resetPosition = */ true)
     if (!latestIsPaused) {
@@ -284,7 +335,21 @@ fun Media3VideoBox(
     }
   }
 
-  LaunchedEffect(exoPlayer, muted) { exoPlayer?.volume = if (muted) 0f else 1f }
+  // Dynamically switch quality caps and audio decoding on fullscreen transitions without recreating ExoPlayer.
+  LaunchedEffect(isFullscreen, exoPlayer, trackSelector) {
+    val player = exoPlayer ?: return@LaunchedEffect
+    val selector = trackSelector ?: return@LaunchedEffect
+    selector.parameters =
+      buildStreamTrackSelectionParameters(
+        current = selector.parameters,
+        isFullscreen = isFullscreen,
+      )
+    player.volume = if (isFullscreen && !latestMuted) 1f else 0f
+  }
+
+  LaunchedEffect(exoPlayer, muted) {
+    exoPlayer?.volume = if (latestIsFullscreen && !muted) 1f else 0f
+  }
 
   LaunchedEffect(exoPlayer, autoPlay, isPaused) {
     val player = exoPlayer ?: return@LaunchedEffect
@@ -616,6 +681,7 @@ fun CameraStreamSurface(
   isMuted: Boolean,
   reloadNonce: Int,
   modifier: Modifier = Modifier,
+  isFullscreen: Boolean = false,
   useTextureView: Boolean = false,
   isPaused: Boolean = false,
   enableTelemetry: Boolean = true,
@@ -661,6 +727,7 @@ fun CameraStreamSurface(
           muted = isMuted,
           autoPlay = true,
           loop = false,
+          isFullscreen = isFullscreen,
           useTextureView = useTextureView,
           isPaused = isPaused,
           enableTelemetry = enableTelemetry,
@@ -749,7 +816,7 @@ fun CameraStreamSurface(
                         style.innerHTML = 'html, body { margin:0!important; padding:0!important; background:#060C1C!important; overflow:hidden!important; width:100vw!important; height:100vh!important; display:flex!important; align-items:center!important; justify-content:center!important; } video, img, canvas { width:100vw!important; height:100vh!important; object-fit:cover!important; max-width:100vw!important; max-height:100vh!important; }';
                         document.head.appendChild(style);
                         var vids = document.querySelectorAll('video');
-                        vids.forEach(function(v) { v.muted = ${isMuted}; v.play && v.play().catch(function(){}); });
+                        vids.forEach(function(v) { v.muted = ${isMuted || !isFullscreen}; v.play && v.play().catch(function(){}); });
                       })();
                       """
                         .trimIndent(),
