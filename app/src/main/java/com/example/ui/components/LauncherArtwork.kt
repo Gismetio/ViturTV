@@ -358,7 +358,7 @@ object ViturImageLoader {
         ?: ImageLoader.Builder(context.applicationContext)
           .okHttpClient(okHttp)
           .fetcherDispatcher(Dispatchers.IO.limitedParallelism(4))
-          .decoderDispatcher(Dispatchers.IO.limitedParallelism(2))
+          .decoderDispatcher(Dispatchers.IO.limitedParallelism(if (lowRam) 1 else 2))
           .bitmapConfig(Bitmap.Config.RGB_565)
           .memoryCache {
             MemoryCache.Builder(context.applicationContext)
