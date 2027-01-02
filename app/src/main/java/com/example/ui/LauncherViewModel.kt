@@ -676,6 +676,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           isCameraSelectionOpen = camSnap.isSelectionOpen,
         )
       }
+      .combine(cameraResolution) { state, camRes -> state.copy(cameraResolution = camRes) }
       .combine(isCameraReorderOpen) { state, reorderOpen ->
         state.copy(isCameraReorderOpen = reorderOpen)
       }

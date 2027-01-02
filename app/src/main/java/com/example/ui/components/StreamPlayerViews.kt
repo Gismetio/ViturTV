@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -782,7 +783,7 @@ fun CameraStreamSurface(
           },
         )
         if (!ready && !isPaused) {
-          if (cachedFrame != null) {
+          if (cachedFrame != null && !cachedFrame.asAndroidBitmap().isRecycled) {
             Image(
               bitmap = cachedFrame,
               contentDescription = null,
@@ -1055,10 +1056,17 @@ private fun CameraErrorState(message: String) {
 internal object CameraSnapshotCache {
   private val cache = LruCache<String, ImageBitmap>(24)
 
-  fun get(url: String): ImageBitmap? = cache.get(url)
+  fun get(url: String): ImageBitmap? {
+    val bmp = cache.get(url) ?: return null
+    if (bmp.asAndroidBitmap().isRecycled) {
+      cache.remove(url)
+      return null
+    }
+    return bmp
+  }
 
   fun put(url: String, bitmap: ImageBitmap) {
-    if (url.isNotBlank()) {
+    if (url.isNotBlank() && !bitmap.asAndroidBitmap().isRecycled) {
       cache.put(url, bitmap)
     }
   }
