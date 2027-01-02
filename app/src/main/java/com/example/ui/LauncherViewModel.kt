@@ -819,6 +819,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         registerWifiMonitor()
         registerVolumeMonitor()
         navSoundManager.warmUpAsync(priorityThemeId = s1.layoutThemeId)
+        com.example.StartupPerfDiagnostics.mark("light_listeners_registered")
 
         delay(if (lowRam) 4_500L else 2_500L)
         com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_500L)
@@ -832,8 +833,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           }
         }
         atlasWarmupJob.join()
+        com.example.StartupPerfDiagnostics.mark("icon_atlas_hydrated")
         refreshAppsAndInputs(deferHeavyScan = true, deferInitialContent = true)
         startupAppsRefreshJob?.join()
+        com.example.StartupPerfDiagnostics.mark("package_scan_completed")
 
         // Stage 2: Network-backed widgets are deliberately kept out of the cold-start burst.
         delay(if (lowRam) 1_800L else 900L)
@@ -875,11 +878,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           }
         }
         startYandexAutoPolling()
+        com.example.StartupPerfDiagnostics.mark("network_stage_scheduled")
 
         // Stage 3 (+1400 ms): Initialize ExoPlayer camera surface & start stream probe
         delay(if (lowRam) 2_500L else 1_200L)
         com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_500L)
         isCameraStreamReady.value = true
+        com.example.StartupPerfDiagnostics.mark("camera_stage_reached")
         val s3 = settingsFlow.value
         val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
         if (!s3.disableCamera && (s3.cameraInsteadOfCarousel || activeApp?.isCamera == true)) {
@@ -894,6 +899,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         delay(if (lowRam) 3_500L else 1_800L)
         com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_500L)
         val s4 = settingsFlow.value
+        com.example.StartupPerfDiagnostics.mark("carousel_stage_reached")
         val settledForCarousel =
           allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
             ?: initialResolvedSettledApp
@@ -2186,6 +2192,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   private fun loadFocusedAppContent(app: AppItem, immediate: Boolean) {
+    com.example.StartupPerfDiagnostics.mark("focus_load_start:${app.id}")
     focusLoadJob?.cancel()
     activeFocusLoadAppId = app.id
     focusLoadJob =
@@ -2218,6 +2225,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
               randomVideos = currentSettings.randomCarouselVideos,
             )
           if (memHit != null) {
+            com.example.StartupPerfDiagnostics.mark("focus_preview_memory_hit:${app.id}")
             activePreviewSources.value = memHit.first
             activePreviewSourceId.value = memHit.second
             activePreviews.value = memHit.third
@@ -2257,9 +2265,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           skeletonJob.cancel()
           if (settledAppId.value == app.id) {
             if (loaded != null) {
+              com.example.StartupPerfDiagnostics.mark("focus_preview_data_loaded:${app.id}")
               // Decode already-cached disk thumbnails on IO BEFORE emitting activePreviews so Frame 0
               // draws cached cards synchronously without 4K TV RenderThread texture upload bursts.
               warmVisiblePreviewDiskCache(loaded.third)
+              com.example.StartupPerfDiagnostics.mark("focus_preview_cache_warmed:${app.id}")
               if (settledAppId.value != app.id) return@launch
               activePreviewSources.value = loaded.first
               activePreviewSourceId.value = loaded.second

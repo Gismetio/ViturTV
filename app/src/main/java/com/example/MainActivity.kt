@@ -259,6 +259,8 @@ class MainActivity : ComponentActivity() {
       AeroTvTheme(themeId = themeId) {
         LaunchedEffect(Unit) {
           withFrameNanos {}
+          com.example.StartupPerfDiagnostics.begin()
+          com.example.StartupPerfDiagnostics.mark("compose_first_frame")
           runCatching { reportFullyDrawn() }
           // Drop redundant full-screen 4K windowBackground overdraw once our opaque Compose root is drawn
           runCatching { window.setBackgroundDrawable(null) }
