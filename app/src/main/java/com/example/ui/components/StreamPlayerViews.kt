@@ -693,6 +693,11 @@ fun CameraStreamSurface(
   var autoRefreshCount by remember(resolution.url, reloadNonce) { mutableIntStateOf(0) }
   var webLoading by remember(resolution.url, resolution.kind, reloadNonce) { mutableStateOf(true) }
 
+  val latestIsMuted by rememberUpdatedState(isMuted)
+  val latestIsFullscreen by rememberUpdatedState(isFullscreen)
+  val latestOnTokenRefreshNeeded by rememberUpdatedState(onTokenRefreshNeeded)
+  val latestOnError by rememberUpdatedState(onError)
+
   LaunchedEffect(isNetworkValidated) {
     val becameAvailable = !wasNetworkValidated && isNetworkValidated
     wasNetworkValidated = isNetworkValidated
@@ -701,7 +706,7 @@ fun CameraStreamSurface(
       exoError = null
       autoRefreshCount = 0
       networkReconnectNonce++
-      onTokenRefreshNeeded()
+      latestOnTokenRefreshNeeded()
     }
   }
 
@@ -726,7 +731,7 @@ fun CameraStreamSurface(
       }
       (resolution.kind == StreamKind.EXOPLAYER_HLS ||
         resolution.kind == StreamKind.EXOPLAYER_MEDIA) && exoError == null -> {
-        var ready by remember(resolution.url, reloadNonce) { mutableStateOf(false) }
+        var ready by remember(resolution.url, reloadNonce, networkReconnectNonce) { mutableStateOf(false) }
         val cachedFrame = remember(resolution.url) { CameraSnapshotCache.get(resolution.url) }
         Media3VideoBox(
           videoUrl = resolution.url,
@@ -793,6 +798,23 @@ fun CameraStreamSurface(
         CameraErrorState(message = "Ошибка потока: $exoError")
       }
       else -> {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var webViewRef by remember { mutableStateOf<WebView?>(null) }
+        val latestIsPaused by rememberUpdatedState(isPaused)
+        val latestWebNetworkValidated by rememberUpdatedState(isNetworkValidated)
+        DisposableEffect(lifecycleOwner, webViewRef) {
+          val wv = webViewRef ?: return@DisposableEffect onDispose {}
+          val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+              Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> runCatching { wv.onPause() }
+              Lifecycle.Event.ON_RESUME -> if (!latestIsPaused) runCatching { wv.onResume() }
+              else -> Unit
+            }
+          }
+          lifecycleOwner.lifecycle.addObserver(observer)
+          onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        val wantMutedNow = isMuted || !isFullscreen
         AndroidView(
           factory = { ctx ->
             WebView(ctx).apply {
@@ -820,6 +842,7 @@ fun CameraStreamSurface(
                 object : WebViewClient() {
                   override fun onPageFinished(view: WebView?, url: String?) {
                     webLoading = false
+                    val shouldMute = latestIsMuted || !latestIsFullscreen
                     view?.evaluateJavascript(
                       """
                       (function() {
@@ -827,7 +850,7 @@ fun CameraStreamSurface(
                         style.innerHTML = 'html, body { margin:0!important; padding:0!important; background:#060C1C!important; overflow:hidden!important; width:100vw!important; height:100vh!important; display:flex!important; align-items:center!important; justify-content:center!important; } video, img, canvas { width:100vw!important; height:100vh!important; object-fit:cover!important; max-width:100vw!important; max-height:100vh!important; }';
                         document.head.appendChild(style);
                         var vids = document.querySelectorAll('video');
-                        vids.forEach(function(v) { v.muted = ${isMuted || !isFullscreen}; v.play && v.play().catch(function(){}); });
+                        vids.forEach(function(v) { v.muted = $shouldMute; v.play && v.play().catch(function(){}); });
                       })();
                       """
                         .trimIndent(),
@@ -842,20 +865,58 @@ fun CameraStreamSurface(
                   ) {
                     if (request?.isForMainFrame == true) {
                       webLoading = false
-                      onError("Ошибка загрузки (${error?.errorCode ?: -1})")
+                      if (!latestWebNetworkValidated) {
+                        pendingReconnectOnNetwork = true
+                      } else {
+                        latestOnError("Ошибка загрузки (${error?.errorCode ?: -1})")
+                      }
                     }
                   }
                 }
-              loadUrl(resolution.url)
+              webViewRef = this
+              tag =
+                CameraWebViewTag(
+                  url = resolution.url,
+                  reloadNonce = reloadNonce + networkReconnectNonce,
+                  muted = wantMutedNow,
+                  loaded = isNetworkValidated,
+                )
+              if (isNetworkValidated) {
+                loadUrl(resolution.url)
+              }
             }
           },
           update = { webView ->
-            val currentTag = webView.tag as? Pair<String, Int>
-            val targetTag = resolution.url to reloadNonce
-            if (currentTag != targetTag) {
-              webView.tag = targetTag
-              webLoading = true
-              webView.loadUrl(resolution.url)
+            if (webViewRef !== webView) webViewRef = webView
+            val currentTag = webView.tag as? CameraWebViewTag
+            val effectiveNonce = reloadNonce + networkReconnectNonce
+            val needsLoad =
+              currentTag == null ||
+                currentTag.url != resolution.url ||
+                currentTag.reloadNonce != effectiveNonce ||
+                (!currentTag.loaded && isNetworkValidated)
+            if (needsLoad) {
+              webView.tag =
+                CameraWebViewTag(
+                  url = resolution.url,
+                  reloadNonce = effectiveNonce,
+                  muted = wantMutedNow,
+                  loaded = isNetworkValidated,
+                )
+              if (isNetworkValidated) {
+                webLoading = true
+                webView.loadUrl(resolution.url)
+              } else {
+                pendingReconnectOnNetwork = true
+              }
+            } else if (currentTag.muted != wantMutedNow) {
+              currentTag.muted = wantMutedNow
+              runCatching {
+                webView.evaluateJavascript(
+                  "document.querySelectorAll('video').forEach(function(v){v.muted=$wantMutedNow;});",
+                  null,
+                )
+              }
             }
             val targetVisibility = if (isPaused) View.INVISIBLE else View.VISIBLE
             if (webView.visibility != targetVisibility) {
@@ -868,6 +929,7 @@ fun CameraStreamSurface(
             }
           },
           onRelease = { webView ->
+            if (webViewRef === webView) webViewRef = null
             runCatching {
               webView.webViewClient = WebViewClient()
               webView.webChromeClient = null
@@ -886,6 +948,13 @@ fun CameraStreamSurface(
     }
   }
 }
+
+private class CameraWebViewTag(
+  val url: String,
+  val reloadNonce: Int,
+  var muted: Boolean,
+  val loaded: Boolean,
+)
 
 @Composable
 private fun CameraConnectingState(isPaused: Boolean = false) {
@@ -973,7 +1042,7 @@ private fun CameraErrorState(message: String) {
 }
 
 internal object CameraSnapshotCache {
-  private val cache = LruCache<String, ImageBitmap>(48)
+  private val cache = LruCache<String, ImageBitmap>(24)
 
   fun get(url: String): ImageBitmap? = cache.get(url)
 

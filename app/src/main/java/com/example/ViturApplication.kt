@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.os.Process
 import com.example.data.AppIconDiskCache
+import com.example.ui.components.CameraSnapshotCache
 import com.example.ui.components.ScreensaverImageCache
 import com.example.ui.components.ViturImageLoader
 import com.example.ui.components.clearAppIconRawBitmaps
@@ -57,6 +58,7 @@ class ViturApplication : Application() {
       // Drop transient carousel preview, screensaver, and raw icon RAM bitmaps; disk icon atlas stays preserved.
       ViturImageLoader.clearMemoryCacheIfInitialized()
       ScreensaverImageCache.clear()
+      CameraSnapshotCache.clear()
       clearAppIconRawBitmaps()
     }
   }
