@@ -1670,8 +1670,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun refreshAppsAndInputs(deferHeavyScan: Boolean = false) {
     viewModelScope.launch {
       if (deferHeavyScan) {
-        // Let initial cached frames, icons, and carousel settle completely before scanning APKs & Binder IPCs
+        // Let cached UI settle, then wait again in case D-pad input resumed during the delay.
         delay(1_400L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
       }
       val apps = appRepo.loadAllApps()
       allApps.value = apps
