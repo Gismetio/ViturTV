@@ -246,6 +246,7 @@ class MainActivity : ComponentActivity() {
     launcherViewModel = vm
     displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
     window.lockRefreshRateTo60Fps(this)
+    StartupFrameMetricsMonitor.start(window)
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -477,6 +478,11 @@ class MainActivity : ComponentActivity() {
   override fun onStop() {
     runCatching { displayManager?.unregisterDisplayListener(displayListener) }
     super.onStop()
+  }
+
+  override fun onDestroy() {
+    StartupFrameMetricsMonitor.stop()
+    super.onDestroy()
   }
 }
 
