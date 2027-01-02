@@ -511,8 +511,8 @@ fun AppVideoPreviewRow(
         previews.getOrNull(windowStart + visibleCount)?.let { add(it) }
         previews.getOrNull(windowStart - 1)?.let { add(it) }
         previews.getOrNull(windowStart + visibleCount + 1)?.let { add(it) }
-        previews.drop(visibleCount).forEach { add(it) }
-      }.distinctBy { it.id }
+        previews.getOrNull(windowStart - 2)?.let { add(it) }
+      }.distinctBy { it.id }.take(4)
     for (candidate in orderedCandidates) {
       if (isFastScrolling || isAppSwitchSettling) break
       val rawUrl = candidate.imageUrl?.takeIf { it.isNotBlank() }
@@ -1670,7 +1670,7 @@ fun CameraPreviewHero(
           useTextureView = false,
           isPaused = pauseStream,
           enableTelemetry = false,
-          switchDebounceMs = 110L,
+          switchDebounceMs = 220L,
           onTokenRefreshNeeded = onRetry,
           modifier = Modifier.fillMaxSize(),
         )

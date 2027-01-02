@@ -723,10 +723,10 @@ object ViturImageLoader {
     resolvedCoverUrlCache[key] = url
     runCatching {
       val prefs = context.applicationContext.getSharedPreferences(RESOLVED_COVERS_PREFS, Context.MODE_PRIVATE)
+      val allEntries = prefs.all
       val editor = prefs.edit()
-      if (prefs.all.size >= MAX_CACHED_RESOLVED_COVERS) {
-        val keysToDrop = prefs.all.keys.take(30)
-        keysToDrop.forEach { editor.remove(it) }
+      if (allEntries.size >= MAX_CACHED_RESOLVED_COVERS) {
+        allEntries.keys.take(30).forEach { editor.remove(it) }
       }
       editor.putString(key, url).apply()
     }
@@ -1152,11 +1152,13 @@ object ViturImageLoader {
     val isActionTip = preview.intentUri?.startsWith("vitur://", ignoreCase = true) == true
     if (isActionTip || preview.title.isBlank()) return null
     val cacheKey = "${preview.id}|${preview.providerContentId.orEmpty()}|${preview.intentUri.orEmpty()}"
-    ensureResolvedPrefsLoaded(context)
-    resolvedCoverUrlCache[cacheKey]?.let { cached ->
-      return cached.takeIf { it.isNotBlank() }
+    if (resolvedPrefsLoaded) {
+      resolvedCoverUrlCache[cacheKey]?.let { cached ->
+        return cached.takeIf { it.isNotBlank() }
+      }
     }
     return withContext(Dispatchers.IO) {
+      ensureResolvedPrefsLoaded(context)
       resolvedCoverUrlCache[cacheKey]?.let { cached ->
         return@withContext cached.takeIf { it.isNotBlank() }
       }

@@ -1440,6 +1440,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   override fun onCleared() {
     volumeSessionToken.incrementAndGet()
+    phasedBootJob?.cancel()
+    probeJob?.cancel()
+    focusLoadJob?.cancel()
     volumeAdjustJob?.cancel()
     volumeSyncJob?.cancel()
     diagnosticsJob?.cancel()
