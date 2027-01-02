@@ -613,6 +613,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       hostActivity?.onAdjustBrightnessRequest = null
       hostActivity?.onDismissBrightnessSliderRequest = null
       RemoteKeyAccessibilityService.activeActionHandler = null
+      RemoteKeyAccessibilityService.captureListener = null
+      hostActivity?.onRemoteButtonKeyCapture = null
       if (hostActivity != null && !isScreensaverActive) {
         hostActivity.isScreensaverCurrentlyVisible = false
       }
@@ -1268,8 +1270,15 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
           onRemoveCustom = viewModel::removeCustomRemoteButton,
           onRegisterCaptureListener = { listener ->
             hostActivity?.onRemoteButtonKeyCapture = listener
+            // AccessibilityService may receive filtered hardware keys before Activity.dispatchKeyEvent.
+            // Keep the service-side learning callback in sync so branded OTT keys remain learnable.
+            RemoteKeyAccessibilityService.captureListener = listener
           },
-          onDismiss = viewModel::closeRemoteButtonsSettings,
+          onDismiss = {
+            hostActivity?.onRemoteButtonKeyCapture = null
+            RemoteKeyAccessibilityService.captureListener = null
+            viewModel.closeRemoteButtonsSettings()
+          },
         )
       }
 
