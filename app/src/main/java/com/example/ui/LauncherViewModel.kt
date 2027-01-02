@@ -680,7 +680,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           isCameraSelectionOpen = camSnap.isSelectionOpen,
         )
       }
-      .combine(cameraResolution) { state, camRes -> state.copy(cameraResolution = camRes) }
+      // Camera resolution is consumed through cameraResolutionFlow by the camera UI.
+      // Keep it out of the aggregate UI state to avoid invalidating the full dashboard on probe updates.
       .combine(isCameraReorderOpen) { state, reorderOpen ->
         state.copy(isCameraReorderOpen = reorderOpen)
       }
