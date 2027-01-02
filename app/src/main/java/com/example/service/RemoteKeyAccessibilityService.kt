@@ -57,6 +57,10 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
 
   override fun onServiceConnected() {
     super.onServiceConnected()
+    android.util.Log.i(
+      "ViturRemoteKeys",
+      "service_connected filterKeys=${runCatching { serviceInfo?.flags?.and(AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0 }.getOrDefault(false)}",
+    )
     runCatching {
       val existing = serviceInfo
       if (existing != null &&
@@ -164,6 +168,20 @@ class RemoteKeyAccessibilityService : AccessibilityService() {
   override fun onKeyEvent(event: KeyEvent): Boolean {
     val keyCode = event.keyCode
     val scanCode = event.scanCode
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+      keyCode != KeyEvent.KEYCODE_DPAD_UP &&
+      keyCode != KeyEvent.KEYCODE_DPAD_DOWN &&
+      keyCode != KeyEvent.KEYCODE_DPAD_LEFT &&
+      keyCode != KeyEvent.KEYCODE_DPAD_RIGHT &&
+      keyCode != KeyEvent.KEYCODE_DPAD_CENTER &&
+      keyCode != KeyEvent.KEYCODE_ENTER &&
+      keyCode != KeyEvent.KEYCODE_BACK
+    ) {
+      android.util.Log.i(
+        "ViturRemoteKeys",
+        "key_down code=$keyCode scan=$scanCode capture=${captureListener != null} binding=${RemoteButtonDefaults.findMatchingBinding(cachedBindings, keyCode, scanCode)?.id ?: "none"} foreground=$isLauncherInForeground handler=${activeActionHandler != null}",
+      )
+    }
 
     if (event.action == KeyEvent.ACTION_UP &&
       consumedKeyUpKeyCode == keyCode &&
