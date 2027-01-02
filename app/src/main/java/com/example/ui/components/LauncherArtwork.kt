@@ -1511,6 +1511,8 @@ suspend fun preloadCarouselImages(context: Context, previews: List<PreviewItem>)
     if (previews.isEmpty()) return@withContext
     delay(500L)
     for (preview in previews) {
+      // Background cover decoding must yield to D-pad input, especially during cold startup.
+      UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
       val url = preview.imageUrl?.takeIf { it.isNotBlank() } ?: continue
       if (ViturImageLoader.getCachedPreviewImageBitmap(context, url) != null) continue
       ViturImageLoader.preloadSinglePreviewImage(context, preview)
