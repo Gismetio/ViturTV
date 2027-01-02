@@ -300,15 +300,17 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    val now = android.os.SystemClock.uptimeMillis()
-    ScreensaverActivityTracker.markUserActivity(now)
-    UiPerfThrottle.markInteraction(now)
     if (isScreensaverCurrentlyVisible) {
+      val now = android.os.SystemClock.uptimeMillis()
+      ScreensaverActivityTracker.markUserActivity(now)
+      UiPerfThrottle.markInteraction(now)
       if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
         onDismissScreensaverRequest?.invoke()
       }
       return true
     }
+    // Activity.dispatchTouchEvent() calls onUserInteraction(); keep the throttle update there
+    // instead of emitting a second StateFlow update for the same touch event.
     return super.dispatchTouchEvent(ev)
   }
 
@@ -323,10 +325,10 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
-    val now = android.os.SystemClock.uptimeMillis()
-    ScreensaverActivityTracker.markUserActivity(now)
-    UiPerfThrottle.markInteraction(now)
     if (isScreensaverCurrentlyVisible) {
+      val now = android.os.SystemClock.uptimeMillis()
+      ScreensaverActivityTracker.markUserActivity(now)
+      UiPerfThrottle.markInteraction(now)
       if (event.action == AndroidKeyEvent.ACTION_DOWN) {
         consumeWakeKeyUpCode = event.keyCode
         onDismissScreensaverRequest?.invoke()
