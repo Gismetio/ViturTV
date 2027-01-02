@@ -842,18 +842,12 @@ fun MacOsWallpaperBackdrop(
       LaunchedEffect(animateLiveOrbs, isTvPerfProfile) {
         if (!animateLiveOrbs) return@LaunchedEffect
         delay(220L)
-        // Gentle 22s nebula orbit: ~15 FPS on TV/large screens, ~24 FPS on compact screens,
-        // and fully suspended via awaitIdle during D-pad navigation (no 60Hz Choreographer wakeups)
+        // Gentle 22s nebula orbit: ~15 FPS on TV/large screens, ~24 FPS on compact screens
         val stepMs = if (isTvPerfProfile) 65L else 42L
         var lastTickMs = SystemClock.uptimeMillis()
         while (true) {
-          UiPerfThrottle.awaitIdle(minIdleMs = UiPerfThrottle.DEFAULT_COOLDOWN_MS)
           delay(stepMs)
           val nowMs = SystemClock.uptimeMillis()
-          if (UiPerfThrottle.isActivelyNavigating(cooldownMs = UiPerfThrottle.DEFAULT_COOLDOWN_MS)) {
-            lastTickMs = nowMs
-            continue
-          }
           val dtSec = ((nowMs - lastTickMs) / 1000f).coerceIn(0.01f, 0.1f)
           livePhaseState.floatValue = (livePhaseState.floatValue + dtSec / 22f) % 1f
           lastTickMs = nowMs

@@ -3,7 +3,6 @@ package com.example.ui.components
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.os.SystemClock
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.TextureView
@@ -81,7 +80,6 @@ import com.example.model.StreamResolution
 import com.example.model.VideoStreamTelemetry
 import com.example.ui.theme.ViturTheme
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 
 private class VideoLoadTracker(
   var loadedUrl: String? = null,
@@ -369,30 +367,6 @@ fun Media3VideoBox(
       player.playWhenReady = shouldPlay
       if (latestIsNetworkValidated && !isPaused && player.playbackState == Player.STATE_IDLE) {
         player.prepare()
-      }
-    }
-  }
-
-  // Reactively pause video preview during rapid D-pad scrolling without waking up in idle
-  LaunchedEffect(exoPlayer) {
-    val player = exoPlayer ?: return@LaunchedEffect
-    UiPerfThrottle.lastInteractionMs.collectLatest { lastMs ->
-      if (lastMs <= 0L) return@collectLatest
-      val remaining = UiPerfThrottle.DEFAULT_COOLDOWN_MS - (SystemClock.uptimeMillis() - lastMs)
-      if (remaining > 0L) {
-        if (player.isPlaying) {
-          player.playWhenReady = false
-        }
-        delay(remaining)
-      }
-      if (
-        latestIsNetworkValidated &&
-          !latestIsPaused &&
-          latestAutoPlay &&
-          !player.isPlaying &&
-          player.playbackState == Player.STATE_READY
-      ) {
-        player.playWhenReady = true
       }
     }
   }

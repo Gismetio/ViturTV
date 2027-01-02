@@ -2786,21 +2786,12 @@ fun WeatherAnimatedOverlay(
       }
     var lastUpdateMs = android.os.SystemClock.uptimeMillis()
     while (isActive) {
-      if (UiPerfThrottle.isActivelyNavigating()) {
-        UiPerfThrottle.awaitIdle(minIdleMs = UiPerfThrottle.DEFAULT_COOLDOWN_MS)
-        lastUpdateMs = android.os.SystemClock.uptimeMillis()
-        continue
-      }
       delay(stepMs)
-      if (!UiPerfThrottle.isActivelyNavigating()) {
-        val nowMs = android.os.SystemClock.uptimeMillis()
-        val dt = ((nowMs - lastUpdateMs) / 1000f).coerceIn(0f, 0.08f)
-        lastUpdateMs = nowMs
-        if (dt > 0f) {
-          timeSec += dt
-        }
-      } else {
-        lastUpdateMs = android.os.SystemClock.uptimeMillis()
+      val nowMs = android.os.SystemClock.uptimeMillis()
+      val dt = ((nowMs - lastUpdateMs) / 1000f).coerceIn(0f, 0.08f)
+      lastUpdateMs = nowMs
+      if (dt > 0f) {
+        timeSec += dt
       }
     }
   }
