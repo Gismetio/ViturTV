@@ -455,14 +455,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         initialSettings,
       )
 
+  // High-frequency dock focus stays local to the dock. Only the settled app is
+  // published through the shared UI state, avoiding a full-screen state emission
+  // for every D-pad focus step.
   private val coreDataFlow =
-    combine(activeTab, allApps, focusedAppId, settledAppId, activePreviews) {
+    combine(activeTab, allApps, settledAppId, activePreviews) {
       tab,
       apps,
-      focusId,
       settledId,
       previews ->
-      CoreSnapshot(tab, apps, focusId, settledId, previews)
+      CoreSnapshot(tab, apps, settledId, previews)
     }
 
   private val previewSourceFlow =
@@ -584,8 +586,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val appMap = memoAppMap
         val favorites = memoFavorites
 
-        val resolvedFocusedApp =
-          core.focusId?.let { appMap[it] } ?: favorites.firstOrNull() ?: visibleApps.firstOrNull()
         val resolvedSettledApp =
           core.settledId?.let { appMap[it] } ?: favorites.firstOrNull() ?: visibleApps.firstOrNull()
 
@@ -626,7 +626,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           activeTab = core.tab,
           allApps = visibleApps,
           favoriteApps = favorites,
-          focusedApp = resolvedFocusedApp,
+          // Immediate dock focus is handled by HomeContent's local state;
+          // this compatibility field follows the settled preview app.
+          focusedApp = resolvedSettledApp,
           settledApp = resolvedSettledApp,
           activePreviewSources = srcSnap.sources,
           activePreviewSourceId = srcSnap.selectedId,
@@ -4373,7 +4375,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private data class CoreSnapshot(
     val tab: LauncherTab,
     val apps: List<AppItem>,
-    val focusId: String?,
     val settledId: String?,
     val previews: List<PreviewItem>,
   )
