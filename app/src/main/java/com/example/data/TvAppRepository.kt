@@ -360,9 +360,6 @@ class TvAppRepository(private val context: Context) {
     pkg: String,
     info: ResolveInfo,
   ): Boolean {
-    val hasBanner = runCatching { pm.getApplicationBanner(pkg) }.getOrNull() != null
-    if (hasBanner) return true
-
     val activityIconRes = info.activityInfo?.icon ?: 0
     val appIconRes = info.activityInfo?.applicationInfo?.icon ?: 0
     val appLogoRes = info.activityInfo?.applicationInfo?.logo ?: 0
