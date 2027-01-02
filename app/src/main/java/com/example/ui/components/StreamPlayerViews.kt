@@ -457,9 +457,20 @@ fun Media3VideoBox(
           if (tex != null && tex.isAvailable && tex.width > 0 && tex.height > 0) {
             val targetW = tex.width.coerceAtMost(640)
             val targetH = (targetW * tex.height / tex.width).coerceAtLeast(1)
-            tex.getBitmap(targetW, targetH)?.let { bmp ->
-              if (isBitmapLikelyPopulated(bmp)) {
-                cb(activeUrl, bmp.asImageBitmap())
+            tex.getBitmap(targetW, targetH)?.let { raw ->
+              if (isBitmapLikelyPopulated(raw)) {
+                val compact =
+                  runCatching { raw.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+                val finalBmp =
+                  if (compact != null) {
+                    raw.recycle()
+                    compact
+                  } else {
+                    raw
+                  }
+                cb(activeUrl, finalBmp.asImageBitmap())
+              } else {
+                raw.recycle()
               }
             }
           }
@@ -1165,7 +1176,7 @@ fun CameraSnapshotProbePlayer(
       }
     val lifecycleObserver = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer.pause()
         Lifecycle.Event.ON_RESUME -> if (!settledResult) exoPlayer.play()
         else -> Unit
       }
@@ -1175,6 +1186,9 @@ fun CameraSnapshotProbePlayer(
     onDispose {
       runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
       runCatching { exoPlayer.removeListener(listener) }
+      // Detach TextureView before stopping & releasing MediaCodec to prevent TV VDEC hang
+      runCatching { playerViewRef?.player = null }
+      playerViewRef = null
       runCatching {
         exoPlayer.stop()
         exoPlayer.clearMediaItems()

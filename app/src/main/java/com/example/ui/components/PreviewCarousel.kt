@@ -744,7 +744,6 @@ fun AppVideoPreviewRow(
                 canAutoplay = canAutoplay,
                 deferNetworkLoad = isFastScrolling || deferInitialNetworkLoad || isAppSwitchSettling || isLoading,
                 forcePlaceholder = isFastScrolling,
-                instantFocus = isFastScrolling || isLoading,
                 focusRequester = slotFocusRequesters[slot],
                 onFocused = cardOnFocused,
                 onHoverChanged = cardOnHoverChanged,
@@ -1057,7 +1056,6 @@ private fun PreviewVideoCard(
   canAutoplay: Boolean,
   deferNetworkLoad: Boolean,
   forcePlaceholder: Boolean = deferNetworkLoad,
-  instantFocus: Boolean,
   focusRequester: FocusRequester,
   onFocused: () -> Unit,
   onHoverChanged: (Boolean) -> Unit,
@@ -1066,13 +1064,12 @@ private fun PreviewVideoCard(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
   var videoReady by remember(item.id, isVideoActive, item.videoUrl) { mutableStateOf(false) }
   var videoFailed by remember(item.id, isVideoActive, item.videoUrl) { mutableStateOf(false) }
   val latestOnFocused by rememberUpdatedState(onFocused)
   val latestOnHoverChanged by rememberUpdatedState(onHoverChanged)
   val latestOnClick by rememberUpdatedState(onClick)
-  val active = isFocused || isHovered
+  val active = isFocused
 
   val latestActive = rememberUpdatedState(active)
   val subtleBorder = colors.borderSubtle
@@ -1801,7 +1798,6 @@ private fun CameraActionPillButton(
 ) {
   val colors = ViturTheme.colors
   var isFocused by remember { mutableStateOf(false) }
-  var isHovered by remember { mutableStateOf(false) }
   val active = enabled && isFocused
   val latestActive = rememberUpdatedState(active)
   val latestEnabled = rememberUpdatedState(enabled)
