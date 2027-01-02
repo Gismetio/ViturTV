@@ -356,6 +356,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var lastWeatherFetchMs: Long = initialSnapshot?.cachedWeatherUpdatedMs ?: 0L
   private var lastFallbackCameraResolution: StreamResolution? = null
   private val phasedBootStarted = AtomicBoolean(false)
+  // Keep the initial app scan from overlapping later staged startup work.
+  private var startupAppsRefreshJob: Job? = null
   private val yandexPollingStarted = AtomicBoolean(false)
   private val pendingYandexRefreshOnNetwork = AtomicBoolean(false)
   private val pendingWeatherRefreshOnNetwork = AtomicBoolean(false)
@@ -817,7 +819,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         registerWifiMonitor()
         registerVolumeMonitor()
         navSoundManager.warmUpAsync(priorityThemeId = s1.layoutThemeId)
-        launch(Dispatchers.IO) {
+        val atlasWarmupJob = launch(Dispatchers.IO) {
           com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_000L)
           val usesSquareDock = s1.layoutThemeId == "cinema" || s1.layoutThemeId == "prism"
           if (usesSquareDock) {
@@ -826,7 +828,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             com.example.ui.components.hydrateTileArtworksFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_TILE, maxEntries = 18)
           }
         }
+        atlasWarmupJob.join()
         refreshAppsAndInputs(deferHeavyScan = true)
+        startupAppsRefreshJob?.join()
 
         // Stage 2 (+900 ms): First Yandex Smart Home API request + weather freshness check
         delay(500L)
@@ -1668,7 +1672,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun refreshAppsAndInputs(deferHeavyScan: Boolean = false) {
-    viewModelScope.launch {
+    val refreshJob = viewModelScope.launch {
       if (deferHeavyScan) {
         // Let cached UI settle, then wait again in case D-pad input resumed during the delay.
         delay(1_400L)
@@ -1742,6 +1746,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
       }
       scheduleSnapshotPersist()
+    }
+    if (deferHeavyScan) {
+      startupAppsRefreshJob = refreshJob
     }
   }
 
