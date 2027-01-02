@@ -1443,6 +1443,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     phasedBootJob?.cancel()
     probeJob?.cancel()
     focusLoadJob?.cancel()
+    carouselPreloadJob?.cancel()
     volumeAdjustJob?.cancel()
     volumeSyncJob?.cancel()
     diagnosticsJob?.cancel()
@@ -1576,7 +1577,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     snapshotPersistJob?.cancel()
     snapshotPersistJob =
       viewModelScope.launch(Dispatchers.IO) {
-        delay(1_800L)
+        delay(5_000L)
         val apps = allApps.value
         val s = settingsFlow.value
         if (apps.isEmpty() && rawHdmiInputs.value.isEmpty() && cachedGithubBuild.value == null) {
@@ -1815,8 +1816,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun onLauncherResumed() {
-    hasTvListingsPermission.value = appRepo.hasTvListingsPermission()
-    isDefaultHome.value = appRepo.isDefaultHomeLauncher()
+    viewModelScope.launch(Dispatchers.IO) {
+      val hasPerm = appRepo.hasTvListingsPermission()
+      val defaultHome = appRepo.isDefaultHomeLauncher()
+      if (hasTvListingsPermission.value != hasPerm) hasTvListingsPermission.value = hasPerm
+      if (isDefaultHome.value != defaultHome) isDefaultHome.value = defaultHome
+    }
     val currentSettings = settingsFlow.value
     val phase = appUpdatePhase.value
     val pendingPath = pendingUpdateFilePath
@@ -1975,7 +1980,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (!yandexPollingStarted.compareAndSet(false, true)) return
     viewModelScope.launch {
       while (true) {
-        delay(8_000L)
+        delay(25_000L)
         val st = yandexSmartHomeState.value
         val panelVisible = settingsFlow.value.yandexInsteadOfCarousel
         if (st.hasToken &&
