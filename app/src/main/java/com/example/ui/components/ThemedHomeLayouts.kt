@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -121,6 +120,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -246,8 +248,13 @@ private fun buildVerticalStreakBitmap(source: Bitmap): ImageBitmap {
       pixels[rowOffset + x] = AndroidColor.argb(255, pr, pg, pb)
     }
   }
-  val bmp = Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
-  return bmp.asImageBitmap()
+  val argb = Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
+  val rgb565 = argb.copy(Bitmap.Config.RGB_565, false)
+  if (rgb565 != null) {
+    argb.recycle()
+    return rgb565.asImageBitmap()
+  }
+  return argb.asImageBitmap()
 }
 
 private const val SQUARE_ICON_PX = 96
@@ -714,7 +721,7 @@ private val MacOsDockIconShape = RoundedCornerShape(14.dp)
 private fun buildStaticWallpaperBitmap(preset: MacOsStaticWallpaper): ImageBitmap {
   val w = 96
   val h = 54
-  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
   val canvas = AndroidCanvas(bmp)
   val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
   paint.shader =
@@ -839,18 +846,22 @@ fun MacOsWallpaperBackdrop(
           val dm = context.resources.displayMetrics
           dm.widthPixels >= 1280 || dm.heightPixels >= 720
         }
-      LaunchedEffect(animateLiveOrbs, isTvPerfProfile) {
+      val lifecycleOwner = LocalLifecycleOwner.current
+      LaunchedEffect(animateLiveOrbs, isTvPerfProfile, lifecycleOwner) {
         if (!animateLiveOrbs) return@LaunchedEffect
-        delay(220L)
-        // Gentle 22s nebula orbit: ~15 FPS on TV/large screens, ~24 FPS on compact screens
-        val stepMs = if (isTvPerfProfile) 65L else 42L
-        var lastTickMs = SystemClock.uptimeMillis()
-        while (true) {
-          delay(stepMs)
-          val nowMs = SystemClock.uptimeMillis()
-          val dtSec = ((nowMs - lastTickMs) / 1000f).coerceIn(0.01f, 0.1f)
-          livePhaseState.floatValue = (livePhaseState.floatValue + dtSec / 22f) % 1f
-          lastTickMs = nowMs
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+          delay(220L)
+          // Gentle 22s nebula orbit: ~15 FPS on TV/large screens, ~24 FPS on compact screens;
+          // automatically paused when the Activity stops in background (ON_STOP).
+          val stepMs = if (isTvPerfProfile) 65L else 42L
+          var lastTickMs = SystemClock.uptimeMillis()
+          while (true) {
+            delay(stepMs)
+            val nowMs = SystemClock.uptimeMillis()
+            val dtSec = ((nowMs - lastTickMs) / 1000f).coerceIn(0.01f, 0.1f)
+            livePhaseState.floatValue = (livePhaseState.floatValue + dtSec / 22f) % 1f
+            lastTickMs = nowMs
+          }
         }
       }
       val phaseState: androidx.compose.runtime.State<Float>? = if (animateLiveOrbs) livePhaseState else null
@@ -943,18 +954,18 @@ private fun RandomWallpaperBackdrop(
       )
     }
 
-  // Cap decoded/baked random wallpaper to <= 1080p RGB_565 (720p on low-RAM TVs) so GPU memory
+  // Cap decoded/baked random wallpaper to <= 1080p RGB_565 (540p on low-RAM TVs) so GPU memory
   // bandwidth stays fast during TopBar & screen transitions while keeping crisp photographic detail.
   val targetSize =
     remember(context, lowRam) {
       val dm = context.resources.displayMetrics
-      val maxW = if (lowRam) 1280 else 1920
-      val maxH = if (lowRam) 720 else 1080
+      val maxW = if (lowRam) 960 else 1920
+      val maxH = if (lowRam) 540 else 1080
       val rawW = dm.widthPixels.coerceAtLeast(1)
       val rawH = dm.heightPixels.coerceAtLeast(1)
       val scale = minOf(maxW.toFloat() / rawW, maxH.toFloat() / rawH, 1f)
-      val w = (rawW * scale).roundToInt().coerceIn(960, maxW)
-      val h = (rawH * scale).roundToInt().coerceIn(540, maxH)
+      val w = (rawW * scale).roundToInt().coerceIn(640, maxW)
+      val h = (rawH * scale).roundToInt().coerceIn(360, maxH)
       w to h
     }
 
@@ -1044,7 +1055,7 @@ private fun RandomWallpaperBackdrop(
       if (loaded != null) {
         StaticWallpaperBitmapCache.lastRandomWallpaperUrl = lastShownUrl
         StaticWallpaperBitmapCache.lastRandomWallpaperBitmap = loaded
-        if (currentBitmap == null) {
+        if (currentBitmap == null || lowRam) {
           previousBitmap = null
           currentBitmap = loaded
           fadeAlpha.snapTo(1f)
@@ -1168,7 +1179,6 @@ fun PlayStatoonHeroBackdrop(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             filterQuality = FilterQuality.Low,
-            alpha = 0.92f,
             modifier =
               Modifier.fillMaxWidth(0.76f)
                 .fillMaxHeight(0.88f)
@@ -3791,35 +3801,33 @@ fun PlayStatoonHomeContent(
             )
           }
           Spacer(modifier = Modifier.height(6.dp))
-          Surface(
-            shape = RoundedCornerShape(50),
-            color = Color(0x5A121826),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
+          val openBtnShape = RoundedCornerShape(50)
+          Row(
             modifier =
               Modifier.height(40.dp)
+                .clip(openBtnShape)
+                .background(Color(0x5A121826), openBtnShape)
+                .border(1.dp, Color.White.copy(alpha = 0.42f), openBtnShape)
                 .focusProperties { canFocus = false }
                 .clickable(onClick = openHeroAction)
+                .padding(horizontal = 18.dp)
                 .testTag("ps_hero_open_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.PlayArrow,
-                  contentDescription = null,
-                  tint = Color.White,
-                  modifier = Modifier.size(18.dp),
-                )
-                Text(
-                  text = "Открыть",
-                  color = Color.White,
-                  fontSize = 13.5.sp,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
-            }
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = "Открыть",
+              color = Color.White,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
           }
       }
 
