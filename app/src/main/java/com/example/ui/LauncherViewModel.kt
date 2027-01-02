@@ -811,14 +811,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         // Stage 1 (+400 ms): Lightweight listeners + background PackageManager refresh & icon atlas warm-up
         delay(400L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 300L, maxWaitMs = 2_000L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_000L)
         val s1 = settingsFlow.value
         registerTvInputCallback()
         registerWifiMonitor()
         registerVolumeMonitor()
         navSoundManager.warmUpAsync(priorityThemeId = s1.layoutThemeId)
         launch(Dispatchers.IO) {
-          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 400L, maxWaitMs = 2_500L)
+          com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_000L)
           val usesSquareDock = s1.layoutThemeId == "cinema" || s1.layoutThemeId == "prism"
           if (usesSquareDock) {
             com.example.ui.components.hydrateSquareIconsFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_SQUARE, maxEntries = 18)
@@ -826,11 +826,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             com.example.ui.components.hydrateTileArtworksFromAtlas(appCtx, AppIconDiskCache.ATLAS_APPS_TILE, maxEntries = 18)
           }
         }
-        refreshAppsAndInputs(deferHeavyScan = false)
+        refreshAppsAndInputs(deferHeavyScan = true)
 
         // Stage 2 (+900 ms): First Yandex Smart Home API request + weather freshness check
         delay(500L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_000L)
         val s2 = settingsFlow.value
         val hasYandexToken = runCatching { yandexSmartHomeService.readTokenAsync() != null }.getOrDefault(false)
         if (yandexSmartHomeState.value.hasToken != hasYandexToken) {
@@ -871,7 +871,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         // Stage 3 (+1400 ms): Initialize ExoPlayer camera surface & start stream probe
         delay(500L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 450L, maxWaitMs = 3_000L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_000L)
         isCameraStreamReady.value = true
         val s3 = settingsFlow.value
         val activeApp = allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
@@ -885,7 +885,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         // Stage 4 (+2000 ms): Load bottom video carousel previews & refresh system monitor
         delay(600L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 500L, maxWaitMs = 3_500L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
         val s4 = settingsFlow.value
         val settledForCarousel =
           allApps.value.find { it.id == (settledAppId.value ?: focusedAppId.value) }
@@ -908,18 +908,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         // Stage 5: Calm low-priority background maintenance (frozen packages, cache cleanup, updates, screensaver)
         delay(if (lowRam) 2_600L else 1_800L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
         launch(Dispatchers.IO) {
           SystemMonitorService.enforceFrozenPackages(appCtx)
           appRepo.purgeExpiredCarouselCache()
         }
         checkGithubUpdateOnStartup()
         launch(Dispatchers.IO) {
-          com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
+          com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
           warmCachedFavoriteCoversInBackground(appCtx)
           val s5 = settingsFlow.value
           if (s5.screensaverEnabled) {
-            com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 800L, maxWaitMs = 6_000L)
+            com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
             ScreensaverImageCache.warmFirstPhoto(
               context = appCtx,
               randomCategoryId = s5.macOsRandomWallpaperCategory,
@@ -938,7 +938,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     if (favApps.isEmpty()) return
     for (fav in favApps) {
       if (fav.isCamera || fav.id == settledAppId.value) continue
-      com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 700L, maxWaitMs = 5_000L)
+      com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_000L)
       while (focusLoadJob?.isActive == true) {
         delay(350L)
       }
@@ -1670,8 +1670,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   fun refreshAppsAndInputs(deferHeavyScan: Boolean = false) {
     viewModelScope.launch {
       if (deferHeavyScan) {
-        // Let initial cached frames, icons, and carousel settle completely before scanning APKs & Binder IPCs
+        // Let cached UI settle, then wait again in case D-pad input resumed during the delay.
         delay(1_400L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
       }
       val apps = appRepo.loadAllApps()
       allApps.value = apps
@@ -1704,7 +1705,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
           preloadAppArtworks(appCtx, favApps)
         }
         delay(2_200L)
-        com.example.ui.components.UiPerfThrottle.awaitIdle(minIdleMs = 700L, maxWaitMs = 5_000L)
+        com.example.ui.components.UiPerfThrottle.awaitStableIdle(minIdleMs = 1_200L)
         refreshStaleAppIconsInBackground(appCtx, favApps + page1Apps.filter { f -> favApps.none { it.id == f.id } })
         if (usesSquareDock) {
           rebuildSquareIconAtlasIfNeeded(appCtx, favApps, AppIconDiskCache.ATLAS_FAV_SQUARE)

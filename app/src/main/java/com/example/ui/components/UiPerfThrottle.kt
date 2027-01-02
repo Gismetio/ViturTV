@@ -37,6 +37,16 @@ object UiPerfThrottle {
     return elapsed in 0L until cooldownMs
   }
 
+  /** Suspends until input has genuinely settled; cancellation is inherited from the caller. */
+  suspend fun awaitStableIdle(
+    minIdleMs: Long = DEFAULT_COOLDOWN_MS,
+    pollMs: Long = 120L,
+  ) {
+    while (isActivelyNavigating(cooldownMs = minIdleMs)) {
+      delay(pollMs)
+    }
+  }
+
   /** Suspends until no remote/touch input has arrived for [minIdleMs] (capped at [maxWaitMs]). */
   suspend fun awaitIdle(
     minIdleMs: Long = DEFAULT_COOLDOWN_MS,
