@@ -151,6 +151,7 @@ import com.example.ui.theme.ViturTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 
 internal fun Window.lockRefreshRateTo60Fps(context: Context) {
@@ -490,6 +491,20 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
       .collectAsStateWithLifecycle(
         initialValue = viewModel.uiState.value.copy(focusedApp = null, focusedPreviewId = null)
       )
+
+  // Pause the live wallpaper while remote-control navigation is active, then resume after idle.
+  var isUiNavigating by remember(viewModel) { mutableStateOf(false) }
+  LaunchedEffect(viewModel) {
+    UiPerfThrottle.lastInteractionMs.collectLatest { interactionAt ->
+      if (interactionAt <= 0L) return@collectLatest
+      isUiNavigating = true
+      val remainingMs =
+        (1_500L - (android.os.SystemClock.uptimeMillis() - interactionAt)).coerceAtLeast(0L)
+      delay(remainingMs)
+      isUiNavigating = false
+    }
+  }
+
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val colors = ViturTheme.colors
@@ -893,7 +908,8 @@ fun AeroTvLauncherScreen(viewModel: LauncherViewModel) {
               !isCarouselSourceMenuOpen &&
               !anyDialogOpen &&
               !state.isCameraFullscreen &&
-              state.fullscreenPreview == null
+              state.fullscreenPreview == null &&
+              !isUiNavigating
           MacOsWallpaperBackdrop(
             modeId = state.settings.macOsWallpaperMode,
             staticPresetId = state.settings.macOsStaticWallpaperId,
